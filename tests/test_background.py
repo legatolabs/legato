@@ -474,6 +474,62 @@ def test_in_a_web_page_the_smallest_element_under_the_click_wins():
     assert m.performed[-1] == (link, "AXPress")
 
 
+class WebKit(FakeMac):
+    """A page's text fields as Safari has them (measured on macOS 26.3): setting a field's selection gives it the
+    focus while the app stays in the back, and asking it for the focus (AXFocused) brings the whole app to the
+    front. A field marked `deaf` ignores the selection."""
+
+    def attr(self, el, name):
+        return el.focused if name == "AXFocused" else super().attr(el, name)
+
+    def set(self, el, name, value):
+        ok = super().set(el, name, value)
+        if name == "AXSelectedTextRange" and not getattr(el, "deaf", False):
+            el.focused = True
+        if name == "AXFocused" and value:
+            self.front = self.pid
+        return ok
+
+
+def web_field(m):
+    web, link, text, btn, field, below = page()
+    field.value, field._index_at = "hello", lambda x, y: int((x - 100) // 10)
+    m.hits = [(100, 100, 400, 130, field)]
+    return field
+
+
+def test_a_click_in_a_pages_field_focuses_it_without_bringing_the_app_to_the_front():
+    e, m = env(WebKit())
+    field = web_field(m)
+    e.observe()
+    e.act(Action("click", x=25, y=60))                       # screen (125, 110): index 2
+    assert field.focused and field.range == (2, 0)
+    assert (field, "AXFocused", True) not in m.sets          # never asked for the focus: that takes the front
+    assert m.front == 999 and m.activated == []
+    e.act(Action("double_click", x=25, y=60))                # the word there
+    assert field.range == (0, 5) and m.front == 999 and m.activated == []
+
+
+def test_a_click_in_a_pages_field_with_no_text_position_still_focuses_it():
+    e, m = env(WebKit())
+    field = web_field(m)
+    field._index_at = None
+    e.observe()
+    e.act(Action("click", x=25, y=60))
+    assert field.focused and field.range == (5, 0)           # the insertion point after its text
+    assert (field, "AXFocused", True) not in m.sets and m.activated == []
+
+
+def test_a_pages_field_that_ignores_the_selection_is_asked_for_the_focus_and_the_front_given_back():
+    e, m = env(WebKit())
+    field = web_field(m)
+    field.deaf = True
+    e.observe()
+    e.act(Action("click", x=25, y=60))
+    assert (field, "AXFocused", True) in m.sets and field.range == (2, 0)
+    assert m.front == 999 and m.activated == [999]           # it took the front; the person's app has it back
+
+
 def test_a_web_page_with_no_scroll_bar_scrolls_by_bringing_the_next_element_into_view():
     e, m = env()
     web, link, text, btn, field, below = page()
@@ -1129,13 +1185,27 @@ def test_a_page_opens_in_a_window_of_its_own_ready_for_clicks_and_closes_with_th
     assert m.made == [new]                                  # the desktop's own window, and the page loaded in it
     field = new.children[1].children[0]
     page = next(c for c in new.children if c.role == "AXWebArea")
-    assert field.value == "file:///tmp/app/index.html?run=2" and page.focused is True     # the page has the keyboard
+    assert field.value == "file:///tmp/app/index.html?run=2"
+    assert (page, "AXFocused", True) not in m.sets          # asking the page for the focus takes the front (Safari)
     assert e.window()["id"] == 20 and m.front == 999 and m.activated == []
     assert e.read().splitlines()[0] == 'page "Safari" file:///tmp/app/index.html?run=2'      # the query kept
     e.close()
     assert m.closed == [new] and e.opened == []
     e.close()                                               # once only
     assert m.closed == [new]
+
+
+def test_a_close_button_read_that_comes_back_empty_once_is_asked_again():
+    """One empty read while Safari was busy left the desktop's window open; with its virtual display gone it moved
+    onto the person's screen."""
+    m = Browser()
+    e = BackgroundEnv("Safari", mac=m, confirm=None)
+    e.open_url("http://example.test/")
+    new = m.app.extra["AXWindows"][0]
+    misses, real = [True], m.attr
+    m.attr = lambda el, name: None if name == "AXCloseButton" and misses and misses.pop() else real(el, name)
+    e.close()
+    assert m.closed == [new] and new not in m.app.extra["AXWindows"]
 
 
 def test_a_browser_whose_new_window_does_not_load_gets_the_url_as_a_tab_as_before():

@@ -1097,8 +1097,10 @@ class BackgroundEnv(LocalEnv):
             self.give_back_front(before)
 
     def _load(self, win: Any, url: str, wait_s: float) -> bool:
-        """Type `url` into `win`'s address field and confirm it; True once its page has loaded and has the focus (so
-        clicks and keys reach the page at once, not the address field)."""
+        """Type `url` into `win`'s address field and confirm it; True once its page has loaded. Going to the page
+        takes the keyboard out of the address field by itself: the page's controls can be pressed, its fields take
+        the focus and Page Down scrolls it straight after. The page is not asked for the focus (AXFocused): that
+        brought Safari in front of the person's app on every load."""
         field = self._find_role(win, "AXTextField", limit=500)
         if field is None:
             return False
@@ -1112,7 +1114,6 @@ class BackgroundEnv(LocalEnv):
             now = _url(a.get("AXURL"))
             if _is_page(now, url):
                 if a.get("AXElementBusy") is not True and a.get("AXLoaded") is not False:
-                    self.m.set(page, "AXFocused", True)
                     return True
             elif time.monotonic() - t0 > 4.0:
                 return False                      # still the new window's own page: the field did not take it
@@ -1131,10 +1132,21 @@ class BackgroundEnv(LocalEnv):
 
     def _close_window(self, win: Any, wait_s: float = 2.0) -> None:
         """Press the window's close button, and the Close of the prompt a page with typed text puts up ("Are you sure
-        you want to close this window?"): the window is its own, and five sign-up checks each left one open."""
-        button = self.m.attr(win, "AXCloseButton")
-        if button is None or not self.m.perform(button, "AXPress"):
-            return
+        you want to close this window?"): the window is its own, and five sign-up checks each left one open. The
+        button is asked for until it answers: one read that came back empty while the app was busy left the window
+        open, and a window whose virtual display has gone moves onto the person's screen."""
+        end = time.monotonic() + wait_s
+        while True:
+            button = self.m.attr(win, "AXCloseButton")
+            if button is not None and self.m.perform(button, "AXPress"):
+                break
+            wins = self.m.attr(self.m.app, "AXWindows")
+            if wins is not None and win not in wins:
+                return                            # closed already
+            if time.monotonic() >= end:
+                print(f"legato: could not close the {self.app} window it opened; it is still open", file=sys.stderr)
+                return
+            time.sleep(0.1)
         end = time.monotonic() + wait_s
         while time.monotonic() < end:
             if win not in (self.m.attr(self.m.app, "AXWindows") or []):
@@ -1521,16 +1533,20 @@ class BackgroundEnv(LocalEnv):
     def _click_text(self, t: str, el: Any, x: float, y: float) -> None:
         """Focus a text element and place the insertion point at (x, y); a double click selects the word there, a
         triple click the line."""
-        self.m.set(el, "AXFocused", True)
+        web = self._in_web_page(el)
+        if not web:
+            self.m.set(el, "AXFocused", True)
         i = self.m.index_at(el, x, y)
         if i is None:
+            if web:                               # focus it all the same, the insertion point after its text
+                self._select(el, (len(str(self.m.attr(el, "AXValue") or "")), 0), web)
             if t != "click":
                 why = getattr(self.m, "why", "")
                 raise safety.Unavailable(f"{t.replace('_', ' ')}: focused the field, but can't tell which "
                                          f"text is at that point in background mode ({why}); select with the keyboard")
             return
         if t == "click":
-            self.m.set(el, "AXSelectedTextRange", (i, 0))
+            self._select(el, (i, 0), web)
             return
         s = str(self.m.attr(el, "AXValue") or "")
         i = min(i, len(s))
@@ -1544,7 +1560,26 @@ class BackgroundEnv(LocalEnv):
             a = s.rfind("\n", 0, i) + 1
             b = s.find("\n", i)
             b = len(s) if b < 0 else b
-        self.m.set(el, "AXSelectedTextRange", (a, b - a))
+        self._select(el, (a, b - a), web)
+
+    def _select(self, el: Any, rng: tuple[int, int], web: bool) -> None:
+        """Set the selection (start, length) in a text element. In a web page that is also how the field gets the
+        keyboard. Asking a page's field for the focus (AXFocused) makes Safari bring the whole app in front of the
+        person's (it stayed there until the front was given back, on every field click and page load), while
+        setting its selection focuses it in the back: the page gets its focus event, the field's own AXFocused
+        turns true within a few milliseconds, and keys posted to the app land in it (inputs, text areas, search and
+        password fields, editable text; macOS 26.3). A field that does not take the focus that way is asked for
+        it, as before."""
+        took = self.m.set(el, "AXSelectedTextRange", rng)
+        if not web:
+            return
+        end = time.monotonic() + 0.3
+        while took and time.monotonic() < end:
+            if self.m.attr(el, "AXFocused") is True:
+                return
+            time.sleep(0.02)
+        self.m.set(el, "AXFocused", True)
+        self.m.set(el, "AXSelectedTextRange", rng)
 
     def _scroll(self, a: Action) -> None:
         w = self.win or self.window()

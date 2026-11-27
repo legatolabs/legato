@@ -1,6 +1,8 @@
 """Opt-in check on a Mac. Leave the permission-granted terminal in front."""
 import os
+import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -38,7 +40,24 @@ def test_virtual_displays_route_concurrent_safari_input(site):
         assert front_pid() == initial.processIdentifier(), "The user's original app must stay frontmost"
 
     check_front()
+    # The checks above only look between steps. An app that comes in front of the person's and is handed back
+    # within one step (Safari did, for most of a second, on each field click) passes them, so the front app is
+    # also sampled the whole way through.
+    stolen, done = [], threading.Event()
+
+    def watch():
+        while not done.is_set():
+            asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
+            pid = subprocess.run(["lsappinfo", "info", "-only", "pid", asn], capture_output=True, text=True).stdout
+            if pid.strip() and not pid.strip().endswith(f"={initial.processIdentifier()}"):
+                stolen.append(pid.strip())
+            done.wait(0.02)
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
     with ExitStack() as stack:
+        stack.callback(watcher.join)
+        stack.callback(done.set)
         desktops = []
         for i in range(2):
             env = VirtualDisplayEnv("Safari")
@@ -63,4 +82,5 @@ def test_virtual_displays_route_concurrent_safari_input(site):
             futures = [pool.submit(fill, env, word) for env, word in zip(desktops, ("alpha", "bravo"))]
             assert [f.result() for f in futures] == ["alpha", "bravo"]
     check_front()
+    assert not stolen, f"another app was in front of the person's in {len(stolen)} samples: {sorted(set(stolen))}"
     assert (front_pid(), pointer(), clipboard()) == before
