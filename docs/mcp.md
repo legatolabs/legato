@@ -27,6 +27,8 @@ codex mcp add legato -- legato mcp                                   # Codex: th
 - **In the background on your Mac:** your agent works in one app's window (`desktop_open(app="Safari", url=...)`,
   default your browser) without moving your pointer or taking the screen, so you keep working
   ([what it can and can't do](sandboxes.md#in-the-background-while-you-keep-working-macos)).
+- **Virtual displays on your Mac.** Register with `codex mcp add legato-mac -- legato mcp --virtual-display`.
+  Each `desktop_open` creates a display for a new app window in your login. [Setup and limits](sandboxes.md#virtual-displays-in-your-mac-login-experimental).
 - **A desktop container:** needs only Docker. The agent gets its own Linux desktop with a terminal and Firefox, and
   can't touch your screen. Apps on your machine are at `http://host.docker.internal:PORT` inside it.
 - **Your own screen:** macOS, Windows, or Linux on X11. The agent moves your real mouse and keyboard; move the mouse
@@ -122,3 +124,46 @@ If something fails, `legato doctor` (or `legato doctor --json`) says what is ins
 each. On a Mac it also takes one real window capture, as background mode does, and reports whether it works, stalled
 (macOS's capture service is busy: Legato falls back to the slower `screencapture`) or failed. With a model on your
 machine (`localhost`), it checks that the server answers.
+
+## Edit two native windows while another has focus
+
+The experimental `--native-window PID TITLE` server binds to one existing window by its app's process ID
+and exact window title. Start a server per assigned window. The windows can belong to the same running
+app in your main login. On macOS the host running Legato needs Accessibility permission. On Linux the
+session needs AT-SPI and the `native-linux` package extra.
+
+For example, with two plain-text documents open in separate TextEdit windows, run the following from the
+modified checkout on a Mac. Use the titles as TextEdit displays them, including extensions when visible.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e .
+pid=$(pgrep -x TextEdit)
+# Start one Codex session for this window. Run again in a second terminal with the other title.
+title="Release notes"
+codex -c "mcp_servers.native.command=\"$PWD/.venv/bin/legato\"" \
+      -c "mcp_servers.native.args=[\"mcp\",\"--native-window\",\"$pid\",\"$title\"]"
+```
+
+Assign each worker its own server and keep a third window active. Call `list_text_fields` for editable
+fields and their current values. Call `replace_field_text(field_id, expected, text)` with the observed
+value and the full replacement. The server retains the accessibility object and checks its membership
+in the assigned window before each edit. A later window with the same title requires a new connection.
+Each edit reads the value back from the app. A focus change during a write can still race the checks.
+
+Call `list_buttons` and `press_button(button_id, expected_name)` for named buttons inside the assigned
+window. Each press consumes its handle. An acknowledgement means the app accepted the press. Verify
+the effect separately, such as by checking the file after pressing a window's Save button.
+Controls can cause their app to open dialogs or activate itself. This path supports plain-text values
+and direct button actions. Keyboard shortcuts, canvas gestures and global menus need separate routing.
+To run the TextEdit acceptance test from a Mac terminal with Accessibility permission, install
+`pip install -e '.[dev]'` in the venv, then run
+`LEGATO_TEST_NATIVE_WINDOW=1 .venv/bin/pytest -q tests/test_native_window_mac_live.py`.
+The test opens three temporary documents in TextEdit and uses Automation permission to close them.
+
+The Linux acceptance test starts one Mousepad process in an isolated X11 session. Two workers edit
+different documents and invoke the Save button in each window. Simulated keyboard input goes to a
+third document. The test compares the saved files and checks the foreground draft, keyboard focus
+and pointer position. With Mousepad, xfwm4, Xvfb and D-Bus installed, run
+`LEGATO_TEST_NATIVE_GTK=1 .venv/bin/pytest -q tests/test_native_window_linux_live.py` after installing
+`.[dev,native-linux]` into the venv.

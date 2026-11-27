@@ -26,7 +26,7 @@ from legato.env import DesktopStartError, Env
 from legato.harness import ANSWER_NOTE, Harness, RunResult, asks_for_information  # noqa: F401
 
 # What legato.run says for a desktop name that is none of these (the CLI says it with --sandbox's words).
-DESKTOPS = ('"background", "screen", "docker", "docker:IMAGE", "e2b", "path/to/file.py:function" or '
+DESKTOPS = ('"background", "screen", "virtual-display", "docker", "docker:IMAGE", "e2b", "path/to/file.py:function" or '
             '"module:function", or a desktop you opened (legato.local(...), legato.attach(...))')
 
 
@@ -102,6 +102,11 @@ def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None 
     legato.providers.SpecError (a ValueError) for a name that is no desktop."""
     cfg = cfg or cfgmod.load()
     desktop = cfgmod.ALIASES.get(desktop or "", desktop) or cfg.desktop or cfgmod.default_desktop()
+    if desktop == "virtual-display":
+        from legato.virtual_display import VirtualDisplayEnv
+        env = VirtualDisplayEnv(app or cfgmod.pick_app(task, cfg), width, height, confirm=confirm,
+                                launch_s=30.0 if timeout_s is None else max(0.0, min(30.0, timeout_s)))
+        return env, env.close, env.describe()
     if desktop == "background":
         if sys.platform != "darwin":
             raise DesktopStartError('background mode is macOS only: use "screen" (this screen) or "docker"')
@@ -129,7 +134,7 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
         max_cost_usd: float | None = None, record_dir: str | os.PathLike | None = None,
         **options: Any) -> RunResult:
     """Run one task with your saved model on your saved desktop (`legato setup`), or the ones given. `desktop` is a
-    name ("background", "screen", "docker", "e2b"), a --sandbox spec, or an Env you opened yourself. The result has
+    name ("background", "virtual-display", "screen", "docker", "e2b"), a --sandbox spec, or an Env you opened yourself. The result has
     status (how it ended: done, failed, max_steps, timeout, cancelled, stopped or error), done, answer (what the
     model said at the end), error, usage and report() (where the time went). The task is sent with a note asking
     for the answer in done's text; when its words ask for information and the model calls done without one, it gets

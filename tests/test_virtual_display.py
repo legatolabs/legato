@@ -1,0 +1,240 @@
+"""Virtual display ownership, input routing and teardown without WindowServer."""
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+import time
+import os
+
+import pytest
+
+from legato import Action, DesktopError, DesktopStartError, safety
+from legato import virtual_display as vd
+from test_background import Browser
+
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="macOS input locking uses flock")
+
+
+class Display:
+    def __init__(self, x, width, height):
+        self.handle = object()
+        self.rect = (x, -200, width, height)
+
+    def bounds(self):
+        return self.rect if self.handle is not None else None
+
+    def close(self):
+        self.handle = None
+
+
+@pytest.fixture
+def mac(monkeypatch, tmp_path):
+    import legato.background as bg
+    folder = tmp_path / "windows"
+    monkeypatch.setattr(bg, "_windows_dir", lambda: folder)
+    monkeypatch.setattr(vd, "_windows_dir", lambda: folder)
+    monkeypatch.setattr(vd, "sys", SimpleNamespace(platform="darwin"))
+    displays = []
+    state = Browser()
+
+    def create(width, height):
+        display = Display(2000 * (1 + len(displays)), width, height)
+        displays.append(display)
+        return display
+
+    class App:
+        # One AX application handle per agent. Kernel window/focus state is shared.
+        def __getattr__(self, name):
+            return getattr(state, name)
+
+        def active(self):
+            return state.front == state.pid
+
+        def front_app(self):
+            return state.front
+
+        def attr(self, el, name):
+            if el == state.app and name == "AXFrontmost":
+                return self.active()
+            return state.attr(el, name)
+
+        def position(self, el, bounds):
+            w = state.wins[state.app.extra["AXWindows"].index(el)]
+            w["x"], w["y"] = bounds[0] + 16, bounds[1] + 40
+            el.frame = w["x"], w["y"], w["w"], w["h"]
+
+        def set(self, el, name, value):
+            if name == "AXMain":
+                state.app.extra["AXFocusedWindow"] = el
+            return state.set(el, name, value)
+
+    monkeypatch.setattr(vd, "_VirtualMacApp", lambda *args, **kw: App())
+    monkeypatch.setattr(vd, "_Display", create)
+    return state, displays
+
+
+def test_parallel_input_stays_in_its_window(mac):
+    from contextlib import ExitStack
+    state, displays = mac
+    typed = {}
+
+    def key(code, flags=0, char=None):
+        time.sleep(0.005)
+        win = state.app.extra["AXFocusedWindow"]
+        typed[win] = typed.get(win, "") + char
+
+    state.key = key
+    with ExitStack() as stack:
+        one = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+        stack.callback(one.close)
+        two = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+        stack.callback(two.close)
+        assert one.window()["id"] != two.window()["id"]
+        with ThreadPoolExecutor(2) as pool:
+            tasks = [pool.submit(env.act, Action("type", text=text))
+                     for env, text in [(one, "first"), (two, "second")]]
+            for result in tasks:
+                assert result.result().width == 400
+        assert typed == {one.m.target: "first", two.m.target: "second"}
+        state.front = state.pid
+        with pytest.raises(safety.Unavailable, match="in front"):
+            one.act(Action("type", text="x"))
+        state.front = 999
+        state.wins[0]["x"] = 0
+        with pytest.raises(DesktopError, match="no longer"):
+            two.observe()
+        one.close()
+        one.close()
+        assert two.display.handle is not None
+    assert all(d.handle is None for d in displays)
+    assert state.person not in state.closed
+
+
+def test_no_new_window_releases_display(mac):
+    state, displays = mac
+    state.new_window.title = "New Note"
+    with pytest.raises(DesktopStartError, match="new agent window"):
+        vd.VirtualDisplayEnv("Notes")
+    assert displays[0].handle is None
+    assert state.closed == []
+
+
+def test_user_in_app_prevents_allocation(mac):
+    state, displays = mac
+    state.front = state.pid
+    with pytest.raises(DesktopStartError, match="Switch to a different app"):
+        vd.VirtualDisplayEnv("Safari")
+    assert displays == []
+
+
+@pytest.fixture
+def focus_watch(monkeypatch):
+    clock = SimpleNamespace(now=0.0)
+    def sleep(seconds):
+        clock.now += seconds
+    monkeypatch.setattr(vd, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+
+    def run(read_focus, watch_s=1.0):
+        env = vd.VirtualDisplayEnv.__new__(vd.VirtualDisplayEnv)
+        attempts = []
+        def attr(_, name):
+            _, frontmost, window = read_focus(clock.now)
+            return frontmost if name == "AXFrontmost" else window
+        env.m = SimpleNamespace(pid=100, app="app", target="agent", attr=attr,
+                                front_app=lambda: read_focus(clock.now)[0],
+                                activate=lambda pid: attempts.append((clock.now, pid)))
+        env._return_front(99, watch_s)
+        return attempts, clock.now
+    return run
+
+
+def test_safari_handback_waits_for_terminal_and_catches_reactivation(focus_watch):
+    def focus(t):
+        if t < 0.10 or 0.45 <= t < 0.65 or t >= 0.95:
+            return 99, False, None  # Terminal
+        return 100, True, "agent"   # Safari, twice within the watch period
+    attempts, finished = focus_watch(focus)
+    assert any(0.10 <= t < 0.45 for t, _ in attempts)
+    assert any(0.65 <= t < 0.95 for t, _ in attempts)
+    assert all(pid == 99 for _, pid in attempts)
+    assert 1.25 <= finished < 1.45
+
+
+@pytest.mark.parametrize("next_focus", [(101, False, None), (100, True, "personal")])
+def test_restore_respects_user_switch(focus_watch, next_focus):
+    attempts, finished = focus_watch(lambda t: (100, True, "agent") if t < 0.1 else next_focus)
+    assert attempts == [(0.0, 99)]
+    assert finished < 0.2
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_restoration_failure_is_bounded(focus_watch, unknown):
+    def focus(t):
+        assert t < 2.2, "The retry deadline moved"
+        return (None, None, None) if unknown else (100, True, "agent")
+    with pytest.raises(DesktopError, match="did not settle"):
+        focus_watch(focus, watch_s=0.0)
+
+
+def test_safari_can_activate_between_focus_reads(focus_watch):
+    def focus(t):
+        if t < 0.05:
+            return 100, False, "agent"  # The two observations temporarily disagree.
+        if t < 0.10:
+            return 100, True, "agent"
+        return 99, False, None
+    attempts, finished = focus_watch(focus, watch_s=0.0)
+    assert attempts == [(0.05, 99)]
+    assert finished >= 0.40
+
+
+def test_mcp_opens_requested_displays_and_releases_on_disconnect(mac):
+    import asyncio
+    from legato.mcp_server import build_server
+
+    state, displays = mac
+    server = build_server(virtual_display=vd.VirtualDisplayEnv)
+
+    async def open_both():
+        first = await server.call_tool("desktop_open", {"app": "Safari", "width": 900, "height": 600})
+        second = await server.call_tool("desktop_open", {"app": "Safari"})
+        one, two = [reply.content[0].text.split()[1] for reply in (first, second)]
+        assert one != two
+        assert [display.rect[2:] for display in displays] == [(900, 600), (1280, 800)]
+        await server.call_tool("desktop_close", {"desktop_id": one})
+        assert displays[0].handle is None and displays[1].handle is not None
+
+    asyncio.run(open_both())
+    server.close_left()
+    assert displays[1].handle is None and state.person not in state.closed
+
+
+def test_input_locks_coordinate_separate_agent_processes(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    monkeypatch.setattr(vd, "_windows_dir", lambda: tmp_path / "windows")
+    # A second process can take a different app's lock immediately. For the same app it
+    # must wait until the first process releases that app.
+    code = """
+from pathlib import Path
+import sys
+import legato.virtual_display as vd
+vd._windows_dir = lambda: Path(sys.argv[1]) / "windows"
+with vd._app_input(2):
+    print("ready", flush=True)
+with vd._app_input(1):
+    print("acquired", flush=True)
+"""
+    worker = None
+    try:
+        with vd._app_input(1):
+            worker = subprocess.Popen([sys.executable, "-c", code, str(tmp_path)], stdout=subprocess.PIPE, text=True)
+            assert worker.stdout.readline().strip() == "ready"
+            with pytest.raises(subprocess.TimeoutExpired):
+                worker.wait(timeout=0.1)
+        assert worker.communicate(timeout=10)[0].strip() == "acquired"
+        assert worker.returncode == 0
+    finally:
+        if worker is not None:
+            worker.kill()
+            worker.wait()

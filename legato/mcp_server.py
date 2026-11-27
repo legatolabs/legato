@@ -224,7 +224,8 @@ def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85) -> Image
 
 def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory, about: str = "",
                  record: str | None = None, image_format: str = "jpeg",
-                 background: Callable[[str], Env] | None = None) -> _Server:
+                 background: Callable[[str], Env] | None = None,
+                 virtual_display: Callable[[str, int, int], Env] | None = None) -> _Server:
     """The MCP server. `factory(resolution)` returns (sandbox, env); the default starts an E2B desktop. `about` tells
     the agent what kind of desktop it gets. With `record`, every screenshot the agent gets is saved under
     record/<desktop_id>/, with a log.jsonl of the actions. `image_format`: "jpeg" (default) or "png" for the
@@ -281,13 +282,13 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         instructions say): one app's window on the person's Mac in the background, their whole screen (macOS,
         Windows, Linux), a desktop container, a cloud desktop or their own sandbox. With --sandbox docker, the first
         call can take a few minutes while the desktop image downloads. width, height: the size of a new container or
-        cloud desktop (default 1280x800); a real screen or window keeps its own size, which the result gives. url:
+        cloud desktop (default 1280x800); a virtual display also accepts these dimensions. Screenshots of app windows use the window size. url:
         open it in the browser first. app: start it first (an app name on macOS, such as "TextEdit"; in the
         background, the app to work in, default the browser; a command on Linux or Windows, such as
         "gnome-calculator" or "notepad"). With url or app the screenshot is taken once the window has drawn; if
         starting it failed, the result is an error that says why, and the desktop is open all the same."""
-        if background is not None:
-            return open_background(url, app)
+        if background is not None or virtual_display is not None:
+            return open_background(url, app, width, height)
         asked = (width, height) if width or height else None
         width, height = width or 1280, height or 800
         sb, env = factory((width, height))
@@ -330,12 +331,15 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     desktop_open.__annotations__["return"] = OPEN_RETURN
     srv.tool()(_said(desktop_open))
 
-    def open_background(url: str | None, app: str | None) -> Any:
+    def open_background(url: str | None, app: str | None, width: int | None, height: int | None) -> Any:
         if not app:
             from legato import config
             app = config.pick_app("")                       # the saved app, else the browser
         try:
-            env = background(app)                           # a window of its own: the person's stay as they are
+            if virtual_display is not None:
+                env = virtual_display(app, 1280 if width is None else width, 800 if height is None else height)
+            else:
+                env = background(app)
             with ExitStack() as opening:
                 close = getattr(env, "close", None)
                 if callable(close):
@@ -537,7 +541,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             raise ToolError(no_key(choice))
         own = not desktop_id
         if own:                                 # a desktop for this run only, once there is a model to run it
-            first = open_background(None, None) if background is not None else desktop_open()
+            first = desktop_open()
             desktop_id = (first.content[0].text if NEW_MCP else first[0]).split()[1].rstrip(":")
         try:
             return run_task(desktop_id, task, choice, max_steps, timeout_s)
@@ -652,15 +656,36 @@ def main(argv=None) -> int:
     ap.add_argument("--background", action="store_true",
                     help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
                          "the screen, so you can keep using the Mac (docs/sandboxes.md)")
+    ap.add_argument("--virtual-display", action="store_true",
+                    help="macOS: create an extended display for each agent's new app window")
+    ap.add_argument("--native-window", nargs=2, metavar=("PID", "TITLE"),
+                    help="edit text and press named buttons in this existing native window, using its current login")
     a = ap.parse_args(argv)
-    if not (a.local or a.background or a.sandbox):        # what legato setup saved
+    if a.native_window:
+        from legato.native_window import serve
+        if a.local or a.background or a.sandbox or a.virtual_display:
+            ap.error("--native-window selects its own backend")
+        pid, title = a.native_window
+        if not pid.isdecimal() or int(pid) < 1 or not title:
+            ap.error("--native-window requires a positive process ID and an exact window title")
+        try:
+            serve(int(pid), title)
+        except (ImportError, RuntimeError, OSError) as e:
+            ap.error(str(e))
+        return 0
+    if a.virtual_display:
+        if a.local or a.background or a.sandbox:
+            ap.error("--virtual-display selects its own desktop backend")
+        if sys.platform != "darwin":
+            ap.error("--virtual-display requires macOS")
+    if not (a.virtual_display or a.local or a.background or a.sandbox):        # what legato setup saved
         from legato import config
         saved = config.load().desktop or config.default_desktop()
         a.background = saved == "background"
         a.sandbox = {"screen": "local", "background": "local"}.get(saved, saved)
     if a.background and sys.platform != "darwin":
         ap.error("background mode requires macOS; use --local for the foreground screen or --sandbox docker")
-    spec = "local" if a.local or a.background else a.sandbox
+    spec = "local" if a.virtual_display or a.local or a.background else a.sandbox
     make = providers.load(spec)
     if spec == "local" and a.wait_scope != "screen":
         def make(w, h):  # noqa: F811 - the same desktop, with the wait on the front app's windows
@@ -684,6 +709,13 @@ def main(argv=None) -> int:
         def bg(app: str) -> Env:
             from legato.background import background
             return background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
-    build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
-                 image_format=a.image_format, background=bg).run()
+    settings = dict(about=providers.about("background" if a.background else spec), record=a.record,
+                    image_format=a.image_format, background=bg)
+    if a.virtual_display:
+        from legato.virtual_display import VirtualDisplayEnv
+        def create_display(app: str, width: int, height: int) -> Env:
+            return VirtualDisplayEnv(app, width, height, fixed_wait_s=a.fixed_wait, confirm=confirm)
+        settings.update(virtual_display=create_display, about="Each desktop owns a new macOS app window on a virtual "
+                        "display. Apps use this Mac's signed-in account. Input pauses when the app is in front.")
+    build_server(factory, **settings).run()
     return 0

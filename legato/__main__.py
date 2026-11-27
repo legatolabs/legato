@@ -103,6 +103,8 @@ def run_main(argv) -> int:
     where.add_argument("--app", "--background", dest="app", metavar="APP",
                        help="macOS: work in this app's window in the background (e.g. Safari, Notes), so you keep "
                             "using the Mac")
+    where.add_argument("--virtual-display", metavar="APP",
+                       help="macOS: work in a new app window on a dedicated virtual display")
     where.add_argument("--screen", action="store_true", help="use this whole screen (moves your real mouse)")
     where.add_argument("--sandbox", help="docker (a desktop container), e2b (a cloud desktop), local (= --screen), or "
                                          "your own: path/to/file.py:function or module:function (docs/sandboxes.md)")
@@ -133,6 +135,8 @@ def run_main(argv) -> int:
     if choice.missing():
         return fail(choice.missing())
     desktop = "background" if a.app else "screen" if a.screen else a.sandbox
+    if a.virtual_display:
+        desktop, a.app = "virtual-display", a.virtual_display
     if (desktop or cfg.desktop) == "e2b":
         try:
             import e2b_desktop  # noqa: F401

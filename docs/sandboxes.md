@@ -171,3 +171,30 @@ never longer than the 2 s sleep it replaces.
 On a Linux host with KVM, Legato drives OSWorld's VMs for our benchmarks: it replaces their fixed waits with a ready
 signal and adds a fast reset that keeps the VM up and restores the task state. RL rollouts on them at scale are part
 of Legato Cloud, in beta ([rl.md](rl.md)).
+
+## Virtual displays in your Mac login (experimental)
+
+Start `legato mcp --virtual-display` and call `desktop_open(app="Safari")` once per agent.
+Give each agent its returned `desktop_id`. Legato creates an extended display and moves a new window of
+the installed app onto it. Safari uses the account and website sessions available in that new window.
+Screenshots and click coordinates are relative to the window. Close each desktop with `desktop_close`.
+New documents stay open when their display disconnects.
+
+From the CLI, use `legato run --virtual-display Safari "your task"`. From Python, use
+`legato.run("your task", desktop="virtual-display", app="Safari")`.
+Grant Accessibility and Screen Recording to the host running Legato in System Settings → Privacy & Security.
+
+Different apps can receive input concurrently. Two virtual-display agents in the same app take turns with
+each action because macOS shares keyboard focus across that app's windows. You can work in another app.
+Bringing the target app to the front pauses agent input until you switch away and the agent retries.
+Use this mode for every agent driving that app. All windows share the app's account and underlying data.
+
+This mode uses window-targeted Accessibility actions and process-targeted keys. It supports Safari and
+Mac apps that can create and move a new window or document. Canvas drags, OS dialogs, and other
+whole-desktop gestures require foreground control. Display creation uses the private CoreGraphics
+`CGVirtualDisplay` API and depends on the macOS version.
+
+To check your Mac, install the checkout with `pip install -e '.[dev]'` and run
+`LEGATO_TEST_BACKGROUND=1 pytest -q tests/test_virtual_display_live.py` from a terminal with those permissions.
+Leave the terminal in front. The test opens two Safari windows on separate displays, types into both,
+and checks window contents, pointer position, foreground app, and clipboard.
