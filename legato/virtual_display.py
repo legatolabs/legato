@@ -160,16 +160,25 @@ class VirtualDisplayEnv(BackgroundEnv):
                 raise
 
     def window(self) -> dict:
-        bounds = self.display.bounds()
-        if bounds is not None:
-            x, y, width, height = bounds
-            for w in self.m.windows():
-                if (w["id"] == self.wid and x <= w["x"] and y <= w["y"]
-                        and w["x"] + w["w"] <= x + width and w["y"] + w["h"] <= y + height):
-                    self.win = w
-                    self.size = int(w["w"]), int(w["h"])
-                    return w
-        raise DesktopError("The agent window is no longer on its virtual display")
+        # macOS keeps extended displays edge-adjacent, so opening or closing another agent's display renumbers the
+        # origins and this display (with its window) slides to a new spot. The window follows within a few frames;
+        # retry briefly so a sibling opening mid-action is not read as the window having left its display.
+        end = time.monotonic() + 0.75
+        while True:
+            bounds = self.display.bounds()
+            if bounds is not None:
+                x, y, width, height = bounds
+                for w in self.m.windows():
+                    if w["id"] != self.wid:
+                        continue
+                    if x <= w["x"] and y <= w["y"] and w["x"] + w["w"] <= x + width and w["y"] + w["h"] <= y + height:
+                        self.win = w
+                        self.size = int(w["w"]), int(w["h"])
+                        return w
+                    break
+            if time.monotonic() >= end:
+                raise DesktopError("The agent window is no longer on its virtual display")
+            time.sleep(0.05)
 
     def _ax_window(self) -> Any:
         return self.m.target
@@ -193,7 +202,11 @@ class VirtualDisplayEnv(BackgroundEnv):
         return before
 
     def _return_front(self, before: int, watch_s: float = 0.0) -> None:
-        """Wait for confirmed foreground ownership. Safari can reactivate after the first handback."""
+        """Keep the person's app in front after an action. Opening a URL or confirming a field can make the app
+        (Safari) raise itself, and it can reactivate once after the first handback. Whenever the app is frontmost
+        we raised it -- whichever of its windows has the keyboard, the person's or another agent's -- so the front
+        is handed back to `before` until it sticks. Only a move to a *different* app is the person taking over, and
+        is left alone. `watch_s` holds the success check open so a late reactivation is caught before returning."""
         watch_until = time.monotonic() + watch_s
         deadline = watch_until + 2.0
         stable_since = None
@@ -201,7 +214,7 @@ class VirtualDisplayEnv(BackgroundEnv):
         while time.monotonic() < deadline:
             current = self.m.front_app()
             if current not in (None, before, self.m.pid):
-                return  # The user chose a different app.
+                return  # The person moved to a different app of their own.
             frontmost = self.m.attr(self.m.app, "AXFrontmost")
             now = time.monotonic()
             if current == before and frontmost is False:
@@ -211,13 +224,9 @@ class VirtualDisplayEnv(BackgroundEnv):
                     return
             else:
                 stable_since = None
-                if current == self.m.pid and frontmost:
-                    window = self.m.attr(self.m.app, "AXFocusedWindow")
-                    if window is not None and window != self.m.target:
-                        return  # A different window of this app belongs to the user or another agent.
-                    if window == self.m.target and next_attempt <= now < deadline:
-                        self.m.activate(before)
-                        next_attempt = time.monotonic() + 0.15
+                if frontmost and next_attempt <= now:    # our app is in front: give it back, keep trying
+                    self.m.activate(before)
+                    next_attempt = now + 0.15
             time.sleep(0.05)
         raise DesktopError("Foreground focus did not settle. The action may already have completed. "
                            "Check the agent window before retrying.")

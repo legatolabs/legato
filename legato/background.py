@@ -44,6 +44,28 @@ from legato.env import DesktopError, DesktopStartError, Env
 from legato.local import LocalEnv
 from legato.settle import LOCAL_RULES, Waiter, _ScreenSample
 
+
+def _warm_ax() -> None:
+    """Resolve the ApplicationServices symbols background mode and native-window mode call, once, at import before
+    any agent threads run. pyobjc builds each C function on first attribute access, and that loader is not
+    thread-safe: two agents resolving the same function at the same time raced to a KeyError in objc._lazyimport
+    (`AXUIElementIsAttributeSettable`, seen with two parallel windows). Touching them here makes first use a plain
+    lookup. Best-effort: on a Mac without the framework, or on another OS, there is nothing to warm."""
+    try:
+        import ApplicationServices as AS
+    except Exception:  # noqa: BLE001 - not a Mac, or the framework is missing: nothing to warm
+        return
+    for name in ("AXUIElementCopyAttributeValue", "AXUIElementIsAttributeSettable", "AXUIElementSetAttributeValue",
+                 "AXUIElementCopyActionNames", "AXUIElementPerformAction", "AXUIElementCreateApplication",
+                 "AXUIElementCreateSystemWide", "AXUIElementCopyElementAtPosition", "AXIsProcessTrusted",
+                 "AXUIElementCopyParameterizedAttributeValue", "AXValueCreate", "AXValueGetValue",
+                 "kAXValueCGPointType", "kAXValueCGSizeType", "kAXValueCFRangeType"):
+        getattr(AS, name, None)
+
+
+if sys.platform == "darwin":
+    _warm_ax()
+
 # macOS virtual key codes (ANSI layout) for the names LocalEnv.key() produces
 KEYCODES = {
     "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,

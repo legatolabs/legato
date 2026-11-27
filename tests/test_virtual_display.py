@@ -159,11 +159,23 @@ def test_safari_handback_waits_for_terminal_and_catches_reactivation(focus_watch
     assert 1.25 <= finished < 1.45
 
 
-@pytest.mark.parametrize("next_focus", [(101, False, None), (100, True, "personal")])
-def test_restore_respects_user_switch(focus_watch, next_focus):
-    attempts, finished = focus_watch(lambda t: (100, True, "agent") if t < 0.1 else next_focus)
+def test_restore_respects_user_switch(focus_watch):
+    # The person moved to a different app of their own: leave that app in front.
+    attempts, finished = focus_watch(lambda t: (100, True, "agent") if t < 0.1 else (101, False, None))
     assert attempts == [(0.0, 99)]
     assert finished < 0.2
+
+
+def test_app_front_with_another_window_is_still_handed_back(focus_watch):
+    # Our app is frontmost showing a window that is not this agent's -- another agent's window of the shared
+    # app, or the person's own window of it. We raised the app, so the front is handed back, not left to it.
+    # (The old build returned here on any non-target window, which left a second agent's Safari in front.)
+    def focus(t):
+        return (100, True, "other") if t < 0.30 else (99, False, None)
+    attempts, finished = focus_watch(focus, watch_s=0.0)
+    assert attempts and all(pid == 99 for _, pid in attempts)
+    assert len(attempts) >= 2           # it kept handing back while the app stayed in front
+    assert 0.30 <= finished < 0.70
 
 
 @pytest.mark.parametrize("unknown", [False, True])
