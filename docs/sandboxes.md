@@ -178,7 +178,14 @@ Start `legato mcp --virtual-display` and call `desktop_open(app="Safari")` once 
 Give each agent its returned `desktop_id`. Legato creates an extended display and moves a new window of
 the installed app onto it. Safari uses the account and website sessions available in that new window.
 Screenshots and click coordinates are relative to the window. Close each desktop with `desktop_close`.
-New documents stay open when their display disconnects.
+
+Displays are kept between desktops. Connecting or removing a display changes the whole Mac's screen layout, so
+Legato connects one only when no kept one is free: one for each desktop open at the same time. `desktop_close`
+closes the desktop's window and leaves its display connected, and the next `desktop_open` puts a new window on it.
+A new document the last task left stays open on that display; the next task sees and works only its own window.
+`desktop_release_displays` (from Python, `legato.virtual_display.release_displays()`) disconnects the displays no
+open desktop is using, and they all go when Legato stops. A document left on a display that disconnects moves to
+your screen.
 
 From the CLI, use `legato run --virtual-display Safari "your task"`. From Python, use
 `legato.run("your task", desktop="virtual-display", app="Safari")`.

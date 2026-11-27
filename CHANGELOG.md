@@ -6,6 +6,11 @@
   --virtual-display APP` and `legato.run(desktop="virtual-display", app=APP)` open a new window of the app on a new
   extended display and work it in the background, so several agents and you do not share a screen. Safari is the
   supported browser. See [docs/sandboxes.md](docs/sandboxes.md).
+- **A virtual display is kept for the next desktop.** Each desktop used to connect a display and disconnect it on
+  close, a change to the whole Mac's screen layout twice a task. Now one is connected only when no kept one is free
+  (one for each desktop open at the same time), closing a desktop leaves its display connected, and the next
+  desktop gets a new window on it. `desktop_release_displays`, or `legato.virtual_display.release_displays()`,
+  disconnects the ones not in use; they all go when Legato stops.
 - **Clicking a field in a web page no longer brings Safari in front of the app you are in.** The field was asked for
   the keyboard focus, and Safari came forward until the front was handed back; a second agent that started in that
   moment stopped with "Safari is in front". The field is now focused by placing the insertion point in it, which

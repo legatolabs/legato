@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import secrets
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -79,6 +80,92 @@ class _Display:
 
     def close(self) -> None:
         self.handle = None
+
+
+class _Pool:
+    """This process's virtual displays, kept between tasks. Connecting or removing a display is a change to the
+    whole Mac's screen layout: WindowServer tells every running app each time. So a display is made only when no
+    kept one is free (one per seat open at the same moment), a seat that closes gives up its claim and leaves the
+    display connected for the next seat, and the displays go when `release_all` is called or the process ends."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.seats: list[dict] = []           # {"display", "size", "owner"}; owner is None while it is free
+        self.created = self.removed = 0
+        self.retain = True
+        self.at_exit = False
+
+    def claim(self, width: int, height: int) -> tuple[Any, object]:
+        """A connected display of that size and the claim on it: a free one that was kept, else a new one."""
+        with self.lock:
+            for seat in [s for s in self.seats if s["owner"] is None and s["display"].bounds() is None]:
+                self._remove(seat)            # disconnected while it waited
+            free = [s for s in self.seats if s["owner"] is None]
+            seat = next((s for s in free if s["size"] == (width, height)), None)
+            if seat is None:
+                if free:                      # a free one of another size: replaced, so the count stays at one a seat
+                    self._remove(free[0])
+                seat = {"display": _Display(width, height), "size": (width, height), "owner": None}
+                self.seats.append(seat)
+                self.created += 1
+                if not self.at_exit:
+                    import atexit
+                    atexit.register(self.shutdown)
+                    self.at_exit = True
+            seat["owner"] = object()
+            return seat["display"], seat["owner"]
+
+    def release(self, display: Any, owner: object) -> bool:
+        """Give up `owner`'s claim; the display stays connected for the next seat. False, and nothing changes, when
+        that claim is not the one on the display any more: it was released before, and the display may be another
+        seat's by now."""
+        with self.lock:
+            seat = next((s for s in self.seats if s["display"] is display), None)
+            if seat is None or owner is None or seat["owner"] is not owner:
+                return False
+            seat["owner"] = None
+            if not self.retain or display.bounds() is None:
+                self._remove(seat)
+            return True
+
+    def release_all(self) -> tuple[int, int]:
+        """Disconnect every display no seat holds. Returns (disconnected, still held by open seats)."""
+        with self.lock:
+            free = [s for s in self.seats if s["owner"] is None]
+            for seat in free:
+                self._remove(seat)
+            return len(free), len(self.seats)
+
+    def shutdown(self) -> None:
+        """The process is ending: disconnect the free displays now, and each held one as its seat closes."""
+        self.retain = False
+        self.release_all()
+
+    def counts(self) -> dict[str, int]:
+        with self.lock:
+            held = sum(s["owner"] is not None for s in self.seats)
+            return {"created": self.created, "removed": self.removed, "connected": len(self.seats), "in_use": held}
+
+    def _remove(self, seat: dict) -> None:
+        seat["display"].close()
+        self.seats.remove(seat)
+        self.removed += 1
+
+
+_POOL = _Pool()
+
+
+def release_displays() -> tuple[int, int]:
+    """Disconnect the virtual displays this process keeps for its next task. A display under a desktop that is still
+    open stays until that desktop closes. Returns (displays disconnected, displays still in use). Calling it again,
+    or with none kept, does nothing."""
+    return _POOL.release_all()
+
+
+def display_counts() -> dict[str, int]:
+    """How many virtual displays this process has made and disconnected so far, and how many are connected and in
+    use now: {"created", "removed", "connected", "in_use"}."""
+    return _POOL.counts()
 
 
 class _WindowServer:
@@ -232,7 +319,9 @@ class _VirtualMacApp(MacApp):
 
 
 class VirtualDisplayEnv(BackgroundEnv):
-    """One new app window on an extended macOS display, using the app's existing login."""
+    """One new app window on an extended macOS display, using the app's existing login. The display is one this
+    process kept from an earlier desktop when one is free, else a new one; `close` closes the window and leaves the
+    display connected for the next desktop (`release_displays` disconnects them)."""
     shell = None
 
     def __init__(self, app: str, width: int = 1280, height: int = 800, *,
@@ -248,7 +337,7 @@ class VirtualDisplayEnv(BackgroundEnv):
         with _app_input(mac.pid):
             if mac.active():
                 raise DesktopStartError(f"Switch to a different app before giving {app} to an agent")
-            self.display = _Display(width, height)
+            self.display, self._hold = _POOL.claim(width, height)
             try:
                 super().__init__(app, mac=mac, confirm=confirm, fixed_wait_s=fixed_wait_s)
                 if self.kind == "attached" or len(self.own) != 1:
@@ -269,11 +358,12 @@ class VirtualDisplayEnv(BackgroundEnv):
                             raise DesktopStartError("The new window did not fit on its virtual display") from None
                         _pump(0.05)
             except BaseException:
+                claim, self._hold = self._hold, None
                 try:
                     if hasattr(self, "opened"):
                         super().close()
                 finally:
-                    self.display.close()
+                    _POOL.release(self.display, claim)
                 raise
 
     def window(self) -> dict:
@@ -404,9 +494,10 @@ class VirtualDisplayEnv(BackgroundEnv):
 
     def close(self) -> None:
         with _app_input(self.m.pid):
-            if self.display.handle is None:
+            claim, self._hold = self._hold, None
+            if claim is None:                     # closed already: the display may be another desktop's by now
                 return
             try:
                 super().close()
             finally:
-                self.display.close()
+                _POOL.release(self.display, claim)

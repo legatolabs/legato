@@ -21,6 +21,7 @@ Tools:
 - desktop_run_task: hand a whole task to Legato's own agent (your saved model, or one you name) and get back its
   report and the final screen.
 - desktop_close: stop the desktop.
+- desktop_release_displays (with --virtual-display): disconnect the displays kept for the next desktop.
 """
 from __future__ import annotations
 
@@ -613,6 +614,19 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             release(d)
         return f"closed {desktop_id} after {time.time() - d['opened']:.0f} s"
 
+    if virtual_display is not None:
+        @srv.tool()
+        @_said
+        def desktop_release_displays() -> str:
+            """Disconnect the virtual displays kept for the next desktop. desktop_close closes a desktop's window
+            and keeps its display connected, so the next desktop_open does not change the Mac's screen layout again;
+            call this when no more desktops are coming. A display under a desktop that is still open stays until
+            that desktop is closed. They are also disconnected when this server stops."""
+            from legato.virtual_display import release_displays
+            gone, held = release_displays()
+            return f"disconnected {gone} virtual display{'' if gone == 1 else 's'}" + (
+                f"; {held} still in use by open desktops (close them, then call this again)" if held else "")
+
     def close_left() -> None:                   # the client went without closing its local desktops
         from legato.background import BackgroundEnv
         from legato.local import LocalEnv
@@ -622,6 +636,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     release(d)
                 except Exception:  # noqa: BLE001 - continue closing the other screens
                     pass
+        if virtual_display is not None:
+            from legato.virtual_display import release_displays
+            release_displays()
     import atexit
     atexit.register(close_left)
     srv.close_left = close_left                 # for tests
@@ -716,6 +733,8 @@ def main(argv=None) -> int:
         def create_display(app: str, width: int, height: int) -> Env:
             return VirtualDisplayEnv(app, width, height, fixed_wait_s=a.fixed_wait, confirm=confirm)
         settings.update(virtual_display=create_display, about="Each desktop owns a new macOS app window on a virtual "
-                        "display. Apps use this Mac's signed-in account. Input pauses when the app is in front.")
+                        "display. Apps use this Mac's signed-in account. Input pauses when the app is in front. "
+                        "A closed desktop's display stays connected for the next one; desktop_release_displays "
+                        "disconnects them when no more desktops are coming.")
     build_server(factory, **settings).run()
     return 0

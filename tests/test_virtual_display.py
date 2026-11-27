@@ -69,6 +69,7 @@ def mac(monkeypatch, tmp_path):
 
     monkeypatch.setattr(vd, "_VirtualMacApp", lambda *args, **kw: App())
     monkeypatch.setattr(vd, "_Display", create)
+    monkeypatch.setattr(vd, "_POOL", vd._Pool())           # each test starts with no display kept
     return state, displays
 
 
@@ -105,17 +106,159 @@ def test_parallel_input_stays_in_its_window(mac):
         one.close()
         one.close()
         assert two.display.handle is not None
+    assert len(displays) == 2 and all(d.handle is not None for d in displays)    # kept for the next desktops
+    assert vd.release_displays() == (2, 0)
     assert all(d.handle is None for d in displays)
     assert state.person not in state.closed
 
 
-def test_no_new_window_releases_display(mac):
+def test_a_desktop_that_fails_to_start_gives_up_its_claim(mac):
     state, displays = mac
     state.new_window.title = "New Note"
     with pytest.raises(DesktopStartError, match="new agent window"):
         vd.VirtualDisplayEnv("Notes")
-    assert displays[0].handle is None
     assert state.closed == []
+    assert vd.display_counts() == {"created": 1, "removed": 0, "connected": 1, "in_use": 0}
+    state.new_window.title = "New Window"
+    env = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)                 # the next one takes the same display
+    assert env.display is displays[0] and len(displays) == 1
+    env.close()
+
+
+def test_ten_tasks_one_after_another_share_one_display_and_each_gets_a_new_window(mac):
+    """Each desktop used to connect a display and disconnect it on close: a change to the whole Mac's screen
+    layout, twice a task."""
+    state, displays = mac
+    seen, windows = [], []
+    for _ in range(10):
+        env = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+        seen.append(env.display)
+        windows.append(env.wid)
+        assert vd.display_counts()["in_use"] == 1
+        env.close()
+        assert env.m.target in state.closed                               # the task's own window went with it
+    assert len(displays) == 1 and all(d is displays[0] for d in seen)
+    assert len(set(windows)) == 10
+    assert displays[0].handle is not None
+    assert vd.display_counts() == {"created": 1, "removed": 0, "connected": 1, "in_use": 0}
+    assert state.person not in state.closed
+
+
+def test_two_desktops_open_together_have_a_display_each_and_later_ones_reuse_both(mac):
+    _, displays = mac
+    one, two = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0), vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+    assert one.display is not two.display and len(displays) == 2
+    one.close()
+    two.close()
+    for _ in range(3):
+        a, b = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0), vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+        assert {id(a.display), id(b.display)} == {id(d) for d in displays} and a.wid != b.wid
+        b.close()
+        a.close()
+    assert vd.display_counts() == {"created": 2, "removed": 0, "connected": 2, "in_use": 0}
+
+
+def test_a_task_that_fails_part_way_gives_up_its_claim_when_it_is_closed(mac):
+    state, displays = mac
+    env = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+    state.front = state.pid                                               # the person switched to the app
+    with pytest.raises(safety.Unavailable, match="in front"):
+        try:
+            env.act(Action("type", text="x"))
+        finally:
+            env.close()
+    state.front = 999
+    assert vd.display_counts()["in_use"] == 0
+    again = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+    assert again.display is displays[0] and len(displays) == 1
+    again.close()
+
+
+def test_closing_twice_is_harmless_and_never_takes_the_display_from_its_next_desktop(mac):
+    _, displays = mac
+    first = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+    first.close()
+    first.close()
+    second = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+    assert second.display is displays[0]
+    first.close()                                                         # a late close of the old desktop
+    assert vd.display_counts()["in_use"] == 1
+    assert vd._POOL.release(first.display, object()) is False              # nor a claim that was never given
+    third = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)                # so this one cannot share second's display
+    assert third.display is not second.display and len(displays) == 2
+    assert vd.release_displays() == (0, 2)                                # none is free: nothing is disconnected
+    second.close()
+    third.close()
+    assert vd.release_displays() == (2, 0)
+    assert vd.release_displays() == (0, 0)
+    assert all(d.handle is None for d in displays)
+    assert vd.display_counts() == {"created": 2, "removed": 2, "connected": 0, "in_use": 0}
+
+
+def test_a_document_left_by_the_last_task_stays_and_the_next_task_only_works_its_own_window(mac):
+    from test_background import El
+    state, displays = mac
+    state.new_window.title = "New"                                        # a document app: close() leaves it open
+    typed = []
+    state.key = lambda code, flags=0, char=None: typed.append((state.app.extra["AXFocusedWindow"], char))
+    first = vd.VirtualDisplayEnv("TextEdit", fixed_wait_s=0)
+    left, left_id = first.m.target, first.wid
+    first.close()
+    assert left not in state.closed and left in state.app.extra["AXWindows"]
+    env = vd.VirtualDisplayEnv("TextEdit", fixed_wait_s=0)
+    try:
+        assert env.display is displays[0] and len(displays) == 1          # same display, with the document still on it
+        assert env.wid != left_id and env.m.target is not left
+        # the document sits where the new window is, and the app's hit test answers with its text
+        w = env.window()
+        theirs = El("AXTextArea", left, value="the last task's text")
+        theirs.extra = {"AXWindow": left}
+        state.hits = [(w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"], theirs)]
+        before = len(state.sets), len(state.performed)
+        with pytest.raises(safety.Unavailable, match="could not be identified"):
+            env.act(Action("click", 50, 50))
+        assert not any(el in (left, theirs) for el, *_ in state.sets[before[0]:])
+        assert not any(el in (left, theirs) for el, *_ in state.performed[before[1]:])
+        state.main = state.app.extra["AXFocusedWindow"] = left            # the document is main and has the keyboard
+        env.act(Action("type", text="mine"))
+        assert typed and all(win is env.m.target for win, _ in typed)     # its own window was made main first
+        assert theirs.value == "the last task's text"
+        ids, _ = state.captures[-1]
+        assert left_id not in ids and env.wid in ids                      # and the screenshot is its own window
+    finally:
+        env.close()
+    assert left in state.app.extra["AXWindows"]
+
+
+def test_a_free_display_of_another_size_is_replaced_not_added(mac):
+    _, displays = mac
+    vd.VirtualDisplayEnv("Safari", 900, 600, fixed_wait_s=0).close()
+    env = vd.VirtualDisplayEnv("Safari", 1280, 800, fixed_wait_s=0)
+    assert [d.rect[2:] for d in displays] == [(900, 600), (1280, 800)]
+    assert displays[0].handle is None and env.display is displays[1]
+    assert vd.display_counts() == {"created": 2, "removed": 1, "connected": 1, "in_use": 1}
+    env.close()
+
+
+def test_a_kept_display_that_disconnected_is_not_handed_out(mac):
+    _, displays = mac
+    vd.VirtualDisplayEnv("Safari", fixed_wait_s=0).close()
+    displays[0].rect = None                                               # macOS dropped it (sleep, a display change)
+    displays[0].bounds = lambda: None
+    env = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+    assert env.display is displays[1] and vd.display_counts()["connected"] == 1
+    env.close()
+
+
+def test_shutdown_disconnects_free_displays_at_once_and_held_ones_as_their_desktops_close(mac):
+    _, displays = mac
+    one, two = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0), vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+    one.close()
+    vd._POOL.shutdown()                                                   # what runs when the process ends
+    assert one.display.handle is None and two.display.handle is not None
+    two.close()
+    assert two.display.handle is None
+    assert vd.display_counts() == {"created": 2, "removed": 2, "connected": 0, "in_use": 0}
 
 
 def test_user_in_app_prevents_allocation(mac):
@@ -385,11 +528,21 @@ def test_mcp_opens_requested_displays_and_releases_on_disconnect(mac):
         assert one != two
         assert [display.rect[2:] for display in displays] == [(900, 600), (1280, 800)]
         await server.call_tool("desktop_close", {"desktop_id": one})
+        assert displays[0].handle is not None and displays[1].handle is not None     # kept for the next desktop
+        assert "desktop_release_displays" in {t.name for t in await server.list_tools()}
+        said = await server.call_tool("desktop_release_displays", {})
+        assert said.content[0].text == ("disconnected 1 virtual display; 1 still in use by open desktops (close "
+                                        "them, then call this again)")
         assert displays[0].handle is None and displays[1].handle is not None
+        again = await server.call_tool("desktop_open", {"app": "Safari"})
+        assert len(displays) == 3                                                    # two open at once: a second one
+        await server.call_tool("desktop_close", {"desktop_id": again.content[0].text.split()[1]})
+        assert displays[2].handle is not None
 
     asyncio.run(open_both())
-    server.close_left()
-    assert displays[1].handle is None and state.person not in state.closed
+    server.close_left()                                                              # the client went: none is left
+    assert all(d.handle is None for d in displays) and state.person not in state.closed
+    assert vd.display_counts() == {"created": 3, "removed": 3, "connected": 0, "in_use": 0}
 
 
 def test_input_locks_coordinate_separate_agent_processes(tmp_path, monkeypatch):
