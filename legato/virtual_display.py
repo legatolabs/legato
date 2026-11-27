@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 import contextlib
-import secrets
+import os
 import sys
-import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -12,6 +11,7 @@ from typing import Any
 from legato import safety
 from legato.actions import Action
 from legato.background import BackgroundEnv, MacApp, _pump, _windows_dir, other_browser
+from legato.display_helper import LeaseLost, _Pool, _Shared
 from legato.env import DesktopError, DesktopStartError, Obs
 
 
@@ -27,144 +27,21 @@ def _app_input(pid: int) -> Iterator[None]:
         yield
 
 
-class _Display:
-    """Retaining the CGVirtualDisplay keeps the screen connected to WindowServer."""
-    def __init__(self, width: int, height: int):
-        import Quartz as Q
-        import dispatch
-        import objc
-        self.q = Q
-        try:
-            descriptor = objc.lookUpClass("CGVirtualDisplayDescriptor").new()
-            display_type = objc.lookUpClass("CGVirtualDisplay")
-            mode_type = objc.lookUpClass("CGVirtualDisplayMode")
-            settings = objc.lookUpClass("CGVirtualDisplaySettings").new()
-        except objc.nosuchclass_error as e:
-            raise DesktopStartError("This version of macOS lacks CGVirtualDisplay support") from e
-        serial = secrets.randbelow(0x7ffffffe) + 1
-        descriptor.setName_(f"Legato {serial:x}")
-        descriptor.setVendorID_(0xF0F0)
-        descriptor.setProductID_(1)
-        descriptor.setSerialNum_(serial)
-        if descriptor.respondsToSelector_("setSerialNumber:"):
-            descriptor.setSerialNumber_(serial)
-        descriptor.setMaxPixelsWide_(width)
-        descriptor.setMaxPixelsHigh_(height)
-        descriptor.setSizeInMillimeters_((width * 25.4 / 96, height * 25.4 / 96))
-        descriptor.setRedPrimary_((0.64, 0.33))
-        descriptor.setGreenPrimary_((0.30, 0.60))
-        descriptor.setBluePrimary_((0.15, 0.06))
-        descriptor.setWhitePoint_((0.3127, 0.3290))
-        descriptor.setQueue_(dispatch.dispatch_get_global_queue(0, 0))
-        self.handle = display_type.alloc().initWithDescriptor_(descriptor)
-        mode = mode_type.alloc().initWithWidth_height_refreshRate_(width, height, 60.0)
-        settings.setModes_([mode] if mode is not None else [])
-        if self.handle is None or mode is None or not self.handle.applySettings_(settings):
-            self.close()
-            raise DesktopStartError("WindowServer could not create the virtual display")
-        end = time.monotonic() + 5
-        while self.bounds() is None:
-            if time.monotonic() >= end:
-                self.close()
-                raise DesktopStartError("macOS did not activate the virtual display as an extended screen")
-            _pump(0.05)
-
-    def bounds(self) -> tuple[float, float, float, float] | None:
-        if self.handle is None:
-            return None
-        q, did = self.q, self.handle.displayID()
-        if not q.CGDisplayIsActive(did) or q.CGDisplayIsMain(did) or q.CGDisplayIsInMirrorSet(did):
-            return None
-        r = q.CGDisplayBounds(did)
-        return (r.origin.x, r.origin.y, r.size.width, r.size.height)
-
-    def close(self) -> None:
-        self.handle = None
-
-
-class _Pool:
-    """This process's virtual displays, kept between tasks. Connecting or removing a display is a change to the
-    whole Mac's screen layout: WindowServer tells every running app each time. So a display is made only when no
-    kept one is free (one per seat open at the same moment), a seat that closes gives up its claim and leaves the
-    display connected for the next seat, and the displays go when `release_all` is called or the process ends."""
-
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.seats: list[dict] = []           # {"display", "size", "owner"}; owner is None while it is free
-        self.created = self.removed = 0
-        self.retain = True
-        self.at_exit = False
-
-    def claim(self, width: int, height: int) -> tuple[Any, object]:
-        """A connected display of that size and the claim on it: a free one that was kept, else a new one."""
-        with self.lock:
-            for seat in [s for s in self.seats if s["owner"] is None and s["display"].bounds() is None]:
-                self._remove(seat)            # disconnected while it waited
-            free = [s for s in self.seats if s["owner"] is None]
-            seat = next((s for s in free if s["size"] == (width, height)), None)
-            if seat is None:
-                if free:                      # a free one of another size: replaced, so the count stays at one a seat
-                    self._remove(free[0])
-                seat = {"display": _Display(width, height), "size": (width, height), "owner": None}
-                self.seats.append(seat)
-                self.created += 1
-                if not self.at_exit:
-                    import atexit
-                    atexit.register(self.shutdown)
-                    self.at_exit = True
-            seat["owner"] = object()
-            return seat["display"], seat["owner"]
-
-    def release(self, display: Any, owner: object) -> bool:
-        """Give up `owner`'s claim; the display stays connected for the next seat. False, and nothing changes, when
-        that claim is not the one on the display any more: it was released before, and the display may be another
-        seat's by now."""
-        with self.lock:
-            seat = next((s for s in self.seats if s["display"] is display), None)
-            if seat is None or owner is None or seat["owner"] is not owner:
-                return False
-            seat["owner"] = None
-            if not self.retain or display.bounds() is None:
-                self._remove(seat)
-            return True
-
-    def release_all(self) -> tuple[int, int]:
-        """Disconnect every display no seat holds. Returns (disconnected, still held by open seats)."""
-        with self.lock:
-            free = [s for s in self.seats if s["owner"] is None]
-            for seat in free:
-                self._remove(seat)
-            return len(free), len(self.seats)
-
-    def shutdown(self) -> None:
-        """The process is ending: disconnect the free displays now, and each held one as its seat closes."""
-        self.retain = False
-        self.release_all()
-
-    def counts(self) -> dict[str, int]:
-        with self.lock:
-            held = sum(s["owner"] is not None for s in self.seats)
-            return {"created": self.created, "removed": self.removed, "connected": len(self.seats), "in_use": held}
-
-    def _remove(self, seat: dict) -> None:
-        seat["display"].close()
-        self.seats.remove(seat)
-        self.removed += 1
-
-
-_POOL = _Pool()
+# Where this process's displays come from: the helper every Legato process on the Mac shares, which keeps them
+# connected after this process ends. With LEGATO_DISPLAY_HELPER=0, displays of this process's own, which go with it.
+_POOL: Any = _Pool() if os.environ.get("LEGATO_DISPLAY_HELPER") == "0" else _Shared()
 
 
 def release_displays() -> tuple[int, int]:
-    """Disconnect the virtual displays this process keeps for its next task. A display under a desktop that is still
-    open stays until that desktop closes. Returns (displays disconnected, displays still in use). Calling it again,
-    or with none kept, does nothing."""
+    """Disconnect the virtual displays kept for the next task, whichever Legato process used them last. A display
+    under a desktop that is still open, in this process or another, stays until that desktop closes. Returns
+    (displays disconnected, displays still in use). Calling it again, or with none kept, does nothing."""
     return _POOL.release_all()
 
 
 def display_counts() -> dict[str, int]:
-    """How many virtual displays this process has made and disconnected so far, and how many are connected and in
-    use now: {"created", "removed", "connected", "in_use"}."""
+    """How many virtual displays have been made and disconnected since the display helper started, and how many are
+    connected and in use now, across every Legato process: {"created", "removed", "connected", "in_use"}."""
     return _POOL.counts()
 
 
@@ -319,9 +196,10 @@ class _VirtualMacApp(MacApp):
 
 
 class VirtualDisplayEnv(BackgroundEnv):
-    """One new app window on an extended macOS display, using the app's existing login. The display is one this
-    process kept from an earlier desktop when one is free, else a new one; `close` closes the window and leaves the
-    display connected for the next desktop (`release_displays` disconnects them)."""
+    """One new app window on an extended macOS display, using the app's existing login. The display is leased from
+    the display helper (legato.display_helper): one kept from an earlier desktop, of this process or another, when
+    one is free, else a new one. `close` closes the window and leaves the display connected for the next desktop
+    (`release_displays` disconnects them)."""
     shell = None
 
     def __init__(self, app: str, width: int = 1280, height: int = 800, *,
@@ -368,7 +246,8 @@ class VirtualDisplayEnv(BackgroundEnv):
                     if hasattr(self, "opened"):
                         super().close()
                 finally:
-                    _POOL.release(self.display, claim)
+                    with contextlib.suppress(LeaseLost):
+                        _POOL.release(self.display, claim)
                 raise
 
     def window(self) -> dict:
@@ -505,4 +384,5 @@ class VirtualDisplayEnv(BackgroundEnv):
             try:
                 super().close()
             finally:
-                _POOL.release(self.display, claim)
+                with contextlib.suppress(LeaseLost):          # the helper went, and the display with it
+                    _POOL.release(self.display, claim)

@@ -20,7 +20,7 @@ def test_virtual_displays_route_concurrent_safari_input(site):
     from contextlib import ExitStack
     import ApplicationServices as AS
     from AppKit import NSWorkspace
-    from legato.virtual_display import VirtualDisplayEnv
+    from legato.virtual_display import VirtualDisplayEnv, release_displays
 
     before = (front_pid(), pointer(), clipboard())
     initial = NSWorkspace.sharedWorkspace().frontmostApplication()
@@ -56,6 +56,7 @@ def test_virtual_displays_route_concurrent_safari_input(site):
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
     with ExitStack() as stack:
+        stack.callback(release_displays)     # last: the display helper would keep them connected after this process
         stack.callback(watcher.join)
         stack.callback(done.set)
         desktops = []
@@ -66,7 +67,7 @@ def test_virtual_displays_route_concurrent_safari_input(site):
             env.open_url(site[0] + f"?virtual={i}")
             check_front()
             desktops.append(env)
-        assert desktops[0].display.handle.displayID() != desktops[1].display.handle.displayID()
+        assert desktops[0].display.id != desktops[1].display.id
 
         def fill(env, text):
             field = find(env.m.target, lambda el, role: role == "AXTextField" and

@@ -7,6 +7,7 @@ import os
 import pytest
 
 from legato import Action, DesktopError, DesktopStartError, safety
+from legato import display_helper as dh
 from legato import virtual_display as vd
 from test_background import Browser
 
@@ -26,21 +27,8 @@ class Display:
         self.handle = None
 
 
-@pytest.fixture
-def mac(monkeypatch, tmp_path):
-    import legato.background as bg
-    folder = tmp_path / "windows"
-    monkeypatch.setattr(bg, "_windows_dir", lambda: folder)
-    monkeypatch.setattr(vd, "_windows_dir", lambda: folder)
-    monkeypatch.setattr(vd, "sys", SimpleNamespace(platform="darwin"))
-    displays = []
-    state = Browser()
-
-    def create(width, height):
-        display = Display(2000 * (1 + len(displays)), width, height)
-        displays.append(display)
-        return display
-
+def fake_app(state):
+    """The fake of `_VirtualMacApp` over one fake app's state (tests/display_client.py uses it too)."""
     class App:
         # One AX application handle per agent. Kernel window/focus state is shared.
         def __getattr__(self, name):
@@ -69,10 +57,28 @@ def mac(monkeypatch, tmp_path):
             if name == "AXMain" and not getattr(state, "no_main", False):
                 state.app.extra["AXFocusedWindow"] = el
             return state.set(el, name, value)
+    return App
+
+
+@pytest.fixture
+def mac(monkeypatch, tmp_path):
+    import legato.background as bg
+    folder = tmp_path / "windows"
+    monkeypatch.setattr(bg, "_windows_dir", lambda: folder)
+    monkeypatch.setattr(vd, "_windows_dir", lambda: folder)
+    monkeypatch.setattr(vd, "sys", SimpleNamespace(platform="darwin"))
+    displays = []
+    state = Browser()
+    App = fake_app(state)
+
+    def create(width, height):
+        display = Display(2000 * (1 + len(displays)), width, height)
+        displays.append(display)
+        return display
 
     monkeypatch.setattr(vd, "_VirtualMacApp", lambda *args, **kw: App())
-    monkeypatch.setattr(vd, "_Display", create)
-    monkeypatch.setattr(vd, "_POOL", vd._Pool())           # each test starts with no display kept
+    monkeypatch.setattr(dh, "_Display", create)
+    monkeypatch.setattr(vd, "_POOL", vd._Pool())           # displays of this process's own, and none kept
     return state, displays
 
 

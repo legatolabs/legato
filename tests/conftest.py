@@ -34,3 +34,23 @@ def a_text_reader(monkeypatch):
     except ImportError:
         return
     monkeypatch.setattr(plans, "can_read", lambda: True)
+
+
+@pytest.fixture(autouse=True)
+def no_real_displays(monkeypatch):
+    """Connecting a virtual display changes the screen layout of the Mac the tests run on, and the display helper
+    would keep it connected afterwards. A test that reaches either without faking it fails here instead. The live
+    test (LEGATO_TEST_BACKGROUND=1) is the one that makes real ones."""
+    import os
+    import sys
+    if os.environ.get("LEGATO_TEST_BACKGROUND"):
+        return
+    try:
+        from legato import display_helper as dh
+    except ImportError:
+        return
+
+    def refuse(width, height):
+        raise AssertionError("a test must not connect a real display")
+    monkeypatch.setattr(dh, "_Display", refuse)
+    monkeypatch.setattr(dh, "_COMMAND", [sys.executable, "-c", "raise SystemExit('tests do not start the display helper')"])

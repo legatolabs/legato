@@ -10,7 +10,13 @@
   close, a change to the whole Mac's screen layout twice a task. Now one is connected only when no kept one is free
   (one for each desktop open at the same time), closing a desktop leaves its display connected, and the next
   desktop gets a new window on it. `desktop_release_displays`, or `legato.virtual_display.release_displays()`,
-  disconnects the ones not in use; they all go when Legato stops.
+  disconnects the ones not in use.
+- **Virtual displays outlive the process that used them.** A display is connected only while the process that made
+  it runs, so each MCP server or `legato run` connected its own and removed them when it ended. A small helper
+  process (`legato.display_helper`), started by the first desktop, now holds the displays for every Legato process
+  on the Mac. A process leases one for each desktop; when it closes the desktop, exits or crashes, the lease ends
+  and the display stays connected for the next process. `python -m legato.display_helper release` disconnects the
+  displays not in use and `status` lists them. `LEGATO_DISPLAY_HELPER=0` runs without the helper.
 - **Clicking a field in a web page no longer brings Safari in front of the app you are in.** The field was asked for
   the keyboard focus, and Safari came forward until the front was handed back; a second agent that started in that
   moment stopped with "Safari is in front". The field is now focused by placing the insertion point in it, which

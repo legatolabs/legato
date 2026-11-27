@@ -183,9 +183,14 @@ Displays are kept between desktops. Connecting or removing a display changes the
 Legato connects one only when no kept one is free: one for each desktop open at the same time. `desktop_close`
 closes the desktop's window and leaves its display connected, and the next `desktop_open` puts a new window on it.
 A new document the last task left stays open on that display; the next task sees and works only its own window.
-`desktop_release_displays` (from Python, `legato.virtual_display.release_displays()`) disconnects the displays no
-open desktop is using, and they all go when Legato stops. A document left on a display that disconnects moves to
-your screen.
+A document left on a display that disconnects moves to your screen.
+
+The displays are held by a small helper process that the first desktop starts and every Legato process on the Mac
+shares, so they also stay connected when an MCP server or `legato run` ends, or crashes, and the next one uses them.
+`desktop_release_displays` disconnects the displays no open desktop is using, in any process; so do
+`legato.virtual_display.release_displays()` and `python -m legato.display_helper release`.
+`python -m legato.display_helper status` lists them. The helper exits once it has no display and no client. Set
+`LEGATO_DISPLAY_HELPER=0` to run without it: each process then has its own displays, which go when it ends.
 
 From the CLI, use `legato run --virtual-display Safari "your task"`. From Python, use
 `legato.run("your task", desktop="virtual-display", app="Safari")`.

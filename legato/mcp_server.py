@@ -621,7 +621,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             """Disconnect the virtual displays kept for the next desktop. desktop_close closes a desktop's window
             and keeps its display connected, so the next desktop_open does not change the Mac's screen layout again;
             call this when no more desktops are coming. A display under a desktop that is still open stays until
-            that desktop is closed. They are also disconnected when this server stops."""
+            that desktop is closed, here or in another Legato process. The displays stay connected when this server
+            stops, for the next one."""
             from legato.virtual_display import release_displays
             gone, held = release_displays()
             return f"disconnected {gone} virtual display{'' if gone == 1 else 's'}" + (
@@ -636,9 +637,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     release(d)
                 except Exception:  # noqa: BLE001 - continue closing the other screens
                     pass
-        if virtual_display is not None:
-            from legato.virtual_display import release_displays
-            release_displays()
+        if virtual_display is not None:             # its leases end; the display helper keeps the displays
+            from legato import virtual_display as displays
+            displays._POOL.leave()
     import atexit
     atexit.register(close_left)
     srv.close_left = close_left                 # for tests

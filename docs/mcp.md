@@ -29,7 +29,7 @@ codex mcp add legato -- legato mcp                                   # Codex: th
   ([what it can and can't do](sandboxes.md#in-the-background-while-you-keep-working-macos)).
 - **Virtual displays on your Mac.** Register with `codex mcp add legato-mac -- legato mcp --virtual-display`.
   Each `desktop_open` puts a new app window in your login on a display of its own; a closed desktop's display is
-  kept for the next one, and `desktop_release_displays()` disconnects them. [Setup and limits](sandboxes.md#virtual-displays-in-your-mac-login-experimental).
+  kept for the next one, also after this server stops, and `desktop_release_displays()` disconnects them. [Setup and limits](sandboxes.md#virtual-displays-in-your-mac-login-experimental).
 - **A desktop container:** needs only Docker. The agent gets its own Linux desktop with a terminal and Firefox, and
   can't touch your screen. Apps on your machine are at `http://host.docker.internal:PORT` inside it.
 - **Your own screen:** macOS, Windows, or Linux on X11. The agent moves your real mouse and keyboard; move the mouse
