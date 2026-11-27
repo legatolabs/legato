@@ -335,6 +335,11 @@ class VirtualDisplayEnv(BackgroundEnv):
             raise DesktopStartError("Safari is the supported browser for window-targeted input")
         mac = _VirtualMacApp(app, launch_s=launch_s)
         with _app_input(mac.pid):
+            # An app that has only just started does not answer Accessibility yet, and no answer counts as in front:
+            # a desktop that had to start Safari was refused with "Switch to a different app".
+            end = time.monotonic() + min(5.0, launch_s)
+            while mac.attr(mac.app, "AXFrontmost") is None and time.monotonic() < end:
+                _pump(0.1)
             if mac.active():
                 raise DesktopStartError(f"Switch to a different app before giving {app} to an agent")
             self.display, self._hold = _POOL.claim(width, height)

@@ -46,14 +46,17 @@ def mac(monkeypatch, tmp_path):
         def __getattr__(self, name):
             return getattr(state, name)
 
-        def active(self):
-            return state.front == state.pid
+        def active(self):                                        # like the real one: no answer counts as in front
+            return bool(getattr(state, "starting", 0)) or state.front == state.pid
 
         def front_app(self):
             return state.front
 
         def attr(self, el, name):
             if el == state.app and name == "AXFrontmost":
+                if getattr(state, "starting", 0):                # just launched: no answer yet
+                    state.starting -= 1
+                    return None
                 return self.active()
             return state.attr(el, name)
 
@@ -267,6 +270,22 @@ def test_user_in_app_prevents_allocation(mac):
     with pytest.raises(DesktopStartError, match="Switch to a different app"):
         vd.VirtualDisplayEnv("Safari")
     assert displays == []
+
+
+def test_an_app_that_has_just_started_is_given_time_to_answer_before_it_counts_as_in_front(mac, monkeypatch):
+    """A desktop that had to start Safari asked whether it was in front before Safari answered Accessibility; no
+    answer counts as in front, so it was refused with "Switch to a different app"."""
+    state, displays = mac
+    waits = []
+    monkeypatch.setattr(vd, "_pump", waits.append)
+    state.starting = 3
+    env = vd.VirtualDisplayEnv("Safari", fixed_wait_s=0)
+    assert len(waits) == 3 and len(displays) == 1
+    env.close()
+    state.starting = 10 ** 9                                              # it never answers: refused, and soon
+    with pytest.raises(DesktopStartError, match="Switch to a different app"):
+        vd.VirtualDisplayEnv("Safari", launch_s=0.05)
+    assert vd.display_counts()["in_use"] == 0 and len(displays) == 1
 
 
 def test_a_window_the_app_will_not_make_main_is_made_key_through_window_server(mac):
