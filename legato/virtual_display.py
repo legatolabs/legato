@@ -212,19 +212,20 @@ class VirtualDisplayEnv(BackgroundEnv):
         stable_since = None
         next_attempt = 0.0
         while time.monotonic() < deadline:
-            current = self.m.front_app()
+            current = self.m.front_app()                 # lsappinfo: the reliable front signal
             if current not in (None, before, self.m.pid):
                 return  # The person moved to a different app of their own.
-            frontmost = self.m.attr(self.m.app, "AXFrontmost")
             now = time.monotonic()
-            if current == before and frontmost is False:
+            # Success only once lsappinfo says the person's app is front. AXFrontmost is a cross-check: it often
+            # reads None while our app is in fact frontmost, so a handback keyed on it alone would never fire.
+            if current == before and self.m.attr(self.m.app, "AXFrontmost") is not True:
                 if stable_since is None:
                     stable_since = now
                 if now >= watch_until and now - stable_since >= 0.3:
                     return
             else:
                 stable_since = None
-                if frontmost and next_attempt <= now:    # our app is in front: give it back, keep trying
+                if next_attempt <= now:                  # our app is (or may be) in front: give it back
                     self.m.activate(before)
                     next_attempt = now + 0.15
             time.sleep(0.05)

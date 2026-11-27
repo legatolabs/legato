@@ -187,15 +187,16 @@ def test_restoration_failure_is_bounded(focus_watch, unknown):
         focus_watch(focus, watch_s=0.0)
 
 
-def test_safari_can_activate_between_focus_reads(focus_watch):
+def test_handback_follows_lsappinfo_not_axfrontmost(focus_watch):
+    # lsappinfo (front_app) is the authority. While it says our app (100) is in front we hand the front back,
+    # even when AXFrontmost disagrees: live, AXFrontmost often reads None/False while the app is really frontmost,
+    # so a handback keyed on it alone would never fire and the action would time out.
     def focus(t):
-        if t < 0.05:
-            return 100, False, "agent"  # The two observations temporarily disagree.
         if t < 0.10:
-            return 100, True, "agent"
-        return 99, False, None
+            return 100, False, "agent"  # lsappinfo: our app is front; AXFrontmost says otherwise
+        return 99, False, None          # the person's app is front again
     attempts, finished = focus_watch(focus, watch_s=0.0)
-    assert attempts == [(0.05, 99)]
+    assert attempts and attempts[0][0] == 0.0 and all(pid == 99 for _, pid in attempts)
     assert finished >= 0.40
 
 

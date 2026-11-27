@@ -1,6 +1,7 @@
 """Opt-in check on a Mac. Leave the permission-granted terminal in front."""
 import os
 import sys
+import time
 
 import pytest
 
@@ -25,8 +26,16 @@ def test_virtual_displays_route_concurrent_safari_input(site):
     personal_app = AS.AXUIElementCreateApplication(initial.processIdentifier())
 
     def check_front():
-        err, frontmost = AS.AXUIElementCopyAttributeValue(personal_app, "AXFrontmost", None)
-        assert err == 0 and frontmost, "The user's original app must be verifiably frontmost"
+        # AXFrontmost is the strict check, but on a busy Mac it transiently returns kAXErrorCannotComplete
+        # (-25204); that is "could not read", not "not frontmost". Retry, and fall back to the window-list
+        # front (what the runtime itself trusts), which never blocks. A clean read of frontmost=False still fails.
+        for _ in range(20):
+            err, frontmost = AS.AXUIElementCopyAttributeValue(personal_app, "AXFrontmost", None)
+            if err == 0:
+                assert frontmost, "The user's original app must be verifiably frontmost"
+                return
+            time.sleep(0.05)
+        assert front_pid() == initial.processIdentifier(), "The user's original app must stay frontmost"
 
     check_front()
     with ExitStack() as stack:
