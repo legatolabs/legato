@@ -1182,7 +1182,9 @@ class BackgroundEnv(LocalEnv):
         elif t == "scroll":
             self._scroll(a)
         elif t == "drag":
-            raise safety.Unavailable("drag: background mode can't drag; use the keyboard or the app's menus")
+            ends = (a.x, a.y, a.x2, a.y2)
+            if None in ends or not self._mouse("drag", *self._screen(a.x, a.y), self._screen(a.x2, a.y2)):
+                raise safety.Unavailable("drag: background mode can't drag; use the keyboard or the app's menus")
         elif t == "wait":
             time.sleep(1.0)
 
@@ -1496,6 +1498,8 @@ class BackgroundEnv(LocalEnv):
             self._click_text(t, el, x, y)
             return
         if kind == "none":
+            if not a.keys and self._mouse(t, x, y):
+                return
             role = self.m.attr(el, "AXRole") if el is not None else None
             if role in CONTROL_ROLES and CHROMIUM.search(self.app) and self._in_web_page(el):
                 name = ROLE_NAMES.get(role) or role[2:].lower()
@@ -1529,6 +1533,12 @@ class BackgroundEnv(LocalEnv):
                 raise safety.Unavailable(f"{what}: selected it, but opening it needs a double click, which isn't "
                                          "possible in background mode; press the app's Open shortcut (cmd+o or "
                                          "cmd+Down) instead")
+
+    def _mouse(self, t: str, x: float, y: float, to: tuple[float, float] | None = None) -> bool:
+        """Press the mouse at screen point (x, y), `t` a click type or "drag" (then on to `to`), where there is
+        nothing Accessibility can press. False when that is not possible: here, always. A desktop that can send the
+        mouse to a window in the back (a virtual display's) does."""
+        return False
 
     def _click_text(self, t: str, el: Any, x: float, y: float) -> None:
         """Focus a text element and place the insertion point at (x, y); a double click selects the word there, a
