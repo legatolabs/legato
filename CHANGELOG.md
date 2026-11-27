@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Each agent can have a display of its own on a Mac.** `legato mcp --virtual-display`, `legato run
+  --virtual-display APP` and `legato.run(desktop="virtual-display", app=APP)` open a new window of the app on a new
+  extended display and work it in the background, so several agents and you do not share a screen. Safari is the
+  supported browser. See [docs/sandboxes.md](docs/sandboxes.md).
+- **Clicking a field in a web page no longer brings Safari in front of the app you are in.** The field was asked for
+  the keyboard focus, and Safari came forward until the front was handed back; a second agent that started in that
+  moment stopped with "Safari is in front". The field is now focused by placing the insertion point in it, which
+  Safari does in the back.
 - **`legato run --screen` and `legato.run(desktop="screen")` on a Mac wait the way the Mac app does:** cells of
   the screen that move on their own (a clock, a spinner in another app) no longer hold every action to the 2 s cap.
   `legato.local()` keeps its default (`wait="screen"`); pass `wait="cells"` for the same.

@@ -197,4 +197,4 @@ whole-desktop gestures require foreground control. Display creation uses the pri
 To check your Mac, install the checkout with `pip install -e '.[dev]'` and run
 `LEGATO_TEST_BACKGROUND=1 pytest -q tests/test_virtual_display_live.py` from a terminal with those permissions.
 Leave the terminal in front. The test opens two Safari windows on separate displays, types into both,
-and checks window contents, pointer position, foreground app, and clipboard.
+and checks window contents, pointer position and clipboard, and that the terminal stayed in front the whole time.
