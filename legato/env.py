@@ -47,20 +47,32 @@ class DesktopStartError(DesktopError):
 
 HELPER_PATH = "/tmp/legato_step.py"
 HELPER = r'''
-import hashlib, json, os, shutil, subprocess, sys, time
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time
 spec = json.loads(sys.argv[1])
 XWD = shutil.which("xwd")
+def grab_png():
+    directory = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
+    with tempfile.TemporaryDirectory(dir=directory) as folder:
+        path = os.path.join(folder, "screen.png")
+        capture = subprocess.run(["scrot", "-o", path], capture_output=True)
+        if capture.returncode:
+            raise OSError(capture.stderr.decode(errors="replace").strip()[:200] or "scrot failed")
+        with open(path, "rb") as stream:
+            frame = stream.read()
+        if not frame.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise OSError("scrot returned no PNG image")
+        return frame
+
 def grab():
     if XWD:
-        out = subprocess.run([XWD, "-root", "-silent"], capture_output=True).stdout
-        if len(out) >= 100:   # hash the pixels only: the xwd header and colormap vary between identical screens
+        result = subprocess.run([XWD, "-root", "-silent"], capture_output=True)
+        if result.returncode == 0 and len(result.stdout) >= 100:
             import struct
-            h = struct.unpack(">25I", out[:100])
-            out = out[h[0] + h[19] * 12:]
-    else:
-        subprocess.run(["scrot", "-o", "/dev/shm/legato.png"], capture_output=True)
-        out = open("/dev/shm/legato.png", "rb").read()
-    return hashlib.blake2b(out, digest_size=8).digest()
+            h = struct.unpack(">25I", result.stdout[:100])
+            pixels = result.stdout[h[0] + h[19] * 12:]  # omit the header and colormap
+            if pixels:
+                return hashlib.blake2b(pixels, digest_size=8).digest()
+    return hashlib.blake2b(grab_png(), digest_size=8).digest()
 t0 = time.monotonic()
 for cmd in spec["cmds"]:
     subprocess.run(cmd, capture_output=True)
@@ -86,11 +98,10 @@ while True:
 res = {"act_s": t1 - t0, "settle_s": time.monotonic() - t1, "capped": capped, "grabs": grabs}
 if spec.get("shot"):   # return the settled frame in the same call: one round trip per action
     import base64
-    subprocess.run(["scrot", "-o", "/dev/shm/legato_obs.png"], capture_output=True)
     try:
-        res["png"] = base64.b64encode(open("/dev/shm/legato_obs.png", "rb").read()).decode()
-    except OSError:
-        pass
+        res["png"] = base64.b64encode(grab_png()).decode()
+    except OSError as e:
+        res["capture_error"] = str(e)
 print(json.dumps(res))
 '''
 
@@ -420,6 +431,9 @@ class ShellEnv(Env):
 
     def _screenshot(self) -> bytes:
         out = self._call({"cmds": [], "rule": {**LOCAL_RULES["default"], "cap": 0}, "shot": True})
+        if not out.get("png"):
+            reason = out.get("capture_error") or "no frame from the display or scrot"
+            raise DesktopError(f"Could not capture the sandbox screen: {reason}")
         return base64.b64decode(out["png"])
 
     def _execute_only(self, a: Action) -> None:          # for fixed_wait_s: act, no wait

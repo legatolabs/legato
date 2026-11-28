@@ -283,24 +283,27 @@ impl Drop for Screen {
     }
 }
 
-/// Grab and hash. Without a display every grab hashes the same, as the Python helper's failed `xwd` does.
+/// Grab and hash. A failed display read leaves no frame for the final encoder.
 fn check(sc: &mut Option<Screen>) -> u64 {
-    match sc.as_mut() {
-        Some(s) => {
-            if s.grab() {
-                xxhash_rust::xxh3::xxh3_64(s.frame())
-            } else {
-                xxhash_rust::xxh3::xxh3_64(&[])
-            }
+    if let Some(s) = sc {
+        if s.grab() {
+            return xxhash_rust::xxh3::xxh3_64(s.frame());
         }
-        None => xxhash_rust::xxh3::xxh3_64(&[]),
+        *sc = None;
     }
+    xxhash_rust::xxh3::xxh3_64(&[])
 }
 
 fn scrot_png() -> Option<Vec<u8>> {
-    let path = "/dev/shm/legato_obs.png";
-    Command::new("scrot").args(["-o", path]).stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?;
-    std::fs::read(path).ok()
+    let dir = tempfile::tempdir().ok()?;
+    let path = dir.path().join("screen.png");
+    let status = Command::new("scrot").arg("-o").arg(&path)
+        .stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?;
+    if !status.success() {
+        return None;
+    }
+    let png = std::fs::read(path).ok()?;
+    png.starts_with(b"\x89PNG\r\n\x1a\n").then_some(png)
 }
 
 fn run_cmd(argv: &[String]) -> Result<(), String> {
