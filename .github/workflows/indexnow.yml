@@ -10,7 +10,7 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Wait for the Vercel deploy, then submit every sitemap URL
         run: |
           key=$(basename site/[0-9a-f]*.txt .txt)
