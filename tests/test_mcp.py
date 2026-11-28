@@ -281,9 +281,10 @@ def test_run_task_passes_its_deadline_and_says_status_in_its_description(monkeyp
         assert r.structured_content["status"] == "timeout"
         assert tool.output_schema["required"] == ["status", "answer", "seconds", "steps", "error", "cost_usd"]
         await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t"})
-        await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 0})
+        expired = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 0})
+        assert expired.is_error and expired.structured_content["steps"] == 0
     asyncio.run(go())
-    assert got[0]["timeout_s"] == 90.0 and got[1]["timeout_s"] is None and got[2]["timeout_s"] == 0
+    assert len(got) == 2 and 0 < got[0]["timeout_s"] <= 90 and got[1]["timeout_s"] is None
 
 
 def test_run_task_under_record_keeps_each_step(monkeypatch, tmp_path):
@@ -671,3 +672,29 @@ def test_windows_text_wait_passes_its_remaining_budget_to_uia(monkeypatch):
     assert len(calls) == 2 and 0 < calls[1][1] < calls[0][1] <= 2
     for command, timeout in calls:
         assert f"$maxMs = {int(timeout * 1000)}\n" in command
+
+
+@pytest.mark.parametrize("failed_open", [False, True])
+def test_run_task_spends_one_budget_on_opening_and_running(monkeypatch, failed_open):
+    import time
+    from legato import agent
+    a_model(monkeypatch)
+    releases = []
+
+    def open_desktop(size):
+        time.sleep(0.15)
+        if failed_open:
+            raise legato.DesktopStartError("could not start")
+        return lambda: releases.append(True), legato.attach(screenshot=png, execute=lambda action: None)
+
+    srv = build_server(open_desktop)
+    monkeypatch.setattr(agent, "agent_for", lambda *a, **kwargs: pytest.fail("created model after timeout"))
+
+    async def go():
+        for timeout in (0, 0.05):
+            r = await srv.call_tool("desktop_run_task", {"task": "x", "timeout_s": timeout})
+            assert r.is_error and r.structured_content["status"] == "timeout"
+            assert r.structured_content["steps"] == 0
+            assert r.structured_content["seconds"] >= timeout
+    asyncio.run(go())
+    assert releases == ([] if failed_open else [True])

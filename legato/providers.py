@@ -52,7 +52,11 @@ def e2b(width: int, height: int, *, timeout_s: float | None = None) -> tuple[Any
         sb = Sandbox.create(resolution=(width, height), timeout=3600, **kw)
     except Exception as e:  # noqa: BLE001 - a bad key, no quota, the network: one typed error with E2B's reason
         raise DesktopStartError(f"the E2B desktop could not start: {type(e).__name__}: {e}") from e
-    return sb, attach(sb)
+    try:
+        return sb, attach(sb)
+    except BaseException:
+        close(sb)
+        raise
 
 
 def local(width: int, height: int, **options: Any) -> tuple[Any, Env]:
@@ -178,10 +182,10 @@ def docker(width: int, height: int, image: str | None = None, *, timeout_s: floa
                 time.sleep(0.5)
                 break
             time.sleep(0.1)
+        return stop, attach(shell=run)
     except BaseException:
         stop()
         raise
-    return stop, attach(shell=run)
 
 
 BUILTIN: dict[str, Factory] = {"e2b": e2b, "local": local, "docker": docker}

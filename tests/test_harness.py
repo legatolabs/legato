@@ -894,3 +894,31 @@ def test_on_step_gets_the_running_usage_and_every_run_has_a_trace_and_can_keep_i
     assert all(isinstance(v, (str, int, float, bool, list)) for e in res.trace for v in e.values())    # paths, not images
     res = legato.Harness("m", server["url"]).run("click it", fake_env([]))
     assert len(res.trace) == 1 and "screenshot" not in res.trace[0]
+
+
+@pytest.mark.parametrize("limit, status", [("cancel", "cancelled"), ("timeout_s", "timeout"),
+                                           ("max_cost_usd", "max_cost")])
+def test_sdk_already_stopped_skips_desktop_and_model(monkeypatch, limit, status):
+    from legato import agent
+    cancel = threading.Event()
+    cancel.set()
+    monkeypatch.setattr(agent, "open_desktop", lambda *a, **kw: pytest.fail("opened a desktop"))
+    monkeypatch.setattr(agent, "agent_for", lambda *a, **kw: pytest.fail("created a model client"))
+    res = legato.run("task", "docker", **{limit: cancel if limit == "cancel" else 0})
+    assert res.status == status and res.steps == 0 and not res.done
+    assert res.task == "task" and res.usage["cost_usd"] == 0 and res.error
+
+
+def test_sdk_cancel_during_open_releases_desktop_before_model_setup(monkeypatch):
+    from legato import agent
+    cancel = threading.Event()
+    released = []
+
+    def open_desktop(*args, **kwargs):
+        cancel.set()
+        return fake_env([]), lambda: released.append(True), "test desktop"
+
+    monkeypatch.setattr(agent, "open_desktop", open_desktop)
+    monkeypatch.setattr(agent, "agent_for", lambda *a, **kw: pytest.fail("created a model client"))
+    res = legato.run("task", "docker", cancel=cancel)
+    assert res.status == "cancelled" and released == [True]

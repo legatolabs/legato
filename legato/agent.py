@@ -23,7 +23,7 @@ from legato import safety
 from legato.env import DesktopStartError, Env
 # ANSWER_NOTE is added to a task run through legato.run, `legato run` and desktop_run_task, so a question gets its
 # answer back; a done without one then gets one more turn when the task's words ask (asks_for_information)
-from legato.harness import ANSWER_NOTE, Harness, RunResult, asks_for_information  # noqa: F401
+from legato.harness import ANSWER_NOTE, Harness, RunResult, _Limits, asks_for_information  # noqa: F401
 
 # What legato.run says for a desktop name that is none of these (the CLI says it with --sandbox's words).
 DESKTOPS = ('"background", "screen", "docker", "docker:IMAGE", "e2b", "path/to/file.py:function" or '
@@ -156,8 +156,11 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
     confirm(description) -> bool decides each one: False skips the action and the model is told to find another
     way. None never asks and runs them all; legato.safety.deny refuses them all, even at a terminal."""
     t0 = time.monotonic()
-    end = None if timeout_s is None else t0 + max(0.0, float(timeout_s))
-    left = (lambda: None) if end is None else (lambda: max(0.0, end - time.monotonic()))
+    limits = _Limits(timeout_s, cancel, max_cost_usd)
+    initial = RunResult(task)
+    if limits.hit(initial):
+        initial.wall_s = time.monotonic() - t0
+        return initial
     if confirm == "auto":                         # nobody to ask: refuse, rather than run it unseen
         confirm = safety.default_confirm(unattended=safety.deny)
     if isinstance(desktop, Env):
@@ -165,21 +168,24 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
     else:
         from legato import providers
         try:
-            env, close, _ = open_desktop(desktop, task=task, app=app, confirm=confirm, timeout_s=left())
+            env, close, _ = open_desktop(desktop, task=task, app=app, confirm=confirm, timeout_s=limits.remaining())
         except providers.SpecError as e:
             why = f"cannot load {e.path}" if e.path else f"use {DESKTOPS}"
             raise ValueError(f"desktop={e.spec!r} is not a desktop: {why}") from None
         except (RuntimeError, OSError) as e:          # Docker stopped, no screen permission, an app that won't open
-            if end is not None and time.monotonic() >= end:
+            if limits.remaining() == 0:
                 return RunResult(task, error=f"the run's time limit ({timeout_s:g} s) ran out while the desktop was "
                                              f"opening: {e}"[:300], status="timeout", wall_s=time.monotonic() - t0)
             return RunResult(task, error=f"cannot start the desktop: {e}"[:300], status="error",
                              wall_s=time.monotonic() - t0)
     try:
+        if limits.hit(initial):                  # a custom desktop can finish opening after the run has stopped
+            initial.wall_s = time.monotonic() - t0
+            return initial
         agent = agent_for(env, model=model, base_url=base_url, api_key=api_key, provider=provider, **options)
-        res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, timeout_s=left(),
+        res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, timeout_s=limits.remaining(),
                         cancel=cancel, raise_desktop_errors=False, max_cost_usd=max_cost_usd, record_dir=record_dir)
-        if res.status == "timeout" and end is not None:      # the limit the caller set, not the part left for the run
+        if res.status == "timeout" and timeout_s is not None:   # report the original budget
             res.error = f"the run's time limit ({timeout_s:g} s) ran out"
         res.task = task
         return res

@@ -415,6 +415,9 @@ class _Limits:
         if self.record_dir:
             os.makedirs(self.record_dir, exist_ok=True)
 
+    def remaining(self) -> float | None:
+        return None if self.deadline is None else max(0.0, self.deadline - time.monotonic())
+
     def shot(self, png: bytes | None, name: str | None = None) -> str | None:
         """Save a screenshot under record_dir and return its path (None without record_dir)."""
         if not self.record_dir or not png:
