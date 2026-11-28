@@ -143,8 +143,8 @@ fn encode_png(data: &[u8], f: Fmt) -> Option<Vec<u8>> {
         let mut e = png::Encoder::new(&mut out, f.w as u32, f.h as u32);
         e.set_color(png::ColorType::Rgb);
         e.set_depth(png::BitDepth::Eight);
-        e.set_compression(png::Compression::Default);
-        e.set_filter(png::FilterType::Up);
+        e.set_compression(png::Compression::Balanced);
+        e.set_filter(png::Filter::Up);
         let mut wr = e.write_header().ok()?;
         wr.write_image_data(&rgb).ok()?;
     }
@@ -461,7 +461,7 @@ mod tests {
         let f = fmt(2, 2, 32, true, (0xff0000, 0x00ff00, 0x0000ff));
         let p = encode_png(&[1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0], f).unwrap();
         let mut r = png::Decoder::new(std::io::Cursor::new(p)).read_info().unwrap();
-        let mut buf = vec![0; r.output_buffer_size()];
+        let mut buf = vec![0; r.output_buffer_size().expect("small test image")];
         r.next_frame(&mut buf).unwrap();
         assert_eq!(buf, vec![3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10]);
     }
