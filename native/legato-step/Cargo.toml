@@ -8,13 +8,13 @@ description = "Legato's in-sandbox helper: run an action, wait until the screen 
 publish = false
 
 [dependencies]
-x11rb = { version = "0.13", default-features = false, features = ["shm"] }
+x11rb = { version = "0.14", default-features = false, features = ["shm"] }
 libc = "0.2"
 tempfile = { version = "3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-png = "0.17"
-base64 = "0.22"
+png = "0.18"
+base64 = "0.23"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [profile.release]
