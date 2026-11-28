@@ -1,0 +1,510 @@
+{
+ "summary": {
+  "mode": "live",
+  "clients run": 3,
+  "stopped": null,
+  "per client": [
+   {
+    "client": 1,
+    "display id": "0x5",
+    "new Safari window": [
+     612
+    ],
+    "token": "client1x8999",
+    "token read back": true,
+    "its page received": [
+     "client1x8999"
+    ],
+    "token ok": true,
+    "server pid": 11750,
+    "error": null
+   },
+   {
+    "client": 2,
+    "display id": "0x5",
+    "new Safari window": [
+     619
+    ],
+    "token": "client2x9066",
+    "token read back": true,
+    "its page received": [
+     "client2x9066"
+    ],
+    "token ok": true,
+    "server pid": 13676,
+    "error": null
+   },
+   {
+    "client": 3,
+    "display id": "0x5",
+    "new Safari window": [
+     626
+    ],
+    "token": "client3x9133",
+    "token read back": true,
+    "its page received": [
+     "client3x9133"
+    ],
+    "token ok": true,
+    "server pid": 15607,
+    "error": null
+   }
+  ],
+  "Safari windows before the run": [
+   491,
+   492,
+   540
+  ],
+  "release said": "disconnected 1 virtual display",
+  "release again said": "disconnected 0 virtual displays",
+  "helper's own count after release (made, removed, connected)": [
+   1,
+   1,
+   0
+  ],
+  "WindowServer log: displays connected": 1,
+  "WindowServer log: displays removed": 1,
+  "WindowServer latency s, max": 0.009,
+  "front app was Safari, samples by phase": {},
+  "samples": 2903,
+  "samples with the person in a third app": 0,
+  "helper running at the end": false,
+  "checks": {
+   "three clients ran": true,
+   "one display id for all three": true,
+   "three distinct windows that did not exist before": true,
+   "three correct tokens": true,
+   "WindowServer logged 1 connected and 1 removed": true,
+   "the helper counted 1 made, 1 removed, 0 connected after release": true
+  },
+  "accepted": true
+ },
+ "phases": [
+  {
+   "phase": "before",
+   "from": "09:13:39",
+   "s": 180,
+   "colorsync requests": 215,
+   "per minute": 71.6,
+   "displays made": 0,
+   "removed": 0
+  },
+  {
+   "phase": "client 1",
+   "from": "09:16:39",
+   "s": 7,
+   "colorsync requests": 9,
+   "per minute": 81.2,
+   "displays made": 1,
+   "removed": 0
+  },
+  {
+   "phase": "idle 1",
+   "from": "09:16:46",
+   "s": 60,
+   "colorsync requests": 84,
+   "per minute": 83.8,
+   "displays made": 0,
+   "removed": 0
+  },
+  {
+   "phase": "client 2",
+   "from": "09:17:46",
+   "s": 7,
+   "colorsync requests": 11,
+   "per minute": 95.1,
+   "displays made": 0,
+   "removed": 0
+  },
+  {
+   "phase": "idle 2",
+   "from": "09:17:53",
+   "s": 60,
+   "colorsync requests": 83,
+   "per minute": 82.8,
+   "displays made": 0,
+   "removed": 0
+  },
+  {
+   "phase": "client 3",
+   "from": "09:18:53",
+   "s": 7,
+   "colorsync requests": 9,
+   "per minute": 75.6,
+   "displays made": 0,
+   "removed": 0
+  },
+  {
+   "phase": "idle 3",
+   "from": "09:19:00",
+   "s": 60,
+   "colorsync requests": 84,
+   "per minute": 83.8,
+   "displays made": 0,
+   "removed": 0
+  },
+  {
+   "phase": "release",
+   "from": "09:20:00",
+   "s": 9,
+   "colorsync requests": 15,
+   "per minute": 103.9,
+   "displays made": 0,
+   "removed": 1
+  },
+  {
+   "phase": "after",
+   "from": "09:20:09",
+   "s": 241,
+   "colorsync requests": 380,
+   "per minute": 94.7,
+   "displays made": 0,
+   "removed": 0
+  }
+ ],
+ "clients": [
+  {
+   "client": 1,
+   "stop": "desktop_close, then disconnect",
+   "open s": 3.5,
+   "open said": "desktop_id: 7614ddb5d93d (1248x736): a new Safari window on its own virtual display, worked in the background; the perso",
+   "open is an error": false,
+   "open structured": {
+    "desktop_id": "7614ddb5d93d",
+    "width": 1248,
+    "height": 736,
+    "started": "http://127.0.0.1:51858/?client=1",
+    "start_error": null
+   },
+   "display id": "0x5",
+   "display size": [
+    1280,
+    800
+   ],
+   "server pid": 11750,
+   "helper pid": 11765,
+   "helper counts at open": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "windows on the display": [
+    612
+   ],
+   "windows not seen before": [
+    612
+   ],
+   "new windows": [
+    612
+   ],
+   "its window is new": true,
+   "its new window is on the display": true,
+   "act errors": [],
+   "read back": [
+    "page \"V:client1x8999\" http://127.0.0.1:51858/?client=1",
+    "- textbox \"name\": \"client1x8999\" [focused]",
+    "- text \"client1x8999\""
+   ],
+   "its page shows its token": true,
+   "close said": "closed 7614ddb5d93d after 3 s",
+   "token": "client1x8999",
+   "its page received": [
+    "client1x8999"
+   ],
+   "only its page received its token": true,
+   "token ok": true,
+   "s": 6.3,
+   "server process ended": true,
+   "helper counts after it stopped": [
+    1,
+    0,
+    1,
+    0
+   ],
+   "display still connected after it stopped": true,
+   "person's hands idle s": 201
+  },
+  {
+   "client": 2,
+   "stop": "disconnect with the desktop open",
+   "open s": 3.9,
+   "open said": "desktop_id: af485d95bf49 (1248x736): a new Safari window on its own virtual display, worked in the background; the perso",
+   "open is an error": false,
+   "open structured": {
+    "desktop_id": "af485d95bf49",
+    "width": 1248,
+    "height": 736,
+    "started": "http://127.0.0.1:51858/?client=2",
+    "start_error": null
+   },
+   "display id": "0x5",
+   "display size": [
+    1280,
+    800
+   ],
+   "server pid": 13676,
+   "helper pid": 11765,
+   "helper counts at open": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "windows on the display": [
+    619
+   ],
+   "windows not seen before": [
+    619
+   ],
+   "new windows": [
+    619
+   ],
+   "its window is new": true,
+   "its new window is on the display": true,
+   "act errors": [],
+   "read back": [
+    "page \"V:client2x9066\" http://127.0.0.1:51858/?client=2",
+    "- textbox \"name\": \"client2x9066\" [focused]",
+    "- text \"client2x9066\""
+   ],
+   "its page shows its token": true,
+   "token": "client2x9066",
+   "its page received": [
+    "client2x9066"
+   ],
+   "only its page received its token": true,
+   "token ok": true,
+   "s": 6.6,
+   "server process ended": true,
+   "helper counts after it stopped": [
+    1,
+    0,
+    1,
+    0
+   ],
+   "display still connected after it stopped": true,
+   "person's hands idle s": 268
+  },
+  {
+   "client": 3,
+   "stop": "desktop_close, then disconnect",
+   "open s": 4.0,
+   "open said": "desktop_id: 91e7d1a5cf66 (1248x736): a new Safari window on its own virtual display, worked in the background; the perso",
+   "open is an error": false,
+   "open structured": {
+    "desktop_id": "91e7d1a5cf66",
+    "width": 1248,
+    "height": 736,
+    "started": "http://127.0.0.1:51858/?client=3",
+    "start_error": null
+   },
+   "display id": "0x5",
+   "display size": [
+    1280,
+    800
+   ],
+   "server pid": 15607,
+   "helper pid": 11765,
+   "helper counts at open": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "windows on the display": [
+    626
+   ],
+   "windows not seen before": [
+    626
+   ],
+   "new windows": [
+    626
+   ],
+   "its window is new": true,
+   "its new window is on the display": true,
+   "act errors": [],
+   "read back": [
+    "page \"V:client3x9133\" http://127.0.0.1:51858/?client=3",
+    "- textbox \"name\": \"client3x9133\" [focused]",
+    "- text \"client3x9133\""
+   ],
+   "its page shows its token": true,
+   "close said": "closed 91e7d1a5cf66 after 3 s",
+   "token": "client3x9133",
+   "its page received": [
+    "client3x9133"
+   ],
+   "only its page received its token": true,
+   "token ok": true,
+   "s": 6.8,
+   "server process ended": true,
+   "helper counts after it stopped": [
+    1,
+    0,
+    1,
+    0
+   ],
+   "display still connected after it stopped": true,
+   "person's hands idle s": 335
+  }
+ ],
+ "health": [
+  {
+   "at": "09:16:39",
+   "step": "before",
+   "windowserver s": 0.008,
+   "displays online": [
+    "0x1"
+   ],
+   "helper": null
+  },
+  {
+   "at": "09:16:46",
+   "step": "after client 1",
+   "windowserver s": 0.009,
+   "displays online": [
+    "0x1",
+    "0x5"
+   ],
+   "helper": {
+    "pid": 11765,
+    "created": 1,
+    "removed": 0,
+    "connected": 1,
+    "in_use": 0
+   }
+  },
+  {
+   "at": "09:17:46",
+   "step": "after idle 1",
+   "windowserver s": 0.008,
+   "displays online": [
+    "0x1",
+    "0x5"
+   ],
+   "helper": {
+    "pid": 11765,
+    "created": 1,
+    "removed": 0,
+    "connected": 1,
+    "in_use": 0
+   }
+  },
+  {
+   "at": "09:17:53",
+   "step": "after client 2",
+   "windowserver s": 0.007,
+   "displays online": [
+    "0x1",
+    "0x5"
+   ],
+   "helper": {
+    "pid": 11765,
+    "created": 1,
+    "removed": 0,
+    "connected": 1,
+    "in_use": 0
+   }
+  },
+  {
+   "at": "09:18:53",
+   "step": "after idle 2",
+   "windowserver s": 0.008,
+   "displays online": [
+    "0x1",
+    "0x5"
+   ],
+   "helper": {
+    "pid": 11765,
+    "created": 1,
+    "removed": 0,
+    "connected": 1,
+    "in_use": 0
+   }
+  },
+  {
+   "at": "09:19:00",
+   "step": "after client 3",
+   "windowserver s": 0.008,
+   "displays online": [
+    "0x1",
+    "0x5"
+   ],
+   "helper": {
+    "pid": 11765,
+    "created": 1,
+    "removed": 0,
+    "connected": 1,
+    "in_use": 0
+   }
+  },
+  {
+   "at": "09:20:00",
+   "step": "after idle 3",
+   "windowserver s": 0.008,
+   "displays online": [
+    "0x1",
+    "0x5"
+   ],
+   "helper": {
+    "pid": 11765,
+    "created": 1,
+    "removed": 0,
+    "connected": 1,
+    "in_use": 0
+   }
+  },
+  {
+   "at": "09:20:09",
+   "step": "after release",
+   "windowserver s": 0.008,
+   "displays online": [
+    "0x1"
+   ],
+   "helper": {
+    "pid": 11765,
+    "created": 1,
+    "removed": 1,
+    "connected": 0,
+    "in_use": 0
+   }
+  },
+  {
+   "at": "09:21:09",
+   "step": "after +1",
+   "windowserver s": 0.009,
+   "displays online": [
+    "0x1"
+   ],
+   "helper": null
+  },
+  {
+   "at": "09:22:09",
+   "step": "after +2",
+   "windowserver s": 0.009,
+   "displays online": [
+    "0x1"
+   ],
+   "helper": null
+  },
+  {
+   "at": "09:23:09",
+   "step": "after +3",
+   "windowserver s": 0.008,
+   "displays online": [
+    "0x1"
+   ],
+   "helper": null
+  },
+  {
+   "at": "09:24:10",
+   "step": "after +4",
+   "windowserver s": 0.008,
+   "displays online": [
+    "0x1"
+   ],
+   "helper": null
+  }
+ ]
+}

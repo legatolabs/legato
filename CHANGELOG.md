@@ -16,7 +16,10 @@
   process (`legato.display_helper`), started by the first desktop, now holds the displays for every Legato process
   on the Mac. A process leases one for each desktop; when it closes the desktop, exits or crashes, the lease ends
   and the display stays connected for the next process. `python -m legato.display_helper release` disconnects the
-  displays not in use and `status` lists them. `LEGATO_DISPLAY_HELPER=0` runs without the helper.
+  displays not in use and `status` lists them. `LEGATO_DISPLAY_HELPER=0` runs without the helper. Three MCP servers
+  run one after another shared one display, connected once and removed once
+  ([docs/benchmarks.md](docs/benchmarks.md#virtual-displays-across-three-mcp-servers-single-check)). A desktop has to
+  be opened from an ordinary desktop Space, not while a full-screen app's Space is active.
 - **Clicking a field in a web page no longer brings Safari in front of the app you are in.** The field was asked for
   the keyboard focus, and Safari came forward until the front was handed back; a second agent that started in that
   moment stopped with "Safari is in front". The field is now focused by placing the insertion point in it, which

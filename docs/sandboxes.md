@@ -199,6 +199,8 @@ Grant Accessibility and Screen Recording to the host running Legato in System Se
 Different apps can receive input concurrently. Two virtual-display agents in the same app take turns with
 each action because macOS shares keyboard focus across that app's windows. You can work in another app.
 Bringing the target app to the front pauses agent input until you switch away and the agent retries.
+Open desktops from an ordinary desktop Space: while a full-screen app's Space is active, the app's new window opens
+on another Space, where Legato cannot find it, and `desktop_open` fails.
 Use this mode for every agent driving that app. All windows share the app's account and underlying data.
 
 This mode uses window-targeted Accessibility actions and process-targeted keys. It supports Safari and
@@ -210,3 +212,7 @@ To check your Mac, install the checkout with `pip install -e '.[dev]'` and run
 `LEGATO_TEST_BACKGROUND=1 pytest -q tests/test_virtual_display_live.py` from a terminal with those permissions.
 Leave the terminal in front. The test opens two Safari windows on separate displays, types into both,
 and checks window contents, pointer position and clipboard, and that the terminal stayed in front the whole time.
+`LEGATO_TEST_BACKGROUND=1 pytest -q tests/test_three_clients.py` starts three MCP servers one after another and
+checks that they share one display, connected once and removed once
+([a measured run](benchmarks.md#virtual-displays-across-three-mcp-servers-single-check)).
+`python tests/three_clients.py --preflight` says whether it could start, and connects nothing.

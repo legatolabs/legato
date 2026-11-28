@@ -144,6 +144,33 @@ desktop's terminal, tried an invalid and a valid email, and reported both messag
 
 One run, not a benchmark. Raw data: [benchmarks/results/mcp/claude-code-signup](../benchmarks/results/mcp/claude-code-signup).
 
+## Virtual displays across three MCP servers (single check)
+
+A [virtual display](sandboxes.md#virtual-displays-in-your-mac-login-experimental) is kept by a helper process after
+the MCP server that used it stops. Three MCP clients ran one after another, each with its own
+`legato mcp --virtual-display` server: open a Safari desktop at the same size, type a token into its page, read it
+back, stop (the second without closing its desktop). Then the idle display was released once.
+
+| | result |
+|---|---|
+| display ids used by the three servers | 1 |
+| new Safari windows | 3, a different one for each client |
+| pages holding their own token and no other | 3 of 3 |
+| displays connected / removed, in WindowServer's log | 1 / 1 |
+| server start to an open desktop with its page loaded | 3.5–4.0 s |
+| a new process's wait for WindowServer | 0.007–0.009 s at all 12 readings |
+| Safari in front of the person's app | 0 of 2,903 samples |
+
+Connecting or removing a display makes the system color service answer more requests from then on. It answered 71.6
+a minute before the run, 82.8–83.8 in each of the three idle minutes with the display connected, and 94.7 over the 4
+minutes after the release. A server starting and stopping on the kept display did not move the rate; the one connect
+and the one removal each did, which is why displays are kept.
+
+One run on macOS 26.3.1, started from an ordinary desktop Space with Terminal in front. Started with a full-screen
+app's Space active, the first desktop did not open: Safari's new window was on another Space. To reproduce:
+`LEGATO_TEST_BACKGROUND=1 python tests/three_clients.py`. Raw data:
+[benchmarks/results/virtual-display](../benchmarks/results/virtual-display).
+
 ## What these results do not show
 
 - Only office tasks.
