@@ -485,7 +485,9 @@ class MacApp:
     def open_url(self, url: str) -> None:
         """Open `url` in this app (a browser) without asking for the front. Some browsers (Chrome) take it anyway:
         BackgroundEnv gives it back."""
-        subprocess.run(["open", "-g", self.flag, self.name, url], capture_output=True, timeout=30)
+        result = subprocess.run(["open", "-g", self.flag, self.name, url], capture_output=True, timeout=30)
+        if result.returncode:
+            raise DesktopError(f"macOS could not open the URL in {self.name} (open exited {result.returncode})")
 
     def pointer(self) -> tuple[float, float]:
         p = self.Q.CGEventGetLocation(self.Q.CGEventCreate(None))
@@ -1015,23 +1017,28 @@ class BackgroundEnv(LocalEnv):
                 keys.append(n.lower())
         return SYSTEM_KEYS.get((flags, keys[0])) if len(keys) == 1 else None
 
-    def _focus_own(self) -> bool | None:
+    def _focus_own(self, target: Any = None) -> bool | None:
         """Make its window the app's main window, so keys posted to the app (and menu items) reach it rather than
         another window of the app (the person's, or another desktop's): checked on Safari with two windows. False
         when another window still has the keyboard after that (something else made it main), None when it can't be
         told."""
-        try:
-            self.window()
-            el = self._ax_window()
-        except DesktopError:
-            return None
+        el = target
+        if el is None:
+            try:
+                self.window()
+                el = self._ax_window()
+            except DesktopError:
+                return None
         if el is None:
             return None
         for _ in range(3):
             if self.m.attr(el, "AXMain") is not True:
                 self.m.set(el, "AXMain", True)
             focused = self.m.attr(self.m.app, "AXFocusedWindow")
-            if focused is None or focused == el or self._sheet_on(focused, el):
+            if focused is None:
+                if target is None or self.m.attr(el, "AXMain") is True:
+                    return True
+            elif focused == el or (target is None and self._sheet_on(focused, el)):
                 return True
             time.sleep(0.05)
         return False
@@ -1051,7 +1058,7 @@ class BackgroundEnv(LocalEnv):
         comes from the browser's New Window menu item and the page from its address field, both through
         Accessibility (no Apple Events permission), so the person's tabs stay as they were and out of sight, and a
         query string is kept. `close()` closes the window. If that fails, the URL goes to its window as a tab
-        (`open -g`)."""
+        (`open -g`). An owned window that never shows the page raises DesktopError."""
         before = self.m.front_pid()
         try:
             win, self.fresh = self.fresh, None
@@ -1063,10 +1070,23 @@ class BackgroundEnv(LocalEnv):
                     if win is not None:
                         self.opened.append(win)
                         self.kind = "window"
-            if win is not None and self._load(win, url, wait_s):
+            deadline = time.monotonic() + wait_s
+            previous = ""
+            if win is not None:
+                page = self._find_role(win, "AXWebArea", limit=500)
+                if page is not None:
+                    previous = _url(self.m.attr(page, "AXURL"))
+            if win is not None and self._load(win, url, previous, deadline):
                 return
-            self._focus_own()                     # its own window takes the tab, not the person's
+            if self._focus_own(win) is False:
+                raise DesktopError(f"Could not open the URL: another {self.app} window has the keyboard")
+            if win is not None and time.monotonic() >= deadline:
+                raise DesktopError(f"{self.app} did not show the requested page in the window Legato opened")
             self.m.open_url(url)
+            if win is not None:
+                if not self._wait_page(win, url, previous, deadline):
+                    raise DesktopError(f"{self.app} did not show the requested page in the window Legato opened")
+                return
             for _ in range(20):                   # a browser that takes the front does so within a second or two
                 time.sleep(0.1)
                 if self.m.front_pid() == self.m.pid:
@@ -1074,7 +1094,7 @@ class BackgroundEnv(LocalEnv):
         finally:
             self.give_back_front(before)
 
-    def _load(self, win: Any, url: str, wait_s: float) -> bool:
+    def _load(self, win: Any, url: str, previous: str, deadline: float) -> bool:
         """Type `url` into `win`'s address field and confirm it; True once its page has loaded and has the focus (so
         clicks and keys reach the page at once, not the address field)."""
         field = self._find_role(win, "AXTextField", limit=500)
@@ -1083,19 +1103,26 @@ class BackgroundEnv(LocalEnv):
         self.m.set(field, "AXFocused", True)
         if not (self.m.set(field, "AXValue", url) and self.m.perform(field, "AXConfirm")):
             return False
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < wait_s:
+        return self._wait_page(win, url, previous, deadline, allow_fallback=True)
+
+    def _wait_page(self, win: Any, url: str, previous: str, deadline: float, *, allow_fallback: bool = False) -> bool:
+        start = time.monotonic()
+        fallback_at = start + min(4.0, max(0.0, deadline - start) / 2)
+        while True:
             page = self._find_role(win, "AXWebArea", limit=500)
             a = self._attrs(page, ["AXURL", "AXElementBusy", "AXLoaded"]) if page is not None else {}
             now = _url(a.get("AXURL"))
-            if _is_page(now, url):
+            if _is_page(now, url) and (now != previous or now.rstrip("/") == url.rstrip("/")):
                 if a.get("AXElementBusy") is not True and a.get("AXLoaded") is not False:
                     self.m.set(page, "AXFocused", True)
                     return True
-            elif time.monotonic() - t0 > 4.0:
-                return False                      # still the new window's own page: the field did not take it
-            time.sleep(0.05)
-        return False
+                until = deadline
+            else:
+                until = min(deadline, fallback_at) if allow_fallback else deadline
+            left = until - time.monotonic()
+            if left <= 0:
+                return False
+            time.sleep(min(0.05, left))
 
     def close(self) -> None:
         """Close the browser windows it opened (their close button, through Accessibility) and let go of its windows.

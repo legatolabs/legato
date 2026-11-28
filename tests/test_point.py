@@ -241,6 +241,10 @@ def test_a_planner_whose_harness_has_a_shell_names_commands_and_reads_their_outp
     res = h.run("count", desktop(log))
     assert res.done and ran == ["ls | wc -l"] and res.steps == 2 and res.planner["calls"] == 2
     assert [a.keys for a in log if a.type == "key"] == ["ctrl+s"]
+    batch = res.timings[0]
+    shell_time, key_time = batch["actions"]
+    assert shell_time["a"] == res.actions[0][:80] and key_time["a"] == res.actions[1][:80]
+    assert shell_time["act_s"] + key_time["act_s"] == batch["act_s"]
     first, again = p.client.sent[0], p.client.sent[1]["messages"][1]["content"][0]["text"]
     assert '{"shell": "<command>"}' in first["messages"][0]["content"] and "applescript" not in first["messages"][0]["content"]
     assert "shell" in first["tools"][0]["function"]["parameters"]["properties"]["actions"]["items"]["properties"]
@@ -301,10 +305,15 @@ def test_on_windows_the_shell_tool_is_powershell_and_the_planner_is_told_so(monk
     class Done:
         returncode = 0
 
-        def communicate(self, timeout=None):
-            return b"3 files\r\n", None
+        def wait(self, timeout=None):
+            return 0
+
+    def popen(cmd, **kw):
+        ran.update(cmd=cmd, kw=kw)
+        kw["stdout"].write(b"3 files\r\n")          # the command's output goes to the file the tool reads back
+        return Done()
     monkeypatch.setattr(tools.sys, "platform", "win32")
-    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: (ran.update(cmd=cmd, kw=kw), Done())[1])
+    monkeypatch.setattr(subprocess, "Popen", popen)
     sh = legato.tools.bash()
     assert sh.runs == "PowerShell" and "PowerShell" in sh.description and sh.name == "bash"
     p = Planner("big", "http://x/v1", style="point",
@@ -420,4 +429,4 @@ def test_a_batchs_timing_says_which_action_each_wait_followed():
     assert all(set(x) >= {"act_s", "settle_s", "obs_s"} for x in per)
     for k in ("act_s", "settle_s", "obs_s"):                                       # the turn's sums are the actions'
         assert abs(sum(x[k] for x in per) - res.timings[0][k]) < 1e-9
-    assert "act_s" in res.report() or res.report()                                 # the report still adds up
+    assert res.done and "done in" in res.report()

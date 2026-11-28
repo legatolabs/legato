@@ -579,9 +579,10 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
                     if isinstance(a, ToolCall):     # a command: its output goes into the list the planner reads
                         t1 = time.monotonic()
                         out = h.call_tool(a)
-                        timing["act_s"] += time.monotonic() - t1
+                        elapsed = time.monotonic() - t1
+                        timing["act_s"] += elapsed
                         timing["shell"] = timing.get("shell", 0) + 1
-                        timing.setdefault("actions", []).append({"a": a.describe()[:80], "act_s": time.monotonic() - t1})
+                        timing.setdefault("actions", []).append({"a": a.describe()[:80], "act_s": elapsed})
                         obs = env.observe()
                         png = obs.screenshot
                         res.actions.append(a.describe())
@@ -598,12 +599,13 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
                     else:
                         obs = env.act(a)
                     png = obs.screenshot
-                    for k in ("act_s", "settle_s", "obs_s"):
-                        timing[k] += env.last.get(k, 0.0)
-                    # where the turn's seconds went, action by action (the sums above stay the turn's)
-                    timing.setdefault("actions", []).append(
-                        {"a": a.describe()[:80], **{k: env.last.get(k, 0.0) for k in ("act_s", "settle_s", "obs_s")},
-                         **({"quick": True} if quick else {})})
+                    seconds = {k: env.last.get(k, 0.0) for k in ("act_s", "settle_s", "obs_s")}
+                    for k, value in seconds.items():
+                        timing[k] += value
+                    action_time = {"a": a.describe()[:80], **seconds}
+                    if quick:
+                        action_time["quick"] = True
+                    timing.setdefault("actions", []).append(action_time)
                     res.actions.append(a.describe())
                     ran.append(a)
                     s.ran(png)

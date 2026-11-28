@@ -24,6 +24,7 @@ Tools:
 """
 from __future__ import annotations
 
+import logging
 import re
 import shlex
 import subprocess
@@ -39,6 +40,7 @@ from typing_extensions import TypedDict
 
 from legato.actions import ALIASES, KINDS, Action, norm_keys
 from legato.env import Env
+from legato.harness import RunResult, _Limits
 from legato.safety import Denied, Stopped, Unavailable
 from legato.settle import Waiter, digest
 from legato.tools import local_shell
@@ -157,6 +159,15 @@ else:                                         # mcp 1: text and the screenshot, 
     RUN_RETURN = OPEN_RETURN = list
 
 
+def _task_result(res: RunResult, img: Any) -> Any:
+    answer = f"answer: {res.answer}\n" if res.answer else ""
+    text = (f"status: {res.status}\n" + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:]))
+    cost = (getattr(res, "usage", None) or {}).get("cost_usd")
+    out = {"status": res.status, "answer": res.answer, "seconds": round(res.wall_s, 2), "steps": res.steps,
+           "error": res.error, "cost_usd": round(cost, 6) if cost else None}
+    return run_result(text, img, out)
+
+
 def run_result(text: str, img: Any, out: dict) -> Any:
     """desktop_run_task's reply: the report as text (older clients read that), the final screen, and `out` as
     structured content; a run that failed, timed out or errored is marked as an error (isError), so a client sees it
@@ -232,6 +243,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     window in the background (macOS, `legato.background`) and needs `app`."""
     if image_format not in ("jpeg", "png"):
         raise ValueError("image_format must be 'jpeg' or 'png'")
+    from legato import providers
     srv = _Server("legato", instructions=(
         "Desktops for computer use. Open one with desktop_open, act with desktop_act using pixel coordinates of "
         "the latest screenshot, and close it with desktop_close when done. desktop_act returns as soon as the screen "
@@ -291,7 +303,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         asked = (width, height) if width or height else None
         width, height = width or 1280, height or 800
         sb, env = factory((width, height))
-        from legato import providers
         with ExitStack() as opening:
             opening.callback(providers.close, sb)
             did = uuid.uuid4().hex[:12]
@@ -344,7 +355,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     env.open_url(url)
                     Waiter(lambda: env.observe().screenshot, PAGE_RULE).settle("page", cap_s=5.0, poll_s=0.1)
                 did = uuid.uuid4().hex[:12]
-                d = {"sb": None, "env": env, "wh": (0, 0), "opened": time.time()}
+                d = {"sb": close, "env": env, "wh": (0, 0), "opened": time.time()}
                 img = shot(d)
                 w, h = d["wh"]
                 what = env.describe() if hasattr(env, "describe") else f"{app}'s window"
@@ -524,8 +535,12 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         any other OpenAI-compatible server, with its key in the environment variable api_key_env.
         The reply starts with `status:`, how the run ended: done, failed, max_steps, timeout, cancelled, stopped or
         error; only done means the agent says it finished, so check the result before relying on it. timeout_s: a
-        deadline for the whole run in seconds (status timeout, with what was done so far)."""
+        deadline for the run in seconds, including opening a desktop. A synchronous desktop open or screen capture
+        can finish after the deadline (status timeout, with what was done so far)."""
         from legato import config
+        start = time.monotonic()
+        limits = _Limits(timeout_s)
+        initial = RunResult(task)
         if desktop_id:
             get(desktop_id)
         try:
@@ -535,17 +550,29 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             raise ToolError(no_key() if "legato setup" in str(e) else f"no model for desktop_run_task: {e}") from None
         if choice.missing():
             raise ToolError(no_key(choice))
+        if limits.hit(initial):
+            initial.wall_s = time.monotonic() - start
+            return _task_result(initial, None)
         own = not desktop_id
         if own:                                 # a desktop for this run only, once there is a model to run it
-            first = open_background(None, None) if background is not None else desktop_open()
+            try:
+                first = desktop_open()
+            except (OSError, RuntimeError, subprocess.SubprocessError, ToolError):
+                if limits.hit(initial):
+                    initial.wall_s = time.monotonic() - start
+                    return _task_result(initial, None)
+                raise
             desktop_id = (first.content[0].text if NEW_MCP else first[0]).split()[1].rstrip(":")
         try:
-            return run_task(desktop_id, task, choice, max_steps, timeout_s)
+            if limits.hit(initial):
+                initial.wall_s = time.monotonic() - start
+                return _task_result(initial, to_image(get(desktop_id)["png"], image_format))
+            return run_task(desktop_id, task, choice, max_steps, limits, start)
         finally:
             if own:
                 desktop_close(desktop_id)
 
-    def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, timeout_s: float | None) -> Any:
+    def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits, start: float) -> Any:
         from legato.agent import agent_for
         d = get(desktop_id)
         try:
@@ -568,33 +595,22 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                          actions=[a.describe() if a else "screenshot" for a in actions],
                          seconds={k: round(v, 3) for k, v in timing.items() if isinstance(v, float)})
             res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, raise_desktop_errors=False,
-                            timeout_s=timeout_s, record_dir=record_dir)
-        answer = f"answer: {res.answer}\n" if res.answer else ""
-        text = (f"status: {res.status}\n" + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:]))
-        cost = (getattr(res, "usage", None) or {}).get("cost_usd")
-        out = {"status": res.status, "answer": res.answer, "seconds": round(res.wall_s, 2), "steps": res.steps,
-               "error": res.error, "cost_usd": round(cost, 6) if cost else None}
+                            timeout_s=limits.remaining(), record_dir=record_dir)
+        res.wall_s = time.monotonic() - start
+        if res.status == "timeout" and limits.timeout_s is not None:
+            res.error = f"the run's time limit ({limits.timeout_s:g} s) ran out"
         try:
             img = shot(d)
         except Exception:  # noqa: BLE001 - the desktop that failed the run may not give a screenshot either
-            if res.status != "error":
+            if res.status not in ("error", "timeout"):
                 raise
             img = None                          # report() leads with the error
         keep(desktop_id, "run_task", d.get("png") if img is not None else None, task=task, model=agent.model,
              status=res.status, done=res.done, actions=res.actions[-50:])
-        return run_result(text, img, out)
+        return _task_result(res, img)
 
     desktop_run_task.__annotations__["return"] = RUN_RETURN
     srv.tool()(_said(desktop_run_task))
-
-    def release(d: dict) -> None:
-        from legato import providers
-        from legato.background import BackgroundEnv
-        try:
-            providers.close(d["sb"])                     # only the handle its factory gave us
-        finally:
-            if isinstance(d["env"], BackgroundEnv) and d["sb"] is not d["env"]:
-                d["env"].close()
 
     @srv.tool()
     @_said
@@ -606,18 +622,18 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         try:
             keep(desktop_id, "close", None, state=d)
         finally:
-            release(d)
+            providers.close(d["sb"])
         return f"closed {desktop_id} after {time.time() - d['opened']:.0f} s"
 
-    def close_left() -> None:                   # the client went without closing its local desktops
-        from legato.background import BackgroundEnv
-        from legato.local import LocalEnv
-        for did, d in list(desks.items()):
-            if isinstance(d["env"], (BackgroundEnv, LocalEnv)) and desks.pop(did, None) is not None:
+    def close_left() -> None:
+        for did in list(desks):
+            d = desks.pop(did, None)
+            if d is not None:
                 try:
-                    release(d)
-                except Exception:  # noqa: BLE001 - continue closing the other screens
-                    pass
+                    providers.close(d["sb"])
+                except Exception:  # continue releasing other desktops if a provider fails
+                    logging.getLogger(__name__).exception("Could not release desktop %s", did)
+
     import atexit
     atexit.register(close_left)
     srv.close_left = close_left                 # for tests

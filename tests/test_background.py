@@ -1141,9 +1141,38 @@ def test_a_page_opens_in_a_window_of_its_own_ready_for_clicks_and_closes_with_th
 def test_a_browser_whose_new_window_does_not_load_gets_the_url_as_a_tab_as_before():
     m = Browser(navigates=False)
     e = BackgroundEnv("Safari", mac=m, confirm=None)
-    m.open_url = lambda url: m.urls.append(url)
+    def opens_tab(url):
+        m.urls.append(url)
+        page = El("AXWebArea", m.made[0])
+        page.extra = {"AXURL": url, "AXLoaded": True}
+
+    m.open_url = opens_tab
     e.open_url("http://example.test/", wait_s=0.2)
-    assert m.urls == ["http://example.test/"] and len(e.opened) == 1     # the window is still closed afterwards
+    assert m.urls == ["http://example.test/"] and len(e.opened) == 1
+    assert e._find_role(m.made[0], "AXWebArea").focused
+
+
+def test_fallback_navigation_requires_the_page_in_the_owned_window():
+    m = Browser(navigates=False)
+    e = BackgroundEnv("Safari", mac=m, confirm=None)
+    url = "http://example.test/"
+    homepage = El("AXWebArea", m.made[0])
+    homepage.extra = {"AXURL": "https://homepage.test/", "AXLoaded": True}
+    page = El("AXWebArea", m.person)
+    page.extra = {"AXURL": url, "AXLoaded": True}
+    m.open_url = lambda target: m.urls.append(target)
+    with pytest.raises(DesktopError, match="did not show the requested page"):
+        e.open_url(url, wait_s=0.3)
+    assert m.urls == [url] and not page.focused
+
+
+def test_fallback_navigation_does_not_dispatch_to_another_focused_window():
+    m = Browser(navigates=False)
+    e = BackgroundEnv("Safari", mac=m, confirm=None)
+    m.app.extra["AXFocusedWindow"] = m.person
+    m.open_url = lambda target: pytest.fail("sent the URL to another window")
+    with pytest.raises(DesktopError, match="another Safari window"):
+        e.open_url("http://example.test/", wait_s=0.3)
 
 
 def test_mcp_desktop_close_closes_the_window_desktop_open_opened(monkeypatch):

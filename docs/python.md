@@ -66,7 +66,8 @@ but `done`, `result.error` says why.
   finish first. Your own `--sandbox` function and the first screenshot can't be cut short. An app Legato just opened
   gets the rest of its launch time for its first window, so a cold start isn't an error. **`cancel`** is a
   `threading.Event`: set it from another thread and the run ends before its next model call. Both return what was
-  done so far, usage included.
+  done so far, usage included. A Python run with an already-set cancellation event or exhausted time or cost budget
+  returns before opening a desktop.
 - **`max_cost_usd`** ends the run once the cost its model calls report reaches it. It is checked between model
   turns, so a run can pass it by one turn, and it counts only providers that report cost (OpenRouter does; a
   server that reports none never reaches the limit, so pair it with `max_steps` or `timeout_s`).

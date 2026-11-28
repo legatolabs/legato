@@ -144,7 +144,12 @@ def run_main(argv) -> int:
              else "the desktop")
     from legato.agent import agent_for, open_desktop
     import time
-    t_start = time.monotonic()                           # --timeout covers opening the desktop too
+    from legato.harness import RunResult, _Limits
+    limits = _Limits(a.timeout)
+    initial = RunResult(a.task)
+    t_start = time.monotonic()
+    if limits.hit(initial):
+        return _print_run(initial, label, choice.model, a.json)
     try:
         from legato import safety
         # a person at the terminal is asked before a risky action; with nobody to ask (output piped, run by a coding
@@ -153,10 +158,13 @@ def run_main(argv) -> int:
         confirm = (None if a.yes else safety.deny_and_say if a.json
                    else safety.default_confirm(unattended=safety.deny_and_say))
         env, close, what = open_desktop(desktop, task=a.task, app=a.app, confirm=confirm, cfg=cfg,
-                                        timeout_s=a.timeout)
+                                        timeout_s=limits.remaining())
     except ImportError as e:
         return fail(f"cannot start {label}: a package is missing ({e}). Run: pip install -U legatolabs")
     except (RuntimeError, OSError, ValueError, AttributeError) as e:     # Docker stopped, no screen permission, ...
+        if limits.hit(initial):
+            initial.wall_s = time.monotonic() - t_start
+            return _print_run(initial, label, choice.model, a.json)
         return fail(f"cannot start {label}: {e}")
     say = (lambda *_: None) if a.json else print
     restore = getattr(env, "show_terminal", lambda: None)     # Windows, this screen: legato.local minimised it
@@ -173,8 +181,7 @@ def run_main(argv) -> int:
         agent = agent_for(env, cfg=cfg, **named, **({"coords": a.coords} if a.coords else {}))
         from legato.agent import ANSWER_NOTE
         # a desktop that fails mid-run comes back as status "error", with the usage so far
-        left = None if a.timeout is None else max(0.0, a.timeout - (time.monotonic() - t_start))
-        res = agent.run(a.task + ANSWER_NOTE, env, max_steps=a.max_steps, on_step=show, timeout_s=left,
+        res = agent.run(a.task + ANSWER_NOTE, env, max_steps=a.max_steps, on_step=show, timeout_s=limits.remaining(),
                         raise_desktop_errors=False)
         if res.status == "timeout" and a.timeout is not None:
             res.error = f"the run's time limit ({a.timeout:g} s) ran out"
@@ -183,10 +190,14 @@ def run_main(argv) -> int:
     finally:
         close()
         restore()
-    if a.json:
+    return _print_run(res, what, choice.model, a.json)
+
+
+def _print_run(res, what: str, model: str, as_json: bool) -> int:
+    if as_json:
         print(json.dumps({"status": res.status, "done": res.done, "failed": res.failed, "answer": res.answer,
                           "error": res.error, "stopped": res.stopped, "steps": res.steps, "actions": res.actions,
-                          "wall_s": round(res.wall_s, 2), "usage": res.usage, "desktop": what, "model": choice.model}))
+                          "wall_s": round(res.wall_s, 2), "usage": res.usage, "desktop": what, "model": model}))
     else:
         if res.answer:
             print(f"\n{res.answer}\n")
