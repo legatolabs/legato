@@ -347,19 +347,24 @@ def test_legato_run_json_says_error_when_it_cannot_start(capsys):
     assert got["status"] == "error" and got["done"] is False
 
 
-def test_legato_run_timeout_covers_opening_the_desktop(monkeypatch, own_config, capsys):
+def test_cli_budget_expired_before_and_during_open(monkeypatch, own_config, capsys):
     import legato.agent
-    from legato.rl.fake import tiny_png
+    import time
     saved()
-    seen = {}
+    calls = []
 
-    def opened(*a, **k):
-        seen.update(k)
-        return legato.attach(screenshot=lambda: tiny_png(1), execute=lambda a: None), (lambda: None), "a test desktop"
+    def opened(*a, **kw):
+        calls.append(kw["timeout_s"])
+        time.sleep(kw["timeout_s"])
+        raise legato.DesktopStartError("desktop did not start")
+
     monkeypatch.setattr(legato.agent, "open_desktop", opened)
-    assert main(["run", "Say hello", "--json", "--timeout", "0"]) == 1
-    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert seen["timeout_s"] == 0 and got["error"] == "the run's time limit (0 s) ran out"
+    for seconds in ("0", "0.1"):
+        assert main(["run", "Say hello", "--json", "--timeout", seconds]) == 1
+        result = json.loads(capsys.readouterr().out)
+        assert result["status"] == "timeout" and result["steps"] == 0
+        assert result["error"] == f"the run's time limit ({seconds} s) ran out"
+    assert len(calls) == 1 and 0 < calls[0] <= 0.1
 
 
 def test_a_coding_agent_that_is_not_installed_is_said_plainly(monkeypatch):
