@@ -99,7 +99,9 @@ agent.run("Sign up with the name Ada Lovelace", env)
 ```
 
 - **What the agent sees** is that window only, captured even when other windows cover it. Coordinates are points in
-  the window.
+  the window. Safari can expose a page through Accessibility while its background screenshot still shows the
+  Start Page or omits page content. Use `env.read()` or the MCP tool `desktop_read` for accessible text and controls.
+  Use `legato run --screen` with Safari in front when a task depends on the rendered pixels.
 - **Typing and keys** are posted to that app's process, not to the system. A shortcut that is a menu item (Cmd+S) presses
   the menu item, since an app in the back never sees its menus' keys; Cmd+A in a field selects its text.
 - **Clicks go through Accessibility,** because a mouse click posted to an app in the back lands nowhere. The element at
