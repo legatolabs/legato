@@ -1162,7 +1162,7 @@ def test_fallback_navigation_requires_the_page_in_the_owned_window():
     page.extra = {"AXURL": url, "AXLoaded": True}
     m.open_url = lambda target: m.urls.append(target)
     with pytest.raises(DesktopError, match="did not show the requested page"):
-        e.open_url(url, wait_s=0.02)
+        e.open_url(url, wait_s=0.3)
     assert m.urls == [url] and not page.focused
 
 
@@ -1172,7 +1172,7 @@ def test_fallback_navigation_does_not_dispatch_to_another_focused_window():
     m.app.extra["AXFocusedWindow"] = m.person
     m.open_url = lambda target: pytest.fail("sent the URL to another window")
     with pytest.raises(DesktopError, match="another Safari window"):
-        e.open_url("http://example.test/", wait_s=0.02)
+        e.open_url("http://example.test/", wait_s=0.3)
 
 
 def test_mcp_desktop_close_closes_the_window_desktop_open_opened(monkeypatch):

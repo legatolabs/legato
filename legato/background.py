@@ -1116,9 +1116,10 @@ class BackgroundEnv(LocalEnv):
                 if a.get("AXElementBusy") is not True and a.get("AXLoaded") is not False:
                     self.m.set(page, "AXFocused", True)
                     return True
-            elif allow_fallback and time.monotonic() >= fallback_at:
-                return False                      # the address field did not take it
-            left = deadline - time.monotonic()
+                until = deadline
+            else:
+                until = min(deadline, fallback_at) if allow_fallback else deadline
+            left = until - time.monotonic()
             if left <= 0:
                 return False
             time.sleep(min(0.05, left))
