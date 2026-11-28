@@ -16,8 +16,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
@@ -32,8 +32,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: The native helper for both sandbox CPUs, into legato/bin
@@ -43,7 +43,7 @@ jobs:
         run: |
           python -c "import glob, sys, zipfile; n = zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist(); \
             sys.exit(0 if all(f'legato/bin/legato-step-{a}' in n for a in ('x86_64', 'aarch64')) else 1)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -54,7 +54,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
@@ -66,7 +66,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           git tag "v${{ inputs.version }}"
           git push origin "v${{ inputs.version }}"
@@ -97,7 +97,7 @@ jobs:
     env:
       MCP_PUBLISHER_VERSION: v1.8.1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: server.json matches the package version
         run: |
           v=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
@@ -105,7 +105,7 @@ jobs:
             || { echo "server.json version != $v"; exit 1; }
           for i in $(seq 30); do curl -fsS -o /dev/null "https://pypi.org/pypi/legatolabs/$v/json" && exit 0; sleep 10; done
           echo "legatolabs $v is not on PyPI yet"; exit 1
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Download and verify mcp-publisher
         run: |
           set -euo pipefail
