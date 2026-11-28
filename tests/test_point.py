@@ -241,6 +241,10 @@ def test_a_planner_whose_harness_has_a_shell_names_commands_and_reads_their_outp
     res = h.run("count", desktop(log))
     assert res.done and ran == ["ls | wc -l"] and res.steps == 2 and res.planner["calls"] == 2
     assert [a.keys for a in log if a.type == "key"] == ["ctrl+s"]
+    batch = res.timings[0]
+    shell_time, key_time = batch["actions"]
+    assert shell_time["a"] == res.actions[0][:80] and key_time["a"] == res.actions[1][:80]
+    assert shell_time["act_s"] + key_time["act_s"] == batch["act_s"]
     first, again = p.client.sent[0], p.client.sent[1]["messages"][1]["content"][0]["text"]
     assert '{"shell": "<command>"}' in first["messages"][0]["content"] and "applescript" not in first["messages"][0]["content"]
     assert "shell" in first["tools"][0]["function"]["parameters"]["properties"]["actions"]["items"]["properties"]
@@ -413,3 +417,16 @@ def test_loosely_written_actions_are_still_read():
     par = ACT_TOOL["function"]["parameters"]
     assert list(par["properties"])[:2] == ["status", "actions"] and par["required"] == ["status", "actions"]
     assert act_tool(progress=True)["function"]["parameters"]["required"] == ["status", "actions", "progress"]
+
+
+def test_a_batchs_timing_says_which_action_each_wait_followed():
+    h, p = harness([act("continue", {"click": "the address bar", "at": [100, 20]}, {"key": "ctrl+a"}, {"type": "example.com"},
+                        {"key": "Return"}), act("done")], [])
+    res = h.run("open the page", desktop([]))
+    per = res.timings[0]["actions"]
+    assert [x["a"].split()[0] for x in per] == ["click", "key", "type", "key"]
+    assert [bool(x.get("quick")) for x in per] == [False, True, True, False]      # text and caret keys before more keys
+    assert all(set(x) >= {"act_s", "settle_s", "obs_s"} for x in per)
+    for k in ("act_s", "settle_s", "obs_s"):                                       # the turn's sums are the actions'
+        assert abs(sum(x[k] for x in per) - res.timings[0][k]) < 1e-9
+    assert res.done and "done in" in res.report()

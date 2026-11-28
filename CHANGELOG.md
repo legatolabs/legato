@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A planner run's timings say which action each wait followed.** With a planner that points
+  (`Planner(style="point")`), each batch's entry in `result.timings` also has `actions`: every action that ran, in
+  order, with its input, wait and screenshot seconds, and whether it took the short pause. The batch's totals are
+  unchanged.
 - **On Windows, a shell command that starts a program by its name starts it at once.** `Start-Process msedge
   <address>` took about 12 s before the browser appeared: PowerShell finds a program that Windows has registered
   by name (Edge, Chrome, Word...) only after looking elsewhere first. The shell tool now runs commands with those
