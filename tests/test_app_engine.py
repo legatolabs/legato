@@ -773,3 +773,11 @@ def test_a_keep_clause_ends_where_a_quit_starts():
         app = QuitApp(["Safari", "Notes"])
         ae.quit_apps_tool(app.request, lambda question: True, task=task).handler({"apps": ["Safari"]})
         assert ("quit_apps", {"apps": ["Safari"]}) in app.calls, task
+
+
+def test_a_kept_app_does_not_shield_an_app_whose_name_it_contains():
+    from legato import app_engine as ae
+    app = QuitApp(["Safari", "Safari Technology Preview"])
+    ae.quit_apps_tool(app.request, lambda question: True,
+                      task="Quit Safari but keep Safari Technology Preview open").handler({"apps": ["Safari"]})
+    assert ("quit_apps", {"apps": ["Safari"]}) in app.calls

@@ -465,7 +465,11 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
             excluded = re.search(r"\b(?:keep|except(?: for)?|leave|apart from|other than|never|do not|don't)\b", clause)
             if excluded:
                 rest = re.split(r"(?:\b(?:and|but|then)\b|,)\s*(?:quit|close|exit)\b", clause[excluded.end():])[0]
-                stay.update(a for a in lower if re.search(r"(?<!\w)" + re.escape(a) + r"(?!\w)", rest))
+                for a in sorted(lower, key=len, reverse=True):      # "Safari Technology Preview" before "Safari"
+                    named = r"(?<!\w)" + re.escape(a) + r"(?!\w)"
+                    if re.search(named, rest):
+                        stay.add(a)
+                        rest = re.sub(named, " ", rest)
         if "apps" in args and not want:
             return "nothing to quit: the selected app list is empty."
         if want:
