@@ -662,14 +662,15 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 def main(argv=None) -> int:
     import argparse
 
-    from legato import providers
+    from legato import config, providers
     ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
-    ap.add_argument("--sandbox", default=None,
+    where = ap.add_mutually_exclusive_group()
+    where.add_argument("--sandbox", "--desktop", default=None,
                     help="docker (a desktop container), e2b (a cloud desktop), local (this screen), or your own: "
                          "path/to/file.py:function or module:function returning a legato Env (docs/sandboxes.md). "
                          "Default: the desktop legato setup saved; with none saved, the background on a Mac and this "
                          "screen elsewhere")
-    ap.add_argument("--local", action="store_true", help="the same as --sandbox local (moves your real mouse)")
+    where.add_argument("--local", "--screen", action="store_true", help="the same as --sandbox local (moves your real mouse)")
     ap.add_argument("--record", metavar="DIR", help="save every screenshot the agent gets, with a log of its actions, "
                                                    "under DIR/<desktop_id>/")
     ap.add_argument("--image-format", choices=("jpeg", "png"), default="jpeg",
@@ -684,19 +685,23 @@ def main(argv=None) -> int:
                     help="on this computer: run risky actions (Cmd+Q, a typed rm or sudo: legato.safety's list) "
                          "without asking. By default they are refused, since nobody is at the server's terminal to "
                          "say yes, and a client's approval of a tool call is not approval of each action in it")
-    ap.add_argument("--background", action="store_true",
+    where.add_argument("--background", action="store_true",
                     help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
                          "the screen, so you can keep using the Mac (docs/sandboxes.md)")
     a = ap.parse_args(argv)
-    if not (a.local or a.background or a.sandbox):        # what legato setup saved
-        from legato import config
-        saved = config.load().desktop or config.default_desktop()
-        a.background = saved == "background"
-        a.sandbox = {"screen": "local", "background": "local"}.get(saved, saved)
+    desktop = "background" if a.background else "screen" if a.local else a.sandbox
+    try:
+        selected = config.desktop_spec(desktop or config.load().desktop or config.default_desktop())
+    except ValueError as e:
+        ap.error(str(e))
+    a.background = selected == "background"
     if a.background and sys.platform != "darwin":
         ap.error("background mode requires macOS; use --local for the foreground screen or --sandbox docker")
-    spec = "local" if a.local or a.background else a.sandbox
-    make = providers.load(spec)
+    spec = "local" if selected in ("background", "screen") else selected
+    try:
+        make = providers.load(spec)
+    except (ImportError, AttributeError, OSError, SyntaxError, ValueError) as e:
+        ap.error(f"cannot load desktop {selected!r}: {e}")
     if spec == "local" and a.wait_scope != "screen":
         def make(w, h):  # noqa: F811 - the same desktop, with the wait on the front app's windows
             return providers.local(w, h, wait_scope=a.wait_scope)

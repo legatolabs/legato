@@ -170,7 +170,7 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
         try:
             env, close, _ = open_desktop(desktop, task=task, app=app, confirm=confirm, timeout_s=limits.remaining())
         except providers.SpecError as e:
-            why = f"cannot load {e.path}" if e.path else f"use {DESKTOPS}"
+            why = str(e) if e.path else f"use {DESKTOPS}"
             raise ValueError(f"desktop={e.spec!r} is not a desktop: {why}") from None
         except (RuntimeError, OSError) as e:          # Docker stopped, no screen permission, an app that won't open
             if limits.remaining() == 0:

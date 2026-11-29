@@ -70,7 +70,7 @@ def main():
                         elif path == "mcp":
                             asyncio.run(mcp())
                         else:
-                            cmd = ["legato", "run"] if path == "cli" else [sys.executable, "agent.py"]
+                            cmd = ["legato", "run", "--desktop", spec] if path == "cli" else [sys.executable, "agent.py"]
                             subprocess.run([*cmd, "Type wheel smoke"], check=True, timeout=45)
                         assert Path("received.txt").read_text(encoding="utf-8") == "wheel smoke", path
                         Path("received.txt").unlink()

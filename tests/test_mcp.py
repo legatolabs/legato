@@ -718,3 +718,39 @@ def test_invalid_inputs_do_not_dispatch():
         await srv.call_tool("desktop_close", {"desktop_id": did})
     asyncio.run(go())
     assert not calls
+
+
+@pytest.mark.parametrize("flags", [["--sandbox", "docker", "--local"], ["--background", "--screen"],
+                                   ["--local", "--desktop", "e2b"]])
+def test_conflicting_desktops_are_rejected_before_start(monkeypatch, flags):
+    from legato import mcp_server, providers
+    monkeypatch.setattr(providers, "load", lambda spec: pytest.fail("selected a desktop despite conflicting choices"))
+    with pytest.raises(SystemExit) as exc:
+        mcp_server.main(flags)
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("args", [["--desktop", "screen"], ["--screen"], ["--sandbox", "local"]])
+def test_screen_designates_the_same_mcp_desktop(monkeypatch, args):
+    from types import SimpleNamespace
+    from legato import mcp_server, providers
+    selected = []
+    def load(spec):
+        selected.append(spec)
+        return lambda w, h: (None, None)
+    monkeypatch.setattr(providers, "load", load)
+    monkeypatch.setattr(providers, "warm", lambda spec: None)
+    monkeypatch.setattr(mcp_server, "build_server", lambda *args, **kw: SimpleNamespace(run=lambda: None))
+    mcp_server.main(args)
+    assert selected == ["local"]
+
+
+def test_custom_adapter_errors_name_the_callable(tmp_path, capsys):
+    from legato import mcp_server
+    adapter = tmp_path / "my_desktop.py"
+    adapter.write_text("desktop = 3")
+    with pytest.raises(SystemExit) as exc:
+        mcp_server.main(["--desktop", f"{adapter}:desktop"])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert str(adapter) in err and "callable" in err and "Traceback" not in err

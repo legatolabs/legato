@@ -173,3 +173,7 @@ never longer than the 2 s sleep it replaces.
 On a Linux host with KVM, Legato drives OSWorld's VMs for our benchmarks: it replaces their fixed waits with a ready
 signal and adds a fast reset that keeps the VM up and restores the task state. RL rollouts on them at scale are part
 of Legato Cloud, in beta ([rl.md](rl.md)).
+
+Use `--desktop` or `--sandbox` with the same desktop name in `legato setup`, `legato init`,
+`legato run` and `legato mcp`. For example, `legato mcp --desktop docker` uses a Docker desktop.
+For the machine running MCP, choose `--screen`. Choose one desktop per server invocation.
