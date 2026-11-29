@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.4
+
+- Ask Claude or another MCP client to operate an app. Legato advertises whole-task delegation as the first call
+  when its model is configured. On a fresh install the client can drive the same desktop with its own model.
+- When a delegated task opens a sandbox and succeeds, the result includes its `desktop_id`. Use it to retrieve
+  an export or continue working, then call `desktop_close` to release the sandbox and its resources.
+- In the Mac app, the model can hand you the current window for sign-in or verification. Choose **Resume** after
+  entering private information. Press **Stop** during an action and history keeps the input that already ran.
+- On macOS, `legato mcp --background --allow-app Safari` restricts computer use to the named app. Repeat
+  `--allow-app` for additional apps. This mode disables the shell.
+- Local Mac and Windows agent runs ask the system to stay awake for the task. Set `LEGATO_KEEP_AWAKE=0` to opt out.
+- Bound model HTTP attempts, including retries, with `--max-requests` on the CLI or `--max-requests-per-task`
+  on the MCP server. Charges per request still depend on the provider and model.
+- MCP clients can request `observation="text"` after an action. Legato returns readable controls where available,
+  with a screenshot fallback. Screen-based actions can reuse the frame captured when the display settled.
+
 ## 0.3.3
 
 - Generated starters honor the desktop selected in setup, including custom adapters and E2B. The CLI and MCP

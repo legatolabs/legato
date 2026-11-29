@@ -137,6 +137,7 @@ class RunTaskOutput(TypedDict):
     steps: int                # model turns
     error: str | None         # why it failed, for error and timeout
     cost_usd: float | None    # what the model calls cost, where the provider reports it (OpenRouter does)
+    desktop_id: NotRequired[str]  # a new sandbox to collect results from and close
 
 
 class OpenOutput(TypedDict):
@@ -161,12 +162,15 @@ else:                                         # mcp 1: text and the screenshot, 
     RUN_RETURN = OPEN_RETURN = list
 
 
-def _task_result(res: RunResult, img: Any) -> Any:
+def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any:
     answer = f"answer: {res.answer}\n" if res.answer else ""
-    text = (f"status: {res.status}\n" + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:]))
+    desktop = f"desktop_id: {desktop_id}\nCall desktop_close after collecting your results.\n" if desktop_id else ""
+    text = f"status: {res.status}\n" + desktop + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:])
     cost = (getattr(res, "usage", None) or {}).get("cost_usd")
     out = {"status": res.status, "answer": res.answer, "seconds": round(res.wall_s, 2), "steps": res.steps,
            "error": res.error, "cost_usd": round(cost, 6) if cost else None}
+    if desktop_id:
+        out["desktop_id"] = desktop_id
     return run_result(text, img, out)
 
 
@@ -619,8 +623,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
                          max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None) -> Any:
         """Delegate a computer-use task to Legato's agent to operate an app, fill a form or verify a GUI workflow.
-        Pass the task in plain language. Omit desktop_id to open and close a desktop for this task, or pass the ID
-        of the desktop you are working on. The reply includes status, answer, report and final screen.
+        Pass the task in plain language and an existing desktop_id to continue there. Without one, a successful
+        sandbox run returns a new desktop_id. Use it to collect files or continue working, then call desktop_close.
+        Local desktops opened for the task close automatically. The reply includes status, answer, report and final screen.
         Uses the configured model by default. To name one, claude-... uses Anthropic, gpt-... uses OpenAI and
         vendor/model uses OpenRouter. provider, base_url and api_key_env override the connection.
         timeout_s includes desktop startup. max_requests limits model HTTP attempts including retries."""
@@ -644,8 +649,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if limits.hit(initial):
             initial.wall_s = time.monotonic() - start
             return _task_result(initial, None)
-        own = not desktop_id
-        if own:                                 # a desktop for this run only, once there is a model to run it
+        close_after = not desktop_id
+        if close_after:
             try:
                 first = desktop_open()
             except (OSError, RuntimeError, subprocess.SubprocessError, ToolError):
@@ -658,12 +663,20 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             if limits.hit(initial):
                 initial.wall_s = time.monotonic() - start
                 return _task_result(initial, to_image(get(desktop_id)["png"], image_format))
-            return run_task(desktop_id, task, choice, max_steps, limits, start)
+            from legato.local import LocalEnv
+            new_sandbox = close_after and background is None and not isinstance(get(desktop_id)["env"], LocalEnv)
+            res, img = run_task(desktop_id, task, choice, max_steps, limits, start)
+            if new_sandbox and res.status == "done":
+                result = _task_result(res, img, desktop_id)
+                close_after = False             # the client now has the ID it needs to retrieve files and close
+                return result
+            return _task_result(res, img)
         finally:
-            if own:
+            if close_after:
                 desktop_close(desktop_id)
 
-    def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits, start: float) -> Any:
+    def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits,
+                 start: float) -> tuple[RunResult, Image | None]:
         from legato.agent import agent_for
         d = get(desktop_id)
         # A restricted server delegates with the same window actions as its MCP client.
@@ -701,7 +714,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             img = None                          # report() leads with the error
         keep(desktop_id, "run_task", d.get("png") if img is not None else None, task=task, model=agent.model,
              status=res.status, done=res.done, actions=res.actions[-50:])
-        return _task_result(res, img)
+        return res, img
 
     desktop_run_task.__annotations__["return"] = RUN_RETURN
     srv.tool(description=f"{first_call}\n{inspect.getdoc(desktop_run_task)}")(_said(desktop_run_task))

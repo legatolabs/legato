@@ -1,4 +1,6 @@
 """Bring your own sandbox: attach(shell=run) on a real X display, and the --sandbox loader."""
+import asyncio
+import json
 import os
 import shutil
 import subprocess
@@ -53,6 +55,48 @@ def test_docker_sandbox():
         assert png_size(env.act(Action("click", x=10, y=10)).screenshot) == (800, 600)
     finally:
         providers.close(stop)
+
+
+@pytest.mark.skipif(_docker_image() is None, reason="set LEGATO_TEST_DOCKER_IMAGE to a built desktop image")
+def test_delegated_docker_export_is_available_until_close(monkeypatch, tmp_path):
+    from legato.mcp_server import build_server
+    from legato.rl.policy import PolicyClient
+
+    # Only the model is scripted. Input goes through X into the desktop image's startup terminal.
+    turns = iter([
+        [{"action": "left_click", "coordinate": [120, 120]},
+         {"action": "type", "text": "echo exported > /tmp/report.txt"},
+         {"action": "key", "keys": "Return"}],
+        [{"action": "done", "text": "Saved the report."}],
+    ])
+
+    def chat(self, messages, **kwargs):
+        calls = [{"type": "function", "function": {"name": "computer", "arguments": json.dumps(action)}}
+                 for action in next(turns)]
+        return {"content": "", "tool_calls": calls, "usage": {}, "s": 0.01}
+
+    monkeypatch.setattr(PolicyClient, "chat", chat)
+    monkeypatch.setenv("LEGATO_CONFIG", str(tmp_path / "settings.json"))
+    monkeypatch.setenv("LEGATO_MODEL", "test")
+    monkeypatch.setenv("LEGATO_BASE_URL", "http://localhost:1/v1")
+    factory = providers.load("docker:" + _docker_image())
+    server = build_server(lambda resolution: factory(*resolution))
+
+    async def export():
+        result = await server.call_tool("desktop_run_task", {"task": "Export a report in the terminal."})
+        assert result.structured_content["status"] == "done", result.content[0].text
+        did = result.structured_content["desktop_id"]
+        read = await server.call_tool("desktop_shell", {"desktop_id": did, "command": "cat /tmp/report.txt && hostname"})
+        data, container_id, status = read.content[0].text.splitlines()
+        assert data == "exported" and status == "[exit 0]"
+        assert subprocess.run(["docker", "container", "inspect", container_id], capture_output=True).returncode == 0
+        await server.call_tool("desktop_close", {"desktop_id": did})
+        assert subprocess.run(["docker", "container", "inspect", container_id], capture_output=True).returncode != 0
+
+    try:
+        asyncio.run(export())
+    finally:
+        server.close_left()
 
 
 def test_sandbox_loader(tmp_path):

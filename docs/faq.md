@@ -13,9 +13,7 @@ terminal or a script; the MCP server gives Claude Code, Codex or Cursor a comput
 your own agent or running RL. `legato setup` saves one model and desktop for the last three.
 
 **Can I keep using my Mac while it works?**
-Yes: on a Mac it works in one app's window in the background by default, without your mouse or keyboard
-([how](sandboxes.md#in-the-background-while-you-keep-working-macos)). A task that moves between apps needs the whole
-screen (`legato run --screen`).
+The CLI, Python and the MCP server use a background window by default on macOS. Work in another app while Legato uses the first one. The menu bar app and `legato run --screen` use your actual screen. For a separate Linux desktop on any platform, choose Docker. [Desktop modes](sandboxes.md#in-the-background-while-you-keep-working-macos).
 
 **How is it different from Anthropic's computer-use demo?**
 It runs any OpenAI-compatible model and waits for the screen instead of sleeping 2 s before every screenshot. On the
@@ -32,8 +30,7 @@ Legato covers the agent loop for both: [cua-agent](migrate/from-cua-agent.md), [
 No. Bring any model: Qwen through OpenRouter, Claude, or your own vLLM server, which can run on the same machine.
 
 **Can Claude Code, Cursor or Codex use it?**
-Yes, through the MCP server: `legato setup` adds it to them, and they get a computer to look at and click
-([coding agents](mcp.md)).
+Run `legato setup --mcp claude`, `--mcp cursor` or `--mcp codex`, then start a new client session and ask for a GUI task. Legato recommends whole-task delegation when it has a model. Otherwise your coding agent drives the desktop with its own model. [MCP quickstart](mcp.md#try-a-first-task-in-claude-code).
 
 **Claude Code's `computer-use` server isn't in `/mcp`. What can I use?**
 The built-in server needs a Mac, a Pro, Max or Ultra plan and an interactive session. Legato's MCP server works on
