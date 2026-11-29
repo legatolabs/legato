@@ -75,6 +75,10 @@ work through the desktop with the mouse and keyboard, not with a shell or a scri
   three times. A fourth run began with the previous run's window and rows still on screen; it is left out as
   invalid, and its row is in the raw data.
 - One machine and a few runs: no interval is claimed.
+- **To run this setup:** `legato run --preset planner` (or `legato.run(task, preset="planner")`), with an OpenRouter
+  key. It also puts a shell beside the screen (PowerShell on Windows) and lets the planner keep notes, as Legato's
+  later Windows runs against Devin did; the runs in this table were told not to use a shell. It was measured on
+  Windows: on other desktops, compare it with your usual model before relying on it.
 
 ## A DCF in Excel (demo)
 
