@@ -19,6 +19,8 @@ You should see a Legato tool call and the answer **Example Domain**. When Legato
 
 **Where the browser opens.** Legato uses the desktop saved by `legato setup`. With no saved desktop, it uses a background Safari window on macOS or your real mouse and keyboard on Windows and Linux (X11). To work off your screen, start Docker and run `legato setup --yes --desktop docker --mcp claude` before opening the new session. The first Docker task pulls the desktop image. [Compare desktops](sandboxes.md).
 
+**How to tell it’s working.** Watch the Legato tool call in Claude. On a Mac, the target window can sit behind your work while your pointer stays still. A delegated task appears as one call and returns its answer and final screen when it finishes. The on-screen progress pill belongs to the [standalone Mac app](mac.md#using-it).
+
 **Other clients.** Replace `claude` with `codex`, `cursor`, or `claude-desktop` to register the same server. For the Claude Desktop extension, one-click installs, or manual configuration, see [Coding agents (MCP)](mcp.md#connect-another-client).
 
 ## Choose a model for delegation, the terminal or Python
