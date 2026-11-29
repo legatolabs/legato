@@ -10,7 +10,7 @@ macOS 14 or later · signed and notarized, and it updates itself.
 1. Drag Legato into Applications and open it. It lives in the menu bar.
 2. Allow what it asks for: **Accessibility** (to click and type), **Screen Recording** (to see the screen) and
    **Input Monitoring** (for the Fn key and for noticing when you take over).
-3. Choose a model in Settings: OpenAI, Claude, Gemini, Grok, OpenRouter, Together, Fireworks, Groq, Cerebras, or any
+3. If you used `legato setup`, the app starts with that model. You can choose another in Settings: OpenAI, Claude, Gemini, Grok, OpenRouter, Together, Fireworks, Groq, Cerebras, or any
    OpenAI-compatible server, including one on your own Mac. The key is kept in your Keychain.
 
 ## Using it
@@ -28,8 +28,8 @@ macOS 14 or later · signed and notarized, and it updates itself.
 - **History:** every run is kept, with a screenshot per step, the actions, the time and the cost.
 
 It uses the same agent as `legato run` on a Mac's screen: one plan per turn, with a shell and AppleScript beside the
-screen where they are faster than clicking. Its choice of model is its own (in Settings); the terminal, Python and
-your coding agents share theirs through `legato setup`.
+screen where they are faster than clicking. A model selected in the app applies to the app. The terminal, Python and
+your coding agents use the configuration from `legato setup`.
 
 ## Where things are
 

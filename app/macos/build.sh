@@ -19,10 +19,20 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml")"
 
 # ---- engine
 PY="${LEGATO_ENGINE_PYTHON:-$REPO/.venv/bin/python}"
-if [ ! -x "$PY" ]; then
-  echo "==> making the engine venv at $REPO/.venv"
-  python3 -m venv "$REPO/.venv"
-  PY="$REPO/.venv/bin/python"
+supports_engine() {
+  "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null
+}
+if [[ ! -e "$PY" && -z "${LEGATO_ENGINE_PYTHON:-}" ]]; then
+  for interpreter in python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+    if supports_engine "$interpreter"; then
+      "$interpreter" -m venv "$REPO/.venv"
+      break
+    fi
+  done
+fi
+if ! supports_engine "$PY"; then
+  echo "Legato needs Python 3.10 or newer. Install it and set LEGATO_ENGINE_PYTHON to its venv's Python." >&2
+  exit 1
 fi
 if ! "$PY" -c "import legato.app_engine, pyautogui, Quartz" 2>/dev/null; then
   echo "==> installing legato[local] into $PY"
@@ -31,15 +41,17 @@ fi
 
 # ---- Swift
 echo "==> swift build"
-(cd "$HERE" && swift build -c release --arch arm64)
-BIN="$(cd "$HERE" && swift build -c release --arch arm64 --show-bin-path)/Legato"
+(cd "$HERE" && swift build -c release)
+BIN="$(cd "$HERE" && swift build -c release --show-bin-path)/Legato"
 
 # ---- bundle
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp "$BIN" "$OUT/Contents/MacOS/Legato"
-sed -e "s|@VERSION@|$VERSION|" -e "s|@BUILD@|$(date +%Y%m%d%H%M)|" -e "s|@ENGINE_PYTHON@|$PY|" \
+sed -e "s|@VERSION@|$VERSION|" -e "s|@BUILD@|$(date +%Y%m%d%H%M)|" \
   -e "s|@FEED_URL@||" -e "s|@ED_KEY@||" "$HERE/Info.plist.in" > "$OUT/Contents/Info.plist"   # no updates on this Mac
+plutil -replace LegatoEnginePython -string "$PY" "$OUT/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string computer.legato.mac.dev "$OUT/Contents/Info.plist"
 # Sparkle, which the app links (updates are off in this build: no feed)
 mkdir -p "$OUT/Contents/Frameworks"
 ditto "$HERE/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" \
@@ -66,7 +78,5 @@ fi
 
 echo "==> $OUT"
 if [ "${1:-}" = "--open" ]; then
-  pkill -x Legato 2>/dev/null || true
-  sleep 0.5
   open "$OUT"
 fi

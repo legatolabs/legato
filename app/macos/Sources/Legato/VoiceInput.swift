@@ -40,18 +40,29 @@ final class VoiceInput {
         req.shouldReportPartialResults = true
         req.addsPunctuation = true
         if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }   // speech stays here
-        request = req
         text = ""
         let input = audio.inputNode
-        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak req] buf, _ in
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw NSError(domain: "Legato", code: 8, userInfo: [NSLocalizedDescriptionKey: "Select an available microphone in System Settings → Sound → Input, then try again."])
+        }
+        request = req
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak req] buf, _ in
             req?.append(buf)
         }
         audio.prepare()
-        try audio.start()
+        do {
+            try audio.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            audio.stop()
+            request = nil
+            throw error
+        }
         running = true
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.request === req else { return }
                 if let result {
                     self.text = result.bestTranscription.formattedString
                     self.onText?(self.text)
@@ -63,13 +74,16 @@ final class VoiceInput {
 
     /// Stop listening and get the final words (the recognizer's last result, or what it had after 0.6 s).
     func finish(_ done: @escaping (String) -> Void) {
-        guard running else { done(text); return }
+        guard running, let finishing = request else { done(text); return }
         pending = done
         audio.inputNode.removeTap(onBus: 0)
         audio.stop()
         running = false
         request?.endAudio()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.deliver() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.request === finishing else { return }
+            self.deliver()
+        }
     }
 
     private func deliver() {

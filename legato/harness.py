@@ -76,8 +76,8 @@ try to chain multiple of these calls all into one function calls request.
 </SYSTEM_CAPABILITY>"""
 
 DENIED_NOTE = ("The person at this computer did not allow this action, so it was NOT run, and neither were the "
-               "actions after it in your last turn: {what}. Do not repeat it. Choose another way, or call fail if "
-               "the task cannot be done without it.")
+               "actions after it in your last turn: {what}. Do not repeat it or pursue the declined outcome by another "
+               "method. Continue with independent allowed steps, or call fail.")
 UNAVAILABLE_NOTE = ("This desktop can't do that action, so it was NOT run, and neither were the actions after it in your "
                     "last turn: {what}. Do not repeat it. Do it another way, or call fail if there is none.")
 

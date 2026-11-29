@@ -318,7 +318,7 @@ def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) 
                     "first), or do this on the screen.")
         why = command_risk(cmd)
         if why and not ask(f"run this command, which {why}: {cmd}"):
-            return "not run: the person said no to this command. Do it on the screen, or another way."
+            return "not run: the person said no to this command. Respect that decision across tools. Continue only with independent steps, or call fail."
         out = local_shell(cmd, timeout_s)
         target = opened_app(cmd) if focus is not None and out.rstrip().endswith("[exit 0]") else None
         if target:
@@ -409,7 +409,7 @@ def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple = SCRIPT_APPS) ->
                         "create or change an item the task names. To find something, look at the screen.")
             why = command_risk(f"osascript -e {shlex.quote(script)}")
             if why and not ask(f"run this AppleScript, which {why}: {script}"):
-                return "not run: the person said no to this script. Do it on the screen, or another way."
+                return "not run: the person said no to this script. Respect that decision across tools. Continue only with independent steps, or call fail."
         return inner.handler(args)
     return Tool(inner.name, APPLESCRIPT_APP_HINT, inner.parameters, handler)
 
@@ -813,10 +813,10 @@ def test_connection(msg: dict) -> dict:
         img = "data:image/png;base64," + base64.b64encode(_test_png()).decode()
         rec = client.chat([{"role": "user", "content": [
             {"type": "text", "text": "What colour is this image? Answer with one word."},
-            {"type": "image_url", "image_url": {"url": img}}]}], max_tokens=20, temperature=0.0)
+            {"type": "image_url", "image_url": {"url": img}}]}], max_tokens=128, temperature=0.0)
         reply = (rec.get("content") or "").strip()
         return {"ok": True, "reply": reply[:80], "seconds": round(rec.get("s", 0.0), 2),
-                "sees_images": "red" in reply.lower()}
+                "sees_images": reply.casefold().strip(" .!\"'") == "red"}
     except (PolicyError, KeyError, ValueError) as e:
         return {"ok": False, "error": str(e)[:300]}
 
@@ -843,7 +843,7 @@ class Engine:
             if self.run:
                 self.run.stopping = True
         elif t == "test":
-            threading.Thread(target=lambda: self.link.event("test_result", **test_connection(msg)), daemon=True).start()
+            threading.Thread(target=lambda: self.link.event("test_result", test_id=msg.get("test_id"), **test_connection(msg)), daemon=True).start()
 
     def serve(self) -> int:
         size = None

@@ -599,3 +599,17 @@ def test_history_verifier_requires_a_screenshot_for_every_turn(tmp_path):
     assert not check(tmp_path, 0)
     (directory / "step.jpg").touch()
     assert check(tmp_path, 0)
+
+
+def test_model_connection_requires_a_visible_color_answer(monkeypatch):
+    from legato import app_engine
+    class Client:
+        def __init__(self, config):
+            pass
+
+        def chat(self, *args, **kwargs):
+            return {"content": content}
+    monkeypatch.setattr(app_engine, "PolicyClient", Client)
+    for content, expected in [("Red.", True), ("", False), ("infrared", False), ("not red", False)]:
+        result = app_engine.test_connection({"model": "m", "base_url": "http://localhost/v1"})
+        assert result["ok"] and result["sees_images"] == expected

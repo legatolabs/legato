@@ -11,6 +11,7 @@ final class GhostCursor {
     private let label = CATextLayer()
     private let labelBack = CALayer()
     private var position: CGPoint?
+    private var orderOutWork: DispatchWorkItem?
     private var hideWork: DispatchWorkItem?
 
     init() {
@@ -57,7 +58,7 @@ final class GhostCursor {
         label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         label.fontSize = 12
         label.foregroundColor = NSColor.white.cgColor
-        label.contentsScale = MainDisplay.screen.backingScaleFactor
+        label.contentsScale = MainDisplay.screen?.backingScaleFactor ?? 1
         label.alignmentMode = .left
         label.truncationMode = .end
         labelBack.addSublayer(label)
@@ -74,6 +75,7 @@ final class GhostCursor {
     }
 
     func show() {
+        orderOutWork?.cancel()
         hideWork?.cancel()
         window.setFrame(MainDisplay.frame, display: false)
         root.frame = CGRect(origin: .zero, size: MainDisplay.frame.size)
@@ -82,6 +84,7 @@ final class GhostCursor {
 
     /// Fade out a moment after the run ends.
     func hide(after delay: TimeInterval = 0.8) {
+        orderOutWork?.cancel()
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -90,7 +93,12 @@ final class GhostCursor {
             self.pointer.opacity = 0
             self.labelBack.opacity = 0
             CATransaction.commit()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.window.orderOut(nil); self.position = nil }
+            let finish = DispatchWorkItem { [weak self] in
+                self?.window.orderOut(nil)
+                self?.position = nil
+            }
+            self.orderOutWork = finish
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: finish)
         }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)

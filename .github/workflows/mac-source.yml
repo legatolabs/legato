@@ -1,0 +1,17 @@
+name: Mac source
+on:
+  pull_request:
+    paths: ['app/macos/**', '.github/workflows/mac-source.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app/macos
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test

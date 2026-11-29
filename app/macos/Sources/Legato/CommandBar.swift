@@ -45,6 +45,10 @@ final class CommandBarController: NSObject, NSWindowDelegate {
                                   stop: stop,
                                   openSettings: { [weak self] in self?.hide(); openSettings() })
         let host = NSHostingView(rootView: view)
+        panel.setAccessibilityLabel("Legato command bar")
+        host.setAccessibilityRole(.group)
+        host.setAccessibilityElement(true)
+        host.setAccessibilityLabel("Legato command bar")
         host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
         watch = state.objectWillChange.merge(with: settings.objectWillChange)
@@ -64,7 +68,7 @@ final class CommandBarController: NSObject, NSWindowDelegate {
         state.recall = -1
         state.focus += 1
         ModelCatalog.refreshStale(settings)
-        let vis = MainDisplay.screen.visibleFrame
+        guard let vis = MainDisplay.screen?.visibleFrame else { return }
         let size = panel.contentView?.fittingSize ?? NSSize(width: 640, height: 120)
         top = vis.minY + vis.height * 0.66 + size.height / 2
         panel.setFrame(NSRect(x: vis.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height),
