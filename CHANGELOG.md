@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.3.3
+
+- Generated starters honor the desktop selected in setup, including custom adapters and E2B. The CLI and MCP
+  reject conflicting desktop options before opening a session. Headless Linux users get X11 and Docker guidance.
+- MCP rejects incomplete input actions before dispatch and reports missing Mac capture permissions when a
+  desktop opens. On Mac background windows, Python and MCP callers can request window-relative coordinates for
+  named, enabled accessibility controls with `include_points`. Some macOS VMs can still return a blank Safari
+  page in a screenshot.
+- The Mac app recovers from microphone errors, exposes consent controls to accessibility clients, and keeps the
+  current engine's output separate when a run is replaced. Engine logs are capped at 4 MiB.
+- Mac development builds have a separate bundle identifier. Release disk images include dependency notices,
+  and fork builds validate their update feed and signing key.
 
 - **A planner run's timings say which action each wait followed.** With a planner that points
   (`Planner(style="point")`), each batch's entry in `result.timings` also has `actions`: every action that ran, in
