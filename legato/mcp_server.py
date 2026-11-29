@@ -368,7 +368,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 keep(did, "open", d["png"], state=d, width=w, height=h, url=url, app=app, window=what)
                 result = open_result(
                     f"desktop_id: {did} ({w}x{h}): {what}, worked in the background; the person's other windows are left "
-                    "alone. Coordinates are pixels of this window. Clicks press, focus or select what is under them; "
+                    "alone. Coordinates are pixels of this window. If a page looks blank, desktop_read with include_points=true "
+                    "returns control centers. Clicks press, focus or select what is under them; "
                     "drags and clicks on nothing pressable are not possible here, so use the keyboard for those.", img,
                     {"desktop_id": did, "width": w, "height": h, "started": url or app, "start_error": None}, env)
                 desks[did] = d
@@ -436,9 +437,14 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         keep(desktop_id, "screenshot", desks[desktop_id]["png"])
         return img
 
-    def read_text(d: dict, max_chars: int, timeout_s: float = 20.0) -> str:
+    def read_text(d: dict, max_chars: int, timeout_s: float = 20.0, *, include_points: bool = False) -> str:
         env = d["env"]
         reader = getattr(env, "read", None)
+        if include_points:
+            from legato.background import BackgroundEnv
+            if isinstance(env, BackgroundEnv):
+                return env.read(max_chars=max_chars, include_points=True)
+            raise ToolError("include_points requires a macOS background window; omit it for this desktop")
         if callable(reader):
             return reader(max_chars=max_chars)
         if windows_screen(env):
@@ -450,16 +456,17 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 
     @srv.tool()
     @_said
-    def desktop_read(desktop_id: str, max_chars: int = 8000) -> str:
+    def desktop_read(desktop_id: str, max_chars: int = 8000, include_points: bool = False) -> str:
         """The text of the window, without a screenshot: an outline with one line per element, such as
         `- heading "Counter"`, `- text "Count: 1"` or `- textbox "Name": "Ada" [focused]`. In a browser it is the
         page, with its title and address first. Use it to check what an app or page says (a count, a message, a
         field's value). Built-in readers support a Mac background window and the foreground window on a Windows
         screen. An attached desktop can supply read(max_chars=...). Where there is no reader, use
-        desktop_screenshot or desktop_shell. max_chars bounds the returned outline (1 to 200,000)."""
+        desktop_screenshot or desktop_shell. On a macOS background window use include_points for control centers in
+        window pixels, including when a browser screenshot is blank. max_chars bounds the returned outline (1 to 200,000)."""
         d = get(desktop_id)
         t = time.monotonic()
-        text = read_text(d, min(max(int(max_chars), 1), 200_000))
+        text = read_text(d, min(max(int(max_chars), 1), 200_000), include_points=include_points)
         keep(desktop_id, "read", None, chars=len(text), seconds=round(time.monotonic() - t, 3))
         return text
 

@@ -198,3 +198,7 @@ the report.
 
 `legato bench` runs the office benchmark and head-to-head comparisons ([benchmarks](benchmarks.md)). RL rollouts at
 scale are part of Legato Cloud, in beta ([rl.md](rl.md)).
+
+On a macOS background desktop, `env.read(include_points=True)` includes the window-relative
+center of supported controls. This also works when Safari exposes a page through Accessibility
+while its captured page image is blank.

@@ -126,3 +126,11 @@ machine (`localhost`), it checks that the server answers.
 On macOS, `desktop_open` warns when the host app lacks Accessibility permission. You can still
 inspect the screen. Input returns an error until macOS grants access to the terminal, editor or
 MCP client that started Legato. Follow the System Settings instructions in the tool response.
+
+Some macOS virtual desktops return Safari’s toolbar with a blank page image even while its
+Accessibility tree contains the loaded page. For a Mac background window, call
+`desktop_read(desktop_id, include_points=true)` to get named controls and their center points
+in window coordinates. Use a current point with `desktop_act`, then read again to check the result.
+These points describe the control’s reported frame. A covered control or a layout change can
+affect what a click reaches. Tasks that depend on colors, drawings or other pixel-only evidence
+need a visibly rendered frame.
