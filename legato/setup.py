@@ -255,7 +255,7 @@ def _main(argv) -> int:
                     help="save a key for one more provider (anthropic, openai, gemini, xai, ...), for runs that name "
                          "one of its models; the default model and desktop stay as they are. With --api-key - to "
                          "read it from stdin")
-    ap.add_argument("--desktop", help="where it works: background (macOS), screen, docker, e2b, or your own sandbox as "
+    ap.add_argument("--desktop", "--sandbox", help="where it works: background (macOS), screen, docker, e2b, or your own sandbox as "
                                       "path/to/file.py:function (docs/sandboxes.md)")
     ap.add_argument("--app", help="background mode: always work in this app (default: the app the task names, else "
                                   "Safari)")

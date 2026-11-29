@@ -104,7 +104,7 @@ def run_main(argv) -> int:
                        help="macOS: work in this app's window in the background (e.g. Safari, Notes), so you keep "
                             "using the Mac")
     where.add_argument("--screen", action="store_true", help="use this whole screen (moves your real mouse)")
-    where.add_argument("--sandbox", help="docker (a desktop container), e2b (a cloud desktop), local (= --screen), or "
+    where.add_argument("--sandbox", "--desktop", help="docker (a desktop container), e2b (a cloud desktop), local (= --screen), or "
                                          "your own: path/to/file.py:function or module:function (docs/sandboxes.md)")
     ap.add_argument("--model", help="default: the one legato setup saved. Its name says where it runs: claude-... on "
                                      "Anthropic's API, gpt-... on OpenAI's, vendor/model on OpenRouter, each with "

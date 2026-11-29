@@ -212,7 +212,9 @@ def load(spec: str) -> Factory:
         mod_spec.loader.exec_module(mod)
     else:
         mod = importlib.import_module(where)
-    fn = getattr(mod, name)
+    fn = getattr(mod, name, None)
+    if not callable(fn):
+        raise SpecError(spec, f"{where!r} must define a callable named {name!r}", where)
 
     def factory(width: int, height: int) -> tuple[Any, Env]:
         out = fn(width, height)
