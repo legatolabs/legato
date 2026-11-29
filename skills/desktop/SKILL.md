@@ -10,8 +10,9 @@ For the GUI part of the request, use the installed Legato MCP server on its conf
 choice of tool, app or desktop. Keep file edits, code and API work in their usual tools.
 
 Use the first call in the server instructions. With a configured model, call `desktop_run_task(task="…")`
-with the user's goal and constraints. It opens and closes its own desktop. Pass the existing `desktop_id`
-when continuing work in the same window. For a named Mac background app, open that app and pass its ID.
+with the user's goal and constraints. If the reply includes a new `desktop_id`, use it to collect the
+sandbox's outputs or continue the task, then call `desktop_close` to release the sandbox. Pass an existing
+`desktop_id` when continuing work in the same window. For a named Mac background app, open that app and pass its ID.
 With direct control, call `desktop_open` with the app or URL and use
 `desktop_act` yourself. Direct control needs no separate model key. If the client defers tools, look up the
 Legato tool by name. An explicit request to delegate to a particular model uses that model.

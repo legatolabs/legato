@@ -20,7 +20,14 @@ def desktop(width, height):
     def write(action):
         assert action.type == "type"
         Path("received.txt").write_text(action.text, encoding="utf-8")
-    return lambda: Path("closed").touch(), legato.attach(screenshot=lambda: PNG, execute=write, fixed_wait_s=0)
+
+    def read_file(command, timeout_s):
+        assert command == "cat received.txt"
+        return Path("received.txt").read_text(encoding="utf-8") + "\n[exit 0]"
+
+    env = legato.attach(screenshot=lambda: PNG, execute=write, fixed_wait_s=0)
+    env.shell = read_file
+    return lambda: Path("closed").touch(), env
 
 
 class Model(BaseHTTPRequestHandler):
@@ -54,7 +61,13 @@ async def mcp(*, delegated: bool):
         assert hint in tools[first].description
         if delegated:
             result = await client.call_tool(first, {"task": "Type wheel smoke"})
-            assert result.content[0].text.startswith("status: done")
+            report = result.content[0].text
+            assert report.startswith("status: done") and not Path("closed").exists()
+            did = report.split("desktop_id: ")[1].splitlines()[0]
+            exported = await client.call_tool("desktop_shell", {"desktop_id": did, "command": "cat received.txt"})
+            assert exported.content[0].text == "wheel smoke\n[exit 0]"
+            await client.call_tool("desktop_close", {"desktop_id": did})
+            assert Path("closed").exists()
             return
         opened = await client.call_tool("desktop_open", {})
         did = opened.content[0].text.split("desktop_id: ")[1].split()[0]

@@ -559,13 +559,89 @@ def test_run_task_opens_its_own_desktop_reports_cost_and_names_a_missing_key(mon
             await srv.call_tool("desktop_run_task", {"task": "x", "model": "some/model"})
         assert closed == []                             # no desktop was opened to say so
         monkeypatch.setattr(agent_mod, "agent_for", lambda env, **kw: Agent())
-        return await srv.call_tool("desktop_run_task", {"task": "what is 6 x 7?", "model": "some/model",
-                                                        "base_url": "http://localhost:1/v1"})
+        args = {"task": "what is 6 x 7?", "model": "some/model", "base_url": "http://localhost:1/v1"}
+        first = await srv.call_tool("desktop_run_task", args)
+        did = first.structured_content["desktop_id"]
+        assert f"desktop_id: {did}" in first.content[0].text.splitlines() and not closed
+        followup = await srv.call_tool("desktop_run_task", {**args, "desktop_id": did})
+        assert followup.structured_content["answer"] == "42" and not closed
+        await srv.call_tool("desktop_close", {"desktop_id": did})
+        assert closed == [True]
+        await srv.call_tool("desktop_run_task", args)
+        assert closed == [True]
+        srv.close_left()                        # normal shutdown releases an unclaimed sandbox
+        return first
     r = asyncio.run(go())
-    assert "answer: 42" in r.content[0].text and closed == [True]
+    assert "answer: 42" in r.content[0].text and closed == [True, True]
     out = getattr(r, "structuredContent", None) or getattr(r, "structured_content", None)
     if out is not None:
         assert out["cost_usd"] == 0.0123 and out["answer"] == "42"
+
+
+@pytest.mark.parametrize("outcome", ["failed", "max_steps", "exception"])
+def test_unsuccessful_delegation_releases_only_its_own_sandbox(monkeypatch, outcome):
+    from legato import agent
+    from legato.harness import RunResult
+
+    a_model(monkeypatch)
+    closed = []
+    srv = build_server(lambda res: (lambda: closed.append(True), legato.attach(screenshot=png, execute=lambda a: None)))
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, **kw):
+            if outcome == "exception":
+                raise RuntimeError("simulated agent failure")
+            return RunResult(task, status=outcome)
+    monkeypatch.setattr(agent, "agent_for", lambda *args, **kwargs: Agent())
+
+    async def go():
+        existing = (await srv.call_tool("desktop_open", {})).structured_content["desktop_id"]
+        for args in ({"task": "x"}, {"task": "x", "desktop_id": existing}):
+            if outcome == "exception":
+                with pytest.raises(Exception, match="simulated agent failure"):
+                    await srv.call_tool("desktop_run_task", args)
+            else:
+                result = await srv.call_tool("desktop_run_task", args)
+                assert result.structured_content["status"] == outcome and "desktop_id" not in result.structured_content
+            assert closed == [True]
+        assert kinds(await srv.call_tool("desktop_screenshot", {"desktop_id": existing})) == ["image"]
+        await srv.call_tool("desktop_close", {"desktop_id": existing})
+    asyncio.run(go())
+    assert closed == [True, True]
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_successful_delegation_closes_an_implicitly_opened_local_desktop(monkeypatch, background):
+    from legato import agent
+    from legato.harness import RunResult
+    from legato.local import LocalEnv
+
+    a_model(monkeypatch)
+    closed = []
+
+    class Screen(LocalEnv):
+        def __init__(self):
+            self.mac = False
+
+        def observe(self):
+            return legato.attach(screenshot=png, execute=lambda a: None).observe()
+
+        def close(self):
+            closed.append(True)
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, **kw):
+            return RunResult(task, status="done", done=True)
+    monkeypatch.setattr(agent, "agent_for", lambda *args, **kwargs: Agent())
+    screen = Screen()
+    srv = build_server(lambda res: (screen.close, screen), background=(lambda app: screen) if background else None)
+    result = asyncio.run(srv.call_tool("desktop_run_task", {"task": "x"}))
+    assert result.structured_content["status"] == "done"
+    assert "desktop_id" not in result.structured_content and closed == [True]
 
 
 def test_desktop_shell_on_this_computer_refuses_risky_commands_unless_started_with_yes():
