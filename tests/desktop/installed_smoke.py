@@ -49,6 +49,22 @@ async def mcp():
         await client.call_tool("desktop_close", {"desktop_id": did})
 
 
+async def mac_background_policy():
+    """Check the installed resolver and the server's refusal without opening a window or requesting AX permission."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from legato.background import bundle_id_for_name
+
+    assert bundle_id_for_name("TextEdit") == "com.apple.TextEdit"
+    args = ["-m", "legato", "mcp", "--background", "--allow-app", "com.apple.TextEdit"]
+    async with stdio_client(StdioServerParameters(command=sys.executable, args=args)) as (reader, writer):
+        async with ClientSession(reader, writer) as client:
+            await client.initialize()
+            assert "desktop_shell" not in {tool.name for tool in (await client.list_tools()).tools}
+            denied = await client.call_tool("desktop_open", {"app": "Safari"})
+            assert any("not allowed" in getattr(item, "text", "") for item in denied.content)
+
+
 def main():
     from legato import config
     if sys.platform in ("darwin", "win32"):
@@ -68,6 +84,8 @@ def main():
         os.chdir(tmp)
         try:
             os.environ["LEGATO_CONFIG"] = str(Path(tmp) / "config.json")
+            if sys.platform == "darwin":
+                asyncio.run(mac_background_policy())
             with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()

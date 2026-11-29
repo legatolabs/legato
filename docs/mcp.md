@@ -27,6 +27,13 @@ codex mcp add legato -- legato mcp                                   # Codex: th
 - **In the background on your Mac:** your agent works in one app's window (`desktop_open(app="Safari", url=...)`,
   default your browser) without moving your pointer or taking the screen, so you keep working
   ([what it can and can't do](sandboxes.md#in-the-background-while-you-keep-working-macos)).
+- **Limit background access to specific apps.** Start the server with
+  `legato mcp --background --allow-app com.apple.TextEdit --allow-app com.apple.Safari`.
+  Repeat `--allow-app` for each permitted bundle identifier. With this setting, opening a desktop without an app
+  uses the first identifier, including when `desktop_run_task` opens its own desktop. App names resolve to identifiers
+  before Legato opens a window. This server offers window actions and reading, and disables its shell.
+  The list controls which apps Legato targets. A permitted app can still access its files and accounts or open a
+  link in another app.
 - **A desktop container:** needs only Docker. The agent gets its own Linux desktop with a terminal and Firefox, and
   can't touch your screen. Apps on your machine are at `http://host.docker.internal:PORT` inside it.
 - **Your own screen:** macOS, Windows, or Linux on X11. The agent moves your real mouse and keyboard; move the mouse

@@ -332,6 +332,18 @@ def _pump(seconds: float) -> None:
     NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(seconds))
 
 
+BUNDLE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9-]+)+")
+
+
+def bundle_id_for_name(name: str) -> str | None:
+    """Resolve an installed application name without launching it."""
+    from AppKit import NSWorkspace
+    from Foundation import NSBundle
+    path = NSWorkspace.sharedWorkspace().fullPathForApplication_(name)
+    bundle = NSBundle.bundleWithPath_(path) if path else None
+    return bundle.bundleIdentifier() if bundle else None
+
+
 class MacApp:
     """The few macOS calls background mode needs, for one app. Tests swap in a fake with the same methods.
 
@@ -355,9 +367,10 @@ class MacApp:
 
     # ------------------------------------------------------------ the app and its window
     def _find(self) -> int | None:
-        for a in self.ws.runningApplications():
-            if self.name in (a.localizedName(), a.bundleIdentifier()):
-                return int(a.processIdentifier())
+        if self.flag == "-a":
+            for a in self.ws.runningApplications():
+                if self.name in (a.localizedName(), a.bundleIdentifier()):
+                    return int(a.processIdentifier())
         # NSWorkspace's list is refreshed only by the main run loop, so in a long-lived process (the MCP server runs
         # tools on worker threads) it can miss an app opened after the first look. Asking by bundle id is always fresh.
         if bid := self._bundle_id():
@@ -370,10 +383,7 @@ class MacApp:
         if self.flag == "-b":
             return self.name
         if not hasattr(self, "_bid"):
-            from Foundation import NSBundle
-            path = self.ws.fullPathForApplication_(self.name)
-            bundle = NSBundle.bundleWithPath_(path) if path else None
-            self._bid = bundle.bundleIdentifier() if bundle is not None else None
+            self._bid = bundle_id_for_name(self.name)
         return self._bid
 
     def _launch(self, wait_s: float) -> int:

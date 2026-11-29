@@ -577,6 +577,57 @@ def test_mcp_background_desktop_defaults_to_the_browser_and_reports_the_window(m
         asyncio.run(call("desktop_act", desktop_id=did, action="drag", x=1, y=1, end_x=9, end_y=9))
 
 
+def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, monkeypatch):  # noqa: F811
+    import asyncio
+    from legato import background as bg, config
+    from legato.mcp_server import build_server
+
+    allowed = ("com.apple.TextEdit", "com.apple.Safari")
+    opened = []
+    def open_window(app):
+        opened.append(app)
+        return BackgroundEnv(app, mac=FakeMac(), confirm=None)
+    monkeypatch.setattr(bg, "bundle_id_for_name", {"Safari": allowed[1], "Mail": "com.apple.mail"}.get)
+    monkeypatch.setattr(config, "pick_app", lambda task: pytest.fail("used the unrestricted app default"))
+    srv = build_server(lambda res: pytest.fail("opened the foreground"), background=open_window, allowed_apps=allowed)
+    async def go():
+        assert "desktop_shell" not in {tool.name for tool in await srv.list_tools()}
+        with pytest.raises(Exception, match="desktop_shell"):
+            await srv.call_tool("desktop_shell", {"desktop_id": "unused", "command": "pwd"})
+        for target in ("Mail", "com.apple.mail", "Unknown"):
+            with pytest.raises(Exception, match="not allowed"):
+                await srv.call_tool("desktop_open", {"app": target})
+        with pytest.raises(Exception, match="Expected a URL"):
+            await srv.call_tool("desktop_open", {"url": "--args"})
+        assert not opened
+        for target in ("Safari", "COM.APPLE.TEXTEDIT"):
+            result = await srv.call_tool("desktop_open", {"app": target})
+            did = result.content[0].text.split()[1]
+            await srv.call_tool("desktop_close", {"desktop_id": did})
+        result = await srv.call_tool("desktop_run_task", {"task": "Finish", "model": "m", "base_url": server["url"]})
+        assert "status: done" in result.content[0].text
+    asyncio.run(go())
+    assert opened == [allowed[1], allowed[0], allowed[0]]
+    assert [t["function"]["name"] for t in server["bodies"][0]["tools"]] == ["computer"]
+
+
+def test_bundle_identifier_never_selects_a_matching_display_name(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from legato.background import MacApp
+    def running(name, bundle, pid):
+        return SimpleNamespace(localizedName=lambda: name, bundleIdentifier=lambda: bundle,
+                               processIdentifier=lambda: pid)
+    app = MacApp.__new__(MacApp)
+    app.name, app.flag = "com.apple.TextEdit", "-b"
+    running_apps = [running(app.name, "com.example.Other", 12), running("TextEdit", app.name, 34)]
+    app.ws = SimpleNamespace(runningApplications=lambda: running_apps)
+    lookup = lambda bid: [a for a in running_apps if a.bundleIdentifier() == bid]
+    monkeypatch.setitem(sys.modules, "AppKit", SimpleNamespace(NSRunningApplication=SimpleNamespace(
+        runningApplicationsWithBundleIdentifier_=lookup)))
+    assert app._find() == 34
+
+
 def test_local_with_background_returns_the_background_desktop(monkeypatch):
     import legato.background as bg
     made = []

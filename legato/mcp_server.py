@@ -241,21 +241,32 @@ def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85) -> Image
 
 def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory, about: str = "",
                  record: str | None = None, image_format: str = "jpeg",
-                 background: Callable[[str], Env] | None = None) -> _Server:
+                 background: Callable[[str], Env] | None = None, allowed_apps: tuple[str, ...] | None = None) -> _Server:
     """The MCP server. `factory(resolution)` returns (sandbox, env); the default starts an E2B desktop. `about` tells
     the agent what kind of desktop it gets. With `record`, every screenshot the agent gets is saved under
     record/<desktop_id>/, with a log.jsonl of the actions. `image_format`: "jpeg" (default) or "png" for the
     screenshots the agent gets; recordings stay PNG. With `background(app) -> Env`, desktop_open works in one app's
-    window in the background (macOS, `legato.background`) and needs `app`."""
+    window in the background (macOS, `legato.background`). With allowed_apps, only those bundle IDs may be opened,
+    the first is the default, and desktop_shell is unavailable."""
     if image_format not in ("jpeg", "png"):
         raise ValueError("image_format must be 'jpeg' or 'png'")
     from legato import providers
+    shell_hint = ("desktop_shell runs a command on the desktop's computer: use it to start apps, read and write "
+                  "files and check results, which is faster than the screen. A window started that way takes a "
+                  "moment: desktop_wait waits for it.")
+    if allowed_apps is not None:
+        from legato.background import BUNDLE_ID, bundle_id_for_name
+        if background is None:
+            raise ValueError("--allow-app requires a macOS background desktop")
+        if not allowed_apps or any(not BUNDLE_ID.fullmatch(app) for app in allowed_apps):
+            raise ValueError("--allow-app needs a bundle identifier such as com.apple.Safari")
+        allowed = {app.casefold(): app for app in allowed_apps}
+        shell_hint = (f"Allowed background apps: {', '.join(allowed.values())}. The default is {allowed_apps[0]}. "
+                      "Use desktop_open with a listed bundle identifier.")
     srv = _Server("legato", instructions=(
         "Desktops for computer use. Open one with desktop_open, act with desktop_act using pixel coordinates of "
         "the latest screenshot, and close it with desktop_close when done. desktop_act returns as soon as the screen "
-        "has settled, so there is no need to wait or take extra screenshots. desktop_shell runs a command on the "
-        "desktop's computer: use it to start apps, read and write files and check results, which is faster than "
-        "the screen. A window started that way takes a moment: desktop_wait waits for it. desktop_read gives a "
+        f"has settled, so there is no need to wait or take extra screenshots. {shell_hint} desktop_read gives a "
         "window's text without a screenshot (a Mac background window, a Windows screen, or a desktop with a reader)."
         + (" " + about if about else "")))
     from legato import __version__
@@ -301,7 +312,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         call can take a few minutes while the desktop image downloads. width, height: the size of a new container or
         cloud desktop (default 1280x800); a real screen or window keeps its own size, which the result gives. url:
         open it in the browser first. app: start it first (an app name on macOS, such as "TextEdit"; in the
-        background, the app to work in, default the browser; a command on Linux or Windows, such as
+        background, the app to work in; a command on Linux or Windows, such as
         "gnome-calculator" or "notepad"). With url or app the screenshot is taken once the window has drawn; if
         starting it failed, the result is an error that says why, and the desktop is open all the same."""
         if background is not None:
@@ -348,7 +359,16 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     srv.tool()(_said(desktop_open))
 
     def open_background(url: str | None, app: str | None) -> Any:
-        if not app:
+        if allowed_apps is not None:
+            target = app or allowed_apps[0]
+            # Always hand the factory the configured identifier, including when the client used an app name.
+            bid = target if BUNDLE_ID.fullmatch(target) else bundle_id_for_name(target)
+            if not bid or bid.casefold() not in allowed:
+                raise ToolError(f"Background app {target!r} is not allowed. Allowed apps: {', '.join(allowed.values())}")
+            app = allowed[bid.casefold()]
+            if url and url.startswith("-"):
+                raise ToolError("Expected a URL, received an option")
+        elif not app:
             from legato import config
             app = config.pick_app("")                       # the saved app, else the browser
         try:
@@ -538,7 +558,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         return [f"the screen changed and held still after {took:.1f} s" if changed else
                 f"the screen did not change in {took:.0f} s: it is as in your last screenshot", img]
 
-    @srv.tool()
     @_said
     def desktop_shell(desktop_id: str, command: str, timeout_s: float = 30.0) -> str:
         """Run a shell command on the desktop's computer and return its output (stdout and stderr) and exit code.
@@ -558,6 +577,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         out = tool.handler({"command": command})
         keep(desktop_id, "shell", None, command=command, seconds=round(time.monotonic() - t, 3))
         return out
+
+    if allowed_apps is None:
+        srv.tool()(desktop_shell)
 
     def desktop_run_task(task: str, desktop_id: str | None = None, model: str | None = None,
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
@@ -613,9 +635,11 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits, start: float) -> Any:
         from legato.agent import agent_for
         d = get(desktop_id)
+        # A restricted server delegates with the same window actions as its MCP client.
+        options = {"tools": []} if allowed_apps is not None else {}
         try:
             agent = agent_for(d["env"], model=choice.model, base_url=choice.base_url, api_key=choice.key,
-                              cfg=choice.cfg)
+                              cfg=choice.cfg, **options)
         except ValueError as e:
             raise ToolError(f"no model for desktop_run_task: {e}") from None
         if choice.key_source and hasattr(agent.client, "key_source"):  # named if the server refuses the key
@@ -707,6 +731,9 @@ def main(argv=None) -> int:
     where.add_argument("--background", action="store_true",
                     help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
                          "the screen, so you can keep using the Mac (docs/sandboxes.md)")
+    ap.add_argument("--allow-app", metavar="BUNDLE_ID", action="append",
+                    help="macOS background mode: allow this app and disable desktop_shell. Repeat for more apps; "
+                         "the first is the default for new desktops.")
     a = ap.parse_args(argv)
     desktop = "background" if a.background else "screen" if a.local else a.sandbox
     try:
@@ -714,6 +741,8 @@ def main(argv=None) -> int:
     except ValueError as e:
         ap.error(str(e))
     a.background = selected == "background"
+    if a.allow_app and not a.background:
+        ap.error("--allow-app requires a macOS background desktop")
     if a.background and sys.platform != "darwin":
         ap.error("background mode requires macOS; use --local for the foreground screen or --sandbox docker")
     spec = "local" if selected in ("background", "screen") else selected
@@ -743,6 +772,11 @@ def main(argv=None) -> int:
         def bg(app: str) -> Env:
             from legato.background import background
             return background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
-    build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
-                 image_format=a.image_format, background=bg).run()
+    try:
+        server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
+                              image_format=a.image_format, background=bg,
+                              allowed_apps=tuple(a.allow_app) if a.allow_app else None)
+    except ValueError as e:
+        ap.error(str(e))
+    server.run()
     return 0
