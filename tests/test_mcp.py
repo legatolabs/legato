@@ -56,6 +56,50 @@ def test_open_act_screenshot_close():
     assert [(a.type, a.x, a.y) for a in done[:1]] == [("click", 10, 20)]
 
 
+def test_act_can_return_the_window_outline_after_input(tmp_path, monkeypatch):
+    import legato.mcp_server as m
+    actions = []
+    env = legato.attach(screenshot=png, execute=actions.append, fixed_wait_s=0)
+    def read(*, max_chars):
+        assert actions[-1].keys == "Tab" and max_chars == 8000
+        return 'window "Invoice"\n- textbox "Total": "42"'
+    env.read = read
+    srv = build_server(lambda res: (None, env), record=str(tmp_path))
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        monkeypatch.setattr(m, "to_image", lambda *args: pytest.fail("encoded an image for a text reply"))
+        args = {"desktop_id": did, "observation": "text", "action": "key", "keys": "Tab"}
+        reply = await srv.call_tool("desktop_act", args)
+        assert kinds(reply) == ["text"] and '- textbox "Total": "42"' in reply.content[0].text
+        assert (tmp_path / did / "0002-key.png").read_bytes() == png()
+    asyncio.run(go())
+    assert len(actions) == 1
+
+
+@pytest.mark.parametrize("reader", ["absent", "empty", "failed"])
+def test_act_returns_settled_pixels_when_outline_unavailable(reader):
+    actions, grabs = [], []
+    def grab():
+        grabs.append(True)
+        return png()
+    env = legato.attach(screenshot=grab, execute=actions.append, fixed_wait_s=0)
+    def read(*, max_chars):
+        if reader == "failed":
+            raise RuntimeError("Window closed")
+        return "  "
+    if reader != "absent":
+        env.read = read
+    srv = build_server(lambda res: (None, env))
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        reply = await srv.call_tool("desktop_act", {"desktop_id": did, "observation": "text", "action": "drag",
+                                                    "x": 1, "y": 2, "end_x": 3, "end_y": 4})
+        assert kinds(reply) == ["text", "image"] and "settled screenshot" in reply.content[0].text
+    asyncio.run(go())
+    assert [(a.type, a.x, a.y, a.x2, a.y2) for a in actions] == [("drag", 1, 2, 3, 4)]
+    assert len(grabs) == 2
+
+
 def test_record(tmp_path):
     import json
 

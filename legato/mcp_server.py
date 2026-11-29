@@ -34,7 +34,7 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from typing_extensions import NotRequired, TypedDict
 
@@ -382,10 +382,13 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     @_said
     def desktop_act(desktop_id: str, action: str, x: int | None = None, y: int | None = None, text: str | None = None,
                     keys: str | None = None, direction: str | None = None, amount: int | None = None,
-                    end_x: int | None = None, end_y: int | None = None) -> list:
+                    end_x: int | None = None, end_y: int | None = None,
+                    observation: Literal["screenshot", "text"] = "screenshot") -> list:
         """Act on the desktop and return the settled screen. action: click, double_click, triple_click, right_click
         (x, y); type (text); key (keys, e.g. "ctrl+s", "Return"); scroll (direction up/down/left/right, amount,
-        optional x, y); drag (x, y to end_x, end_y); wait. Coordinates are pixels of the latest screenshot."""
+        optional x, y); drag (x, y to end_x, end_y); wait. Coordinates are pixels of the latest screenshot.
+        Request observation="text" to read the resulting window in the same call. If the reader is unavailable,
+        the reply includes the settled screenshot. Use the default screenshot for canvases, drags and layout."""
         d = get(desktop_id)
         kind = ALIASES.get(action.strip().lower(), action.strip().lower())
         if kind not in KINDS or kind in ("done", "fail"):
@@ -427,6 +430,15 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         note = (f"{a.describe()}: done in {time.monotonic() - t:.2f} s "
                 f"(waited {last.get('settle_s', 0.0):.2f} s for the screen)")
         keep(desktop_id, kind, obs.screenshot, action=a.describe(), settle_s=round(last.get("settle_s", 0.0), 3))
+        if observation == "text":
+            # Input already ran. A reader failure must never invite the client to retry the action.
+            try:
+                outline = read_text(d, 8000)
+                if outline.strip():
+                    return [note + "\n" + outline[:8000]]
+            except Exception:
+                logging.getLogger(__name__).debug("Could not read window after action", exc_info=True)
+            note += "\nNo window text available. Showing the settled screenshot."
         return [note, to_image(obs.screenshot, image_format)]
 
     @srv.tool()

@@ -54,7 +54,7 @@ codex mcp add legato -- legato mcp                                   # Codex: th
 | tool | what it does |
 |---|---|
 | `desktop_open(width, height, url=None, app=None)` | opens a desktop (your screen with `--local`, else a fresh sandbox); returns its id, size and first screenshot, and `{desktop_id, width, height, started, start_error}` as structured content. `width` and `height` size a new container or cloud desktop (default 1280x800); a real screen keeps its own size, which the result gives. With `url` or `app` it starts that first and returns once the window has drawn (`app` is an app name on macOS, a command on Linux and Windows); one that did not start is marked as a tool error (`isError`) with the reason in `start_error`, and the desktop is open all the same |
-| `desktop_act(desktop_id, action, x, y, text, keys, direction, amount, end_x, end_y)` | click, double_click, triple_click, right_click, type, key, scroll, drag or wait, in pixels of the latest screenshot; returns the settled screenshot and how long the screen took |
+| `desktop_act(desktop_id, action, x, y, text, keys, direction, amount, end_x, end_y, observation="screenshot")` | click, double_click, triple_click, right_click, type, key, scroll, drag or wait, in pixels of the latest screenshot; returns the settled screenshot and how long the screen took |
 | `desktop_screenshot(desktop_id)` | the current screen |
 | `desktop_read(desktop_id, max_chars=8000)` | the window's text without a screenshot, as an outline (`- heading "Counter"`, `- text "Count: 1"`, `- button "+1"`) of at most `max_chars` characters; in a browser, the page with its title and address. In the background on a Mac (the desktop's window, from its Accessibility tree) and on a Windows screen (the foreground window, from UI Automation). A custom desktop can implement `env.read(*, max_chars)` to return the text of its own target. Text waits use that reader too. An optional `env.wait_for_text_change(seconds)` can return early on a target-window notification and must return by the supplied timeout. Legato rereads the text after every wake |
 | `desktop_wait(desktop_id, text=None, timeout_s=10)` | with `text`: waits until the window's text contains it (where `desktop_read` works) and returns the lines that have it; without: waits until the screen differs from the last screenshot and holds still, on any desktop, and returns it. Text that never came is a tool error that says what the window read |
@@ -63,7 +63,10 @@ codex mcp add legato -- legato mcp                                   # Codex: th
 | `desktop_close(desktop_id)` | stops the desktop (a container or sandbox is deleted; in the background, the browser window the desktop opened is closed, a new document stays open, and the app stays open). A normal server exit releases any desktops it still owns |
 
 - **`desktop_act` lets your agent drive.** Use it when your agent's own model (for example Claude in Claude Code) does
-  the computer use.
+  the computer use. Request `observation="text"` when you need to verify a field value or a message. The action
+  still waits for the screen to settle. A successful read returns the window outline in the same reply, omitting the image.
+  If the reader is unavailable or returns no text, the reply includes the settled screenshot. Choose
+  `observation="screenshot"` for canvases, drag targets and layout. Recordings retain the action's screenshot.
 - **Screenshots are JPEG** (quality 85), the same pixels in about a fifth of the bytes, as the harness sends them.
   `legato mcp --image-format png` sends lossless PNG.
 - **On your own Mac, with other apps open:** `legato mcp --local --wait-scope app` waits on the front app's windows
