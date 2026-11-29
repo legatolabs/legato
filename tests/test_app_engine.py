@@ -765,3 +765,11 @@ def test_an_explicit_empty_selection_cannot_quit_all_apps():
     app = QuitApp(["Notes", "Chess"])
     ae.quit_apps_tool(app.request, app.ask).handler({"apps": []})
     assert app.asked == [] and not any(name == "quit_apps" for name, _ in app.calls)
+
+
+def test_a_keep_clause_ends_where_a_quit_starts():
+    from legato import app_engine as ae
+    for task in ("Keep Notes open and quit Safari", "keep Notes open, close Safari"):
+        app = QuitApp(["Safari", "Notes"])
+        ae.quit_apps_tool(app.request, lambda question: True, task=task).handler({"apps": ["Safari"]})
+        assert ("quit_apps", {"apps": ["Safari"]}) in app.calls, task

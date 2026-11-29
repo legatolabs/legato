@@ -464,7 +464,7 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
         for clause in re.split(r"[.;!?\n]", task.casefold().replace("’", "'")):
             excluded = re.search(r"\b(?:keep|except(?: for)?|leave|apart from|other than|never|do not|don't)\b", clause)
             if excluded:
-                rest = clause[excluded.end():]
+                rest = re.split(r"(?:\b(?:and|but|then)\b|,)\s*(?:quit|close|exit)\b", clause[excluded.end():])[0]
                 stay.update(a for a in lower if re.search(r"(?<!\w)" + re.escape(a) + r"(?!\w)", rest))
         if "apps" in args and not want:
             return "nothing to quit: the selected app list is empty."
