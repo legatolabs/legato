@@ -161,6 +161,8 @@ final class HotKey {
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
     var onPress: (() -> Void)?
+    /// The last `register()` result: nil before it runs, noErr once ⌥⇧Space is live.
+    private(set) var status: OSStatus?
 
     func register(keyCode: UInt32 = UInt32(kVK_Space), modifiers: UInt32 = UInt32(optionKey | shiftKey)) -> OSStatus {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -170,13 +172,14 @@ final class HotKey {
             DispatchQueue.main.async { hk.onPress?() }
             return noErr
         }, 1, &spec, me, &handler)
-        guard installed == noErr else { return installed }
+        guard installed == noErr else { self.status = installed; return installed }
         let id = EventHotKeyID(signature: OSType(0x4C47_544F), id: 1)       // "LGTO"
         let status = RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &ref)
         if status != noErr, let handler {
             RemoveEventHandler(handler)
             self.handler = nil
         }
+        self.status = status
         return status
     }
 }

@@ -79,7 +79,11 @@ final class AppController: NSObject {
         monitor.install()
         hotkey.onPress = { [weak self] in self?.toggleCommandBar() }
         let hotkeyStatus = hotkey.register()
-        if hotkeyStatus != noErr { NSLog("Legato: global shortcut unavailable (%d). Use New Task in the menu.", hotkeyStatus) }
+        if hotkeyStatus != noErr {
+            let why = "Legato: ⌥⇧Space is unavailable (OSStatus \(hotkeyStatus)); another app may use it. Tap Fn or use New Task in the menu."
+            NSLog("%@", why)
+            EngineClient.appendLog(Data("\n\(why)\n".utf8), to: EngineClient.logURL)
+        }
 
         engine.onMessage = { [weak self] msg in self?.handle(msg) }
         engine.onExit = { [weak self] why in self?.engineExited(why) }
@@ -616,7 +620,7 @@ final class AppController: NSObject {
     }
 
     func showSettings() {
-        let w = window("settings", title: "Legato Settings", view: SettingsView(settings: settings, test: test, runTest: { [weak self] in
+        let w = window("settings", title: "Legato Settings", view: SettingsView(settings: settings, test: test, shortcutStatus: hotkey.status, runTest: { [weak self] in
             self?.runTest()
         }))
         present(w)

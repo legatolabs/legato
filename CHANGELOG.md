@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Mac app: when ⌥⇧Space can't be registered (another app holds it), Settings says so and the engine log records
+  the error, instead of the shortcut silently doing nothing (#98).
+
 ## 0.3.3
 
 - Generated starters honor the desktop selected in setup, including custom adapters and E2B. The CLI and MCP

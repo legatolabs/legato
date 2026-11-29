@@ -4,6 +4,8 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var test: TestState
+    /// `HotKey.status`: whether ⌥⇧Space registered (#98).
+    var shortcutStatus: OSStatus? = nil
     let runTest: () -> Void
     @State private var key = ""
     @State private var keyShown = false
@@ -98,6 +100,13 @@ struct SettingsView: View {
                 Toggle("Show the agent’s cursor", isOn: $settings.ghostCursor)
                 Toggle("Open with a tap on Fn (you can also use New Task in the menu)", isOn: $settings.fnKey)
                 Toggle("Hold Fn to say the task, let go to run it", isOn: $settings.holdToTalk)
+                if let status = shortcutStatus, status != noErr {
+                    Text("⌥⇧Space couldn’t be registered (error \(status)): another app may use it. Tap Fn or use New Task in the menu.")
+                        .font(.system(size: 11)).foregroundColor(.orange)
+                } else {
+                    Text("⌥⇧Space opens the command bar from any app.")
+                        .font(.system(size: 11)).foregroundColor(.secondary)
+                }
                 Text("Speech recognition uses this Mac when available. Otherwise Apple processes the audio.")
                     .font(.caption)
                 Toggle("Start a task done before with the steps that finished it then", isOn: $settings.repeats)
