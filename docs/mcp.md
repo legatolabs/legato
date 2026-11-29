@@ -9,9 +9,11 @@ pip install legatolabs
 legato setup            # adds Legato to the coding agents it finds (Claude Code, Codex, Cursor, Claude Desktop)
 ```
 
-Or tell your agent *"Set up Legato for me: https://legato.computer/setup"*. Then start a new session and ask it to use
-its Legato desktop. This path works everywhere, Windows included: it needs only Python, and `legato setup --mcp cursor`
-(or `claude`, `codex`, `claude-desktop`) adds the server to one client.
+To connect just Claude Code, run `legato setup --mcp claude`. Start a new session and ask, for example,
+*“Open the signup page and click through it to check the confirmation screen.”* Legato advertises the first tool
+for that GUI task. With a configured Legato model, Claude can delegate the whole task in one call. On a fresh
+install, Claude can open the desktop and drive it using its own model. The same setup command accepts `cursor`,
+`codex` or `claude-desktop`.
 
 By hand, the server is `legato mcp`, with the desktop `legato setup` saved (on a Mac, one app's window in the
 background; elsewhere the whole screen), or one you name:

@@ -56,6 +56,19 @@ def test_open_act_screenshot_close():
     assert [(a.type, a.x, a.y) for a in done[:1]] == [("click", 10, 20)]
 
 
+@pytest.mark.parametrize("key,ceiling,first", [("", None, "desktop_open"), ("configured", 0, "desktop_open"),
+                                               ("configured", None, "desktop_run_task")])
+def test_gui_tool_discovery_reflects_usable_default_model(tmp_path, monkeypatch, key, ceiling, first):
+    from legato import config
+    monkeypatch.setenv("LEGATO_CONFIG", str(tmp_path / "config.json"))
+    for var in ("LEGATO_API_KEY", "LEGATO_MODEL", "LEGATO_BASE_URL", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    config.save(config.Config(provider="openai", model="gpt-test", base_url="https://api.openai.com/v1", api_key=key))
+    srv = build_server(lambda res: pytest.fail("discovery opened a desktop"), max_requests_per_task=ceiling)
+    descriptions = {t.name: t.description for t in asyncio.run(srv.list_tools())}
+    assert descriptions[first].startswith(f"Start a GUI task with {first}")
+
+
 def test_act_can_return_the_window_outline_after_input(tmp_path, monkeypatch):
     import legato.mcp_server as m
     actions = []

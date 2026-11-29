@@ -35,13 +35,27 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(response)
 
 
-async def mcp():
+async def mcp(*, delegated: bool):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
+    cfg = Path(os.environ["LEGATO_CONFIG"])
+    if not delegated:
+        direct = cfg.with_name("direct.json")
+        direct.write_text(json.dumps({"desktop": json.loads(cfg.read_text())["desktop"]}))
+        cfg = direct
     params = StdioServerParameters(command=sys.executable, args=["-m", "legato", "mcp"],
-                                   env={"LEGATO_CONFIG": os.environ["LEGATO_CONFIG"]})
+                                   env={"LEGATO_CONFIG": str(cfg)})
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
-        await client.initialize()
+        hello = await client.initialize()
+        first = "desktop_run_task" if delegated else "desktop_open"
+        hint = f"Start a GUI task with {first}"
+        assert hint in hello.instructions
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert hint in tools[first].description
+        if delegated:
+            result = await client.call_tool(first, {"task": "Type wheel smoke"})
+            assert result.content[0].text.startswith("status: done")
+            return
         opened = await client.call_tool("desktop_open", {})
         did = opened.content[0].text.split("desktop_id: ")[1].split()[0]
         acted = await client.call_tool("desktop_act", {"desktop_id": did, "action": "type", "text": "wheel smoke"})
@@ -93,11 +107,11 @@ def main():
                     config.save(config.Config(provider="custom", base_url=f"http://127.0.0.1:{server.server_port}/v1",
                                               model="smoke", desktop=spec))
                     subprocess.run(["legato", "init", "--yes"], check=True, timeout=30)
-                    for path in ("sdk", "cli", "starter", "mcp"):
+                    for path in ("sdk", "cli", "starter", "mcp-direct", "mcp-delegated"):
                         if path == "sdk":
                             assert legato.run("Type wheel smoke", max_steps=3).done
-                        elif path == "mcp":
-                            asyncio.run(mcp())
+                        elif path.startswith("mcp-"):
+                            asyncio.run(mcp(delegated=path == "mcp-delegated"))
                         else:
                             cmd = ["legato", "run", "--desktop", spec] if path == "cli" else [sys.executable, "agent.py"]
                             subprocess.run([*cmd, "Type wheel smoke"], check=True, timeout=45)

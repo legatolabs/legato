@@ -40,8 +40,8 @@ For VS Code (`.vscode/mcp.json`): `{"servers": {"legato": {"type": "stdio", "com
 | `["mcp"]` | the desktop `legato setup` saved; with none, one app's window in the background on a Mac, your screen elsewhere |
 | `["mcp", "--sandbox", "e2b"]` with `E2B_API_KEY` set | a cloud desktop on E2B |
 
-Then ask, for example: "A customer says the revenue chart looks wrong. The app is on port 8799. Look at it on the Legato
-desktop, fix the bug, then reload the page there to check your fix."
+Then ask, for example, "A customer says the revenue chart looks wrong. Open the app on port 8799, check the chart,
+fix the bug, then reload the page to verify it."
 ![Claude Code sees a chart bug on a Legato desktop, fixes it and checks the fix](https://legato.computer/media/claude-code-legato.gif)
 
 From inside the container, `host.docker.internal` is your machine, so the agent can test the app you are
