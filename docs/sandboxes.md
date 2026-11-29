@@ -43,6 +43,9 @@ makes it the default for `legato run`, `legato mcp` and `legato.run()`; each tas
 with a model on your own GPU ([models](models.md#on-your-own-gpu)) and nothing leaves your machine.
 
 - **It is your real mouse and keyboard.** Use a spare account or a VM for anything you would not hand to a person.
+- While a task runs on a Mac or Windows desktop, Legato asks the OS to keep the computer and display awake.
+  This includes Mac background tasks. The request ends when the run ends. Manual sleep, screen locks and
+  administrator policies still apply. Set `LEGATO_KEEP_AWAKE=off` to use the usual idle timers during runs.
 - **Stop it** by moving the mouse into a corner of the screen, or on macOS by holding Escape. It is checked before
   each action (not during a model call), and the run ends with `result.stopped` set.
 - **It asks first** before an action on a short list (`legato/safety.py`), in the terminal, and a no is reported to

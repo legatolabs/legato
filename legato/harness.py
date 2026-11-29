@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Callable, Literal, TypedDict
 
 from legato.actions import Action, parse
 from legato.env import Env, png_size
+from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
 from legato.safety import Denied, Stopped, Unavailable, NeedsYes
 from legato.tools import Tool, ToolCall
@@ -1095,16 +1096,17 @@ class Harness:
                 raise
         step = guarded if on_step is not None and not raise_desktop_errors else on_step
         try:
-            if lim.hit(res):                        # cancelled or out of time before it started
-                pass
-            elif self.planner is not None and self.planner.style == "point":
-                from legato.point import run_pointed
-                run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
-            elif self.planner is not None:
-                from legato.delegate import run_delegated
-                run_delegated(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
-            else:
-                self._loop(task, env, max_steps, step, res, lim)
+            with awake_for_run(env):
+                if lim.hit(res):                        # cancelled or out of time before it started
+                    pass
+                elif self.planner is not None and self.planner.style == "point":
+                    from legato.point import run_pointed
+                    run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
+                elif self.planner is not None:
+                    from legato.delegate import run_delegated
+                    run_delegated(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
+                else:
+                    self._loop(task, env, max_steps, step, res, lim)
         except Exception as e:  # noqa: BLE001 - the desktop failed: returned with what was done so far, if asked
             if raise_desktop_errors or mine:
                 raise

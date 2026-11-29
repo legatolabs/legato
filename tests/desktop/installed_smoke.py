@@ -51,6 +51,17 @@ async def mcp():
 
 def main():
     from legato import config
+    if sys.platform in ("darwin", "win32"):
+        # Use the native API directly so an unavailable power service fails this smoke test.
+        from legato import power
+        acquire = power._mac_activity if sys.platform == "darwin" else power._windows_activity
+        release = acquire()
+        try:
+            other = acquire()
+            other()
+        finally:
+            release()
+
     spec = f"{Path(__file__).resolve()}:desktop"
     previous = Path.cwd()
     with tempfile.TemporaryDirectory() as tmp:

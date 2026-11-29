@@ -37,6 +37,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ from legato import safety
 from legato.actions import Action
 from legato import plan as plans
 from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
+from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
 from legato.tools import Tool, ToolCall, applescript, clip, local_shell
@@ -648,8 +650,10 @@ class Run:
             self.record["follow_up"] = (fu.get("task") or "")[:300]
         link.event("run_started", id=self.id, task=task, dir=str(self.dir),
                    routine={"from": routine["id"], "steps": len(routine["steps"]), "wall_s": routine.get("wall_s")} if routine else None)
+        activity = ExitStack()
         try:
             env = self.env_factory(self)
+            activity.enter_context(awake_for_run(env))
             tools = ([shell_tool(env._confirm, focus=getattr(env, "_focus", None)), applescript_tool(env._confirm)]
                      if m.get("shell") else [])
             use_plans = m.get("plan", True) is not False      # one call carries several steps
@@ -785,6 +789,8 @@ class Run:
         except Exception as e:  # noqa: BLE001 - the app shows it; the engine keeps serving
             status, error = "error", f"{type(e).__name__}: {e}"[:500]
             traceback.print_exc(file=sys.stderr)
+        finally:
+            activity.close()
         self.record.update(status=status, message=message[:2000], error=error, ended=time.time(),
                            wall_s=round(time.monotonic() - t0, 1), steps=len(self.record["turns"]))
         try:
