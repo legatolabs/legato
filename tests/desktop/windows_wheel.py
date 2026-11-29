@@ -23,14 +23,13 @@ using System.Windows.Forms;
 
 public sealed class WheelProbe : Form {
     private readonly string folder;
-    private readonly Label receipt = new Label { AutoSize = true, Text = "Waiting for wheel input" };
+    private TextBox receipt;
     public WheelProbe(string folder) {
         this.folder = folder;
         Text = "Legato wheel acceptance";
         Size = new Size(420, 220);
         StartPosition = FormStartPosition.CenterScreen;
         TopMost = true;
-        Controls.Add(receipt);
         Shown += delegate {
             Activate();
             Focus();
@@ -41,7 +40,15 @@ public sealed class WheelProbe : Form {
     protected override void WndProc(ref Message m) {
         if (m.Msg == 0x20A || m.Msg == 0x20E) {
             short delta = unchecked((short)((m.WParam.ToInt64() >> 16) & 65535));
-            receipt.Text = "Wheel delta " + delta;
+            // Keep the wheel target bare. Publish the receipt once the final (rightward) event arrives.
+            if (m.Msg == 0x20E && delta > 0) {
+                if (receipt == null) {
+                    receipt = new TextBox { ReadOnly = true, Width = 160, AccessibleName = "Receipt" };
+                    Controls.Add(receipt);
+                }
+                receipt.Text = "Wheel delta " + delta;
+                receipt.Focus();
+            }
             File.AppendAllText(Path.Combine(folder, "wheel.txt"), m.Msg + "," + delta + Environment.NewLine);
         }
         base.WndProc(ref m);
@@ -61,7 +68,9 @@ async def verify_text_observation(last_delta):
         did = opened.content[0].text.split("desktop_id: ")[1].split()[0]
         try:
             reply = await client.call_tool("desktop_act", {"desktop_id": did, "action": "wait", "observation": "text"})
-            assert [item.type for item in reply.content] == ["text"]
+            if [item.type for item in reply.content] != ["text"]:
+                diagnostic = await client.call_tool("desktop_read", {"desktop_id": did, "max_chars": 1500})
+                raise AssertionError(f"Expected a text action reply. Reader returned: {diagnostic.content[0].text}")
             assert f"Wheel delta {last_delta}" in reply.content[0].text, reply.content[0].text
             print("Read the last delivered wheel delta from the foreground form through MCP.")
         finally:
