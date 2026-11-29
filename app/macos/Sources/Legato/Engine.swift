@@ -63,9 +63,9 @@ final class EngineClient {
         return candidates.first { fm.isExecutableFile(atPath: $0) }
     }
 
-    func start() throws {
+    func start(python: String? = EngineClient.pythonPath(), logURL: URL = EngineClient.logURL) throws {
         guard !running else { return }
-        guard let python = EngineClient.pythonPath() else {
+        guard let python else {
             throw NSError(domain: "Legato", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 "No engine found. Set the Python that has legato installed in Settings → Advanced, or rebuild with build.sh."])
         }
@@ -87,7 +87,6 @@ final class EngineClient {
         p.standardOutput = outPipe
         p.standardError = errPipe
 
-        let logURL = Self.logURL
         Self.appendLog(Data("\n--- engine start \(Date()) \(python)\n".utf8), to: logURL)
         stderrTail = ""
         buffer.removeAll(keepingCapacity: true)

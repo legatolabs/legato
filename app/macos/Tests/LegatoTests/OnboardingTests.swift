@@ -98,3 +98,50 @@ extension OnboardingTests {
         XCTAssertEqual(try Data(contentsOf: log), Data(repeating: 65, count: 24))
     }
 }
+
+extension OnboardingTests {
+    @MainActor func testRetiringEngineCannotFinishOrDeliverMessagesForItsReplacement() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let stub = dir.appendingPathComponent("engine")
+        let log = dir.appendingPathComponent("engine.log")
+        let script = #"""
+        #!/bin/sh
+        if [ ! -f "$0.started" ]; then
+          touch "$0.started"
+          echo '{"phase":"first"}'
+          cat >/dev/null
+          sleep 0.3
+          echo '{"phase":"old-late"}'
+          exit 2
+        fi
+        echo '{"phase":"second"}'
+        sleep 0.8
+        echo '{"phase":"alive"}'
+        cat >/dev/null
+        """#
+        try script.write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stub.path)
+        let engine = EngineClient()
+        var events: [String] = [], exits = 0
+        let first = expectation(description: "first engine ready")
+        let alive = expectation(description: "replacement engine still running")
+        engine.onMessage = { message in
+            guard let phase = message["phase"] as? String else { return }
+            events.append(phase)
+            if phase == "first" { first.fulfill() }
+            if phase == "alive" { alive.fulfill() }
+        }
+        engine.onExit = { _ in exits += 1 }
+        try engine.start(python: stub.path, logURL: log)
+        defer { engine.stop() }
+        await fulfillment(of: [first], timeout: 5)
+        engine.stop()
+        try engine.start(python: stub.path, logURL: log)
+        await fulfillment(of: [alive], timeout: 5)
+        XCTAssertEqual(events, ["first", "second", "alive"])
+        XCTAssertEqual(exits, 0)
+        XCTAssertTrue(engine.running)
+    }
+}
