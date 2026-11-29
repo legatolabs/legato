@@ -36,3 +36,9 @@ attaches the `.dmg` and the Sparkle feed (`appcast.xml`) to the release, so inst
 
 - The main display only. No background mode (one app's window while you keep working) in the app yet; the terminal,
   Python and the MCP server have it.
+
+The release build uses a clean checkout. For a local packaging test, `release.sh --dirty` allows pending changes.
+For a fork, set `LEGATO_SPARKLE_PUBLIC_KEY` to the public key matching your update signer.
+The feed and download URLs default to the configured GitHub repository. Override them with
+`LEGATO_SPARKLE_FEED_URL` and `LEGATO_DOWNLOAD_URL_PREFIX` when hosting updates elsewhere.
+Use **Acknowledgements** in the packaged app’s menu to read its bundled notices.

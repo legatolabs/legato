@@ -131,6 +131,9 @@ final class AppController: NSObject {
             menu.addItem(n)
         }
         menu.addItem(.separator())
+        if Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt") != nil {
+            menu.addItem(item("Acknowledgements…", #selector(menuNotices)))
+        }
         menu.addItem(item("History…", #selector(menuHistory)))
         menu.addItem(item("Settings…", #selector(menuSettings), key: ","))
         let missing = Permission.missing
@@ -159,6 +162,9 @@ final class AppController: NSObject {
     @objc private func menuPause() { pause(what: "paused the run") }
     @objc private func menuResume() { resume() }
     @objc private func menuStop() { stop() }
+    @objc private func menuNotices() {
+        if let url = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt") { NSWorkspace.shared.open(url) }
+    }
     @objc private func menuHistory() { showHistory(select: nil) }
     @objc private func menuSettings() { showSettings() }
     @objc private func menuOnboarding() { showOnboarding() }
