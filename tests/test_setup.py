@@ -197,6 +197,7 @@ def test_mcp_only_reports_partial_registration(no_machine, monkeypatch, own_conf
     assert main(["setup", "--mcp", "claude,cursor", "--json"]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["mcp_added"] == ["cursor"] and result["mcp_errors"] == {"claude": "claude was not found"}
+    assert "ready" in result and "desktop" in result  # setup --json also reports the standalone configuration
     assert not own_config.exists()
 
 

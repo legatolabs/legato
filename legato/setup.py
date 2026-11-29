@@ -326,7 +326,7 @@ def _main(argv) -> int:
             ap.error("--mcp needs at least one coding agent, all, or none")
         added, errors = _register_clients(a.mcp, cfg, say, asking=False, yes=a.yes)
         if a.json:
-            print(json.dumps({"mcp_added": added, "mcp_errors": errors}))
+            print(json.dumps({**state(), "mcp_added": added, "mcp_errors": errors}))
         return int(bool(errors))
     from legato import __version__
     say(f"Legato {__version__} setup: your model, where it works, and your coding agents "
