@@ -424,6 +424,10 @@ class StopNow(Exception):
     """The person stopped the run while the model was still thinking."""
 
 
+class _StoppedAfterInput(safety.Stopped):
+    """The app stopped the observation after this action's input was posted."""
+
+
 class Link:
     """JSON lines on the original stdout; anything else the process prints goes to stderr."""
 
@@ -432,6 +436,7 @@ class Link:
         self.inp = inp or sys.stdin
         self.lock = threading.Lock()
         self.pending: dict[int, tuple[threading.Event, dict]] = {}
+        self._png_requests: set[int] = set()
         self.next_id = 0
         self.closed = False
         self.stopping = False
@@ -455,16 +460,27 @@ class Link:
             self.next_id += 1
             rid = self.next_id
             self.pending[rid] = (done, box)
+            if method == "capture" and params.get("kind") == "png":
+                self._png_requests.add(rid)
         self.send({"type": "request", "id": rid, "method": method, **params})
         done.wait()
         return box
 
     def reply(self, msg: dict) -> None:
+        rid = msg.get("id")
         with self.lock:
-            slot = self.pending.pop(msg.get("id"), None)
+            slot = self.pending.pop(rid, None)
+            expects_png = rid in self._png_requests
+            self._png_requests.discard(rid)
         if slot:
             slot[1].update(msg)
             slot[0].set()
+        elif expects_png and isinstance(msg.get("path"), str):
+            # Stop already woke the caller. The engine still owns this temporary file.
+            try:
+                Path(msg["path"]).unlink(missing_ok=True)
+            except OSError as e:
+                print(f"legato app-engine: couldn't remove temporary screenshot: {e}", file=sys.stderr)
 
     def _release(self, why: str) -> None:
         with self.lock:
@@ -571,11 +587,20 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
                 raise safety.Denied(r["deny"])
             if r.get("replan"):
                 raise Replan(r["replan"])
-            return super().act(action)
+            self._input_posted = False
+            try:
+                return super().act(action)
+            except safety.Stopped as e:
+                if self._input_posted:
+                    raise _StoppedAfterInput(str(e)) from e
+                raise
 
         def _exec(self, a: Action) -> None:
             try:
+                if run.stopping:
+                    raise safety.Stopped("stopped from the Legato app")
                 super()._exec(a)
+                self._input_posted = True
             finally:
                 link.send({"type": "notify", "method": "acted"})
 
@@ -714,6 +739,8 @@ class Run:
                         pngs, results = h._run_plan(plan, env, seen, timing)
                     except safety.Stopped as e:
                         stopped = str(e)
+                        if isinstance(e, _StoppedAfterInput):
+                            timing["plan_ran"] = timing.get("plan_ran", 0) + 1
                     except safety.Denied as e:
                         note = DENIED_NOTE.format(what=e)
                         ran.append(f"not allowed: {e}")
@@ -727,7 +754,7 @@ class Run:
                     ran = [a.describe() for a in plan.actions[: int(timing.get("plan_ran", 0))]] + ran
                     if timing.get("auth_handoff"):
                         ran.append("authentication handoff")
-                    if plan.done or plan.failed:
+                    if not stopped and (plan.done or plan.failed):
                         ran.append("done" if plan.done else "fail")
                 for a in ([] if plan_mode else plan.actions):
                     if isinstance(a, ToolCall):
@@ -745,6 +772,8 @@ class Run:
                         obs = env.observe() if a is None else env.act(a)
                     except safety.Stopped as e:
                         stopped = str(e)
+                        if isinstance(e, _StoppedAfterInput):
+                            ran.append(a.describe())
                         break
                     except safety.Denied as e:
                         note = DENIED_NOTE.format(what=e)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import threading
+from queue import Queue
 
 import pytest
 from PIL import Image
@@ -17,7 +18,7 @@ from legato import safety
 from legato.actions import Action
 from legato.app_engine import Engine, Link, Replan, Run, app_env
 from legato.env import Env
-from legato.harness import Plan
+from legato.harness import Harness, Plan
 
 
 def png(color=(0, 0, 0), size=(40, 30)) -> bytes:
@@ -326,6 +327,68 @@ def test_risky_keys_are_asked_in_the_app(tmp_path):
     with pytest.raises(safety.Denied):
         env.act(Action("key", keys="super+q"))
     assert any(m.get("method") == "confirm" and "quits" in m["question"] for m in link.sent)
+
+
+@pytest.mark.parametrize("plan_mode", [False, True])
+@pytest.mark.parametrize("stop_at", ["will_act", "digest", "png"])
+def test_stop_records_only_delivered_input_and_discards_late_captures(tmp_path, monkeypatch, plan_mode, stop_at):
+    class Turn(FakeHarness):
+        _run_plan = Harness._run_plan
+
+        def decide(self, ep):
+            plan = super().decide(ep)
+            plan.done = True
+            return plan
+
+    keys = ["Tab", "Right", "Left"]
+    harness = Turn([[Action("key", keys=k) for k in keys]])
+    harness.plan_mode = plan_mode
+    monkeypatch.setattr("legato.app_engine.plans.warm_up", lambda frame: None)
+    gui, link, requests = FakeGui(), Link(out=io.StringIO()), Queue()
+    monkeypatch.setattr(link, "send", lambda msg: requests.put(msg) if msg["type"] == "request" else None)
+
+    run = Run(link, {"runs_dir": str(tmp_path)}, env_factory=lambda run: app_env(link, run, gui=gui), harness=harness)
+    thread = threading.Thread(target=run)
+    thread.start()
+    shot = tmp_path / "capture.png"
+    try:
+        while True:
+            req = requests.get(timeout=3)
+            if req["method"] == "will_act":
+                if len(gui.calls) == 1 and stop_at == "will_act":
+                    break
+                link.reply({"id": req["id"], "go": True})
+            else:
+                assert req["method"] == "capture"
+                if len(gui.calls) == 2 and req["kind"] == stop_at:
+                    break
+                if req["kind"] == "digest":
+                    link.reply({"id": req["id"], "digest": "same"})
+                else:
+                    shot.write_bytes(png())
+                    link.reply({"id": req["id"], "path": str(shot)})
+        run.stopping = True
+        link.stop()
+        thread.join(3)
+        assert not thread.is_alive() and run.record["status"] == "stopped"
+        if stop_at == "png":
+            shot.write_bytes(png())
+            link.reply({"id": req["id"], "path": str(shot)})
+            assert not shot.exists()
+        # Unrelated replies and duplicates carry no ownership of a file.
+        other = tmp_path / "unrelated"
+        other.touch()
+        link.reply({"id": req["id"], "path": str(other)})
+        assert other.exists()
+        delivered = keys[:1] if stop_at == "will_act" else keys[:2]
+        assert gui.calls == [("press", key.lower()) for key in delivered]
+        turn = run.record["turns"][0]
+        assert turn["actions"] == [f"key {key}" for key in delivered]
+        if plan_mode:
+            assert turn["timing"]["plan_ran"] == len(delivered)
+    finally:
+        link.close()
+        thread.join(3)
 
 
 def test_link_answers_requests_and_releases_them_when_the_app_goes(tmp_path):
