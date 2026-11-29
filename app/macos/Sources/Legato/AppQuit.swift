@@ -67,12 +67,13 @@ enum AppQuit {
               CFEqual(initial.cancel, live.cancel), CFEqual(initial.discard, live.discard),
               initial.title == live.title else { return (false, []) }
         let button = discard ? live.discard : live.cancel
-        guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return (false, []) }
+        let sent = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        // A process that exits inside its button handler can disappear before replying to AX.
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while discard && !initial.app.isTerminated && ProcessInfo.processInfo.systemUptime < deadline {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return (initial.app.isTerminated, [discard ? live.title : "Cancel"])
+        return (initial.app.isTerminated, sent == .success ? [discard ? live.title : "Cancel"] : [])
     }
 
     private static func savePrompt(_ app: NSRunningApplication) -> Prompt? {

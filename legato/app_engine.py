@@ -494,7 +494,7 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
                         yes="Discard and quit", no=f"Keep {app} open", once=True, title="Unsaved changes")
             discard = bool(a.get("allow"))
             done = request("resolve_unsaved", app=app, discard=discard)
-            if discard and done.get("quit"):
+            if done.get("quit"):
                 quit_.append(app)
             elif not discard:
                 chose_keep.add(app.lower())

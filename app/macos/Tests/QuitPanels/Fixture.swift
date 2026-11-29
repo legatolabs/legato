@@ -23,6 +23,18 @@ final class Fixture: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if mode == "existing" { show(save: true) }
+        if mode == "replaced" {
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
+                guard FileManager.default.fileExists(atPath: self.folder.appendingPathComponent("replace").path),
+                      let old = self.alert else { return }
+                timer.invalidate()
+                self.window.endSheet(old.window, returnCode: .abort)
+                DispatchQueue.main.async {
+                    self.show(save: false)
+                    self.mark("replaced")
+                }
+            }
+        }
         mark("ready")
     }
 
