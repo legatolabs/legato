@@ -202,6 +202,7 @@ class LocalEnv(Env):
     agent has the screen, so it does not click and type into it; `show_terminal()` brings it back, as the program's
     exit does. False leaves it in front."""
 
+    _check_mac_input = False
     shell = staticmethod(local_shell)
 
     def __init__(self, mac_cmd: bool = True, fixed_wait_s: float | None = None, *, gui: Any = None, grabber: Any = None,
@@ -216,6 +217,7 @@ class LocalEnv(Env):
         self.gui = gui or _need("pyautogui")
         self.gui.PAUSE = 0.02                     # pyautogui sleeps 0.1 s after every call by default
         self.mac = sys.platform == "darwin"
+        self._check_mac_input = self.mac and gui is None
         self.mac_cmd = mac_cmd
         # how text is typed on macOS: pasted (the default), or key by key with paste=None
         self.paste = self._paste_mac if paste == "auto" else paste
@@ -352,6 +354,14 @@ class LocalEnv(Env):
         return buf.getvalue()
 
     # ------------------------------------------------------------ the person's stop and yes
+    def input_permission_problem(self) -> str | None:
+        """A known missing macOS input permission. Recheck so a running client can recover after a grant."""
+        if self._check_mac_input:
+            access = safety.permissions().get("accessibility", {})
+            if access.get("ok") is False:
+                return f"macOS Accessibility permission is off: {access['fix']}"
+        return None
+
     def stop_requested(self) -> str | None:
         """Why the person wants the agent to stop, or None. Checked before every action, because key presses and
         pasted text on macOS do not go through pyautogui and so never reach its fail-safe."""
@@ -429,6 +439,8 @@ class LocalEnv(Env):
         if why := self.stop_requested():
             self._restore_clipboard()
             raise safety.Stopped(why)
+        if action.type != "wait" and (problem := self.input_permission_problem()):
+            raise DesktopError(problem)
         ask, typed = self._risk(action)
         if ask and self.confirm is not None:
             front = self._front()
