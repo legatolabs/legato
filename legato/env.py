@@ -305,7 +305,8 @@ class Env:
             timing["act_s"] = time.monotonic() - t
             t = time.monotonic()
             sample = self.waiter.settle(rule_kind(action.type))
-            if isinstance(sample, _ScreenSample):
+            # A custom observe() may crop or redact the captured frame before returning it.
+            if isinstance(sample, _ScreenSample) and getattr(self.observe, "__func__", None) is Env.observe:
                 self._pending_png = sample.png
             timing["settle_s"] = time.monotonic() - t
             if self.waiter.background and self.waiter.last:

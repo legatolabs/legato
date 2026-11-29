@@ -137,6 +137,16 @@ def test_digest_only_wait_still_captures_the_observation():
     assert env.act(legato.Action("key", keys="Return")).screenshot == frame
 
 
+def test_custom_observation_can_redact_the_frame_after_settle():
+    class Redacted(E.Env):
+        def observe(self):
+            return E.Obs(png(1, 1), 1, 1)
+
+    env = Redacted(lambda: png(64, 48), lambda action: None)
+    env.waiter.replaced = 0
+    assert env.act(legato.Action("key", keys="Return")).screenshot == png(1, 1)
+
+
 @pytest.mark.skipif(not (shutil.which("Xvfb") and shutil.which("xdotool")), reason="needs Xvfb and xdotool")
 def test_helper_script_on_a_real_display(tmp_path):
     disp = ":97"
