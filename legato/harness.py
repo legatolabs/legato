@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Callable, Literal, TypedDict
 from legato.actions import Action, parse
 from legato.env import Env, png_size
 from legato.power import awake_for_run
-from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
+from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError, RequestBudget
 from legato.safety import Denied, Stopped, Unavailable, NeedsYes
 from legato.tools import Tool, ToolCall
 from legato import plan as plans
@@ -326,7 +326,7 @@ class Plan:
 #   cancelled  run(cancel=) was set                      stopped    the person stopped it (legato.safety.Stopped)
 #   max_cost   run(max_cost_usd=) was passed             error      the model call or the desktop failed: `error`
 #                                                                   says which and why
-RunStatus = Literal["done", "failed", "max_steps", "timeout", "max_cost", "cancelled", "stopped", "error"]
+RunStatus = Literal["done", "failed", "max_steps", "timeout", "max_cost", "max_requests", "cancelled", "stopped", "error"]
 
 
 class Usage(TypedDict):
@@ -358,7 +358,7 @@ def _book(usage: Usage, rec: dict | None = None, error: Exception | None = None)
 @dataclass
 class RunResult:
     """How a run went. error: why, for every status but done (for failed, the model's reason, which is also in
-    answer). status: how it ended (done, failed, max_steps, timeout, max_cost, cancelled, stopped, error);
+    answer). status: how it ended (done, failed, max_steps, timeout, max_cost, max_requests, cancelled, stopped, error);
     done and failed: the model called done or fail (failed also when the desktop refused the same action 3 times, or
     6 in all); answer: the text the model ended with (a question's answer); error: why, when it ended any other way,
     or the refusals that ended it; steps: model calls (with a planner: the planner's and the other model's); actions:
@@ -409,7 +409,8 @@ class _Limits:
     screenshots are kept (record_dir)."""
 
     def __init__(self, timeout_s: float | None = None, cancel: threading.Event | None = None,
-                 max_cost_usd: float | None = None, record_dir: str | None = None):
+                 max_cost_usd: float | None = None, record_dir: str | None = None, *, max_requests: int | None = None):
+        self.budget = None if max_requests is None else RequestBudget(max_requests)
         self.timeout_s, self.cancel, self.max_cost_usd = timeout_s, cancel, max_cost_usd
         self.deadline = None if timeout_s is None else time.monotonic() + max(0.0, float(timeout_s))
         self.record_dir, self.shots = (str(record_dir) if record_dir else None), 0
@@ -442,6 +443,9 @@ class _Limits:
             res.status, res.error = "cancelled", "cancelled"
         elif self.deadline is not None and time.monotonic() >= self.deadline:
             res.status, res.error = "timeout", f"the run's time limit ({self.timeout_s:g} s) ran out"
+        elif self.budget is not None and (self.budget.maximum == 0 or self.budget.refused):
+            res.status = "max_requests"
+            res.error = f"the run's model request limit ({self.budget.maximum}) was reached"
         elif self.max_cost_usd is not None and res.usage["cost_usd"] >= self.max_cost_usd:
             res.status = "max_cost"
             res.error = (f"the run's cost limit (${self.max_cost_usd:g}) was reached: "
@@ -809,7 +813,8 @@ class Harness:
 
     def _chat(self, *a, **kw) -> dict:
         """client.chat, sent again if it has not answered within hedge_after_s; the first reply wins."""
-        if not self.hedge_after_s:
+        if (not self.hedge_after_s or
+                (isinstance(self.client, PolicyClient) and self.client.request_budget.get() is not None)):
             return self.client.chat(*a, **kw)
         import concurrent.futures as cf
         t0 = time.monotonic()
@@ -1062,12 +1067,15 @@ class Harness:
 
     def run(self, task: str, env: Env, max_steps: int = 40, on_step: Callable | None = None, *,
             timeout_s: float | None = None, cancel: threading.Event | None = None,
-            raise_desktop_errors: bool = True, max_cost_usd: float | None = None,
+            raise_desktop_errors: bool = True, max_cost_usd: float | None = None, max_requests: int | None = None,
             record_dir: str | os.PathLike | None = None) -> RunResult:
         """Run `task` on an attached desktop. on_step(turn, actions, timing) is called after each model turn: actions
         are the Action and ToolCall objects it ran, and timing its seconds, with timing["usage"] the run's usage so
         far (legato.Usage: tokens and cost) and timing["screenshot"] the saved screen's path with record_dir.
         result.status says how it ended (RunStatus); result.trace has one dict per turn.
+
+        max_requests: maximum HTTP attempts to the built-in model clients, including planner calls and retries.
+        A capped run skips speculative duplicate requests. Zero skips the run (status "max_requests").
 
         max_cost_usd: the run ends with status "max_cost" once the cost its model calls report reaches this. It is
         checked between model turns, so the run can pass it by one turn, and it counts only what the provider reports
@@ -1082,8 +1090,15 @@ class Harness:
         run(), as it always has; False returns it as a result with status "error" (what legato.run and `legato run`
         do). An exception raised by on_step is always raised."""
         res, t0 = RunResult(task), time.monotonic()
-        lim = _Limits(timeout_s, cancel, max_cost_usd, os.fspath(record_dir) if record_dir else None)
-        clients = [c for c in (self.client, getattr(self.planner, "client", None)) if isinstance(c, PolicyClient)]
+        lim = _Limits(timeout_s, cancel, max_cost_usd, os.fspath(record_dir) if record_dir else None,
+                      max_requests=max_requests)
+        clients = [self.client]
+        if self.planner is not None:
+            clients.append(getattr(self.planner, "client", None))
+        if max_requests is not None and any(not isinstance(c, PolicyClient) for c in clients):
+            raise ValueError("max_requests requires the built-in model client for both the agent and any planner")
+        clients = [c for c in clients if isinstance(c, PolicyClient)]
+        tokens = [(c, c.request_budget.set(lim.budget)) for c in clients]
         for c in clients:
             c.deadline = lim.deadline
         mine: list = []                             # on_step raised: the caller's own exception, never a result
@@ -1112,7 +1127,8 @@ class Harness:
                 raise
             res.status, res.error = "error", _desktop_error(e)
         finally:
-            for c in clients:
+            for c, token in reversed(tokens):
+                c.request_budget.reset(token)
                 c.deadline = None
             res.wall_s = time.monotonic() - t0
         if not res.error:                           # every run that is not done says why in `error`

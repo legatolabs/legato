@@ -223,7 +223,8 @@ def test_fixed_wait_flag(monkeypatch):
     monkeypatch.setattr(providers, "warm", lambda spec: None)
     monkeypatch.setattr(mcp_server, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
                         type("S", (), {"run": lambda self: None})())
-    mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png"])
+    mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png", "--max-requests-per-task", "5"])
+    assert built["max_requests_per_task"] == 5
     assert built["factory"]((64, 40))[1].fixed_wait_s == 2.0 and built["image_format"] == "png"
     local_mod = __import__("importlib").import_module("legato.local")   # legato.local is also a function
     monkeypatch.setattr(local_mod, "local", lambda **kw: built.update(local_kw=kw) or env)
@@ -316,21 +317,25 @@ def test_run_task_passes_its_deadline_and_says_status_in_its_description(monkeyp
             return RunResult(task, status="timeout", error="the run's deadline passed")
     monkeypatch.setattr(legato.agent, "agent_for", lambda env, **kw: Agent())
     srv = build_server(lambda res: (None, legato.attach(screenshot=lambda: png(*res), execute=lambda a: None,
-                                                        fixed_wait_s=0.0)))
+                                                        fixed_wait_s=0.0)), max_requests_per_task=3)
 
     async def go():
         tool = next(t for t in await srv.list_tools() if t.name == "desktop_run_task")
         assert "status" in tool.description and "timeout_s" in tool.description
         did = (await srv.call_tool("desktop_open", {"width": 64, "height": 40})).content[0].text.split()[1]
-        r = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 90})
+        r = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 90, "max_requests": 5})
         assert r.content[0].text.startswith("status: timeout\n") and r.is_error            # a client can branch on it
         assert r.structured_content["status"] == "timeout"
         assert tool.output_schema["required"] == ["status", "answer", "seconds", "steps", "error", "cost_usd"]
         await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t"})
+        await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "max_requests": 1})
+        blocked = await srv.call_tool("desktop_run_task", {"task": "t", "max_requests": 0})
+        assert blocked.structured_content["status"] == "max_requests" and blocked.structured_content["steps"] == 0
         expired = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 0})
         assert expired.is_error and expired.structured_content["steps"] == 0
     asyncio.run(go())
-    assert len(got) == 2 and 0 < got[0]["timeout_s"] <= 90 and got[1]["timeout_s"] is None
+    assert 0 < got[0]["timeout_s"] <= 90 and got[1]["timeout_s"] is None
+    assert [call["max_requests"] for call in got] == [3, 3, 1]
 
 
 def test_run_task_under_record_keeps_each_step(monkeypatch, tmp_path):

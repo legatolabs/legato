@@ -17,6 +17,7 @@ the task is done, 2 when it could not run (a setup, model or desktop error) and 
 | `--screen` | use this whole screen; it moves your real mouse (macOS, Windows, Linux) |
 | `--sandbox docker` | a fresh Linux desktop container (needs Docker); also `e2b`, or your own `file.py:function` ([desktops](sandboxes.md)) |
 | `--model M --base-url URL --api-key-env VAR` | another model for this run |
+| `--max-requests N` | send at most N model HTTP requests during this run, including retries |
 | `--max-steps N` | model turns before it gives up (default 40) |
 | `--timeout S` | end the run after S seconds |
 | `--json` | one JSON object at the end (`status`, `done`, `answer`, `error`, `actions`, `wall_s`, `usage`), for scripts and agents |
@@ -40,7 +41,7 @@ print(result.report())        # how it ended, the model calls, the cost, and whe
 ```
 
 `legato.run(task, desktop=None, *, model=None, base_url=None, api_key=None, app=None, max_steps=40, on_step=None,
-confirm="auto", timeout_s=None, cancel=None, max_cost_usd=None, record_dir=None)` opens the desktop, runs the task
+confirm="auto", timeout_s=None, cancel=None, max_cost_usd=None, max_requests=None, record_dir=None)` opens the desktop, runs the task
 and closes the desktop. `desktop` is a name (`"background"`, `"screen"`, `"docker"`, `"e2b"`) or a desktop you opened
 yourself. It returns a result for every way a run can end, model and desktop errors included; only a missing model
 or a bad argument (a `desktop` that names none) raises.
@@ -55,6 +56,7 @@ but `done`, `result.error` says why.
 | `failed` | the model called fail (it judged the task impossible), or the desktop refused the same action 3 times, or 6 actions in all | `error` has the model's reason (also in `answer`) or the refusals that ended it; reword the task, or give it a desktop that can (`--screen`) |
 | `max_steps` | `max_steps` ran out first | raise `max_steps`, or split the task |
 | `timeout` | `timeout_s` ran out | raise `timeout_s`; `actions` shows how far it got |
+| `max_requests` | another model request would exceed the request limit | inspect the actions taken before continuing |
 | `max_cost` | the reported cost reached `max_cost_usd` | raise it; `usage["cost_usd"]` is what was spent |
 | `cancelled` | your `cancel` event was set | nothing |
 | `stopped` | the person at the computer stopped it | nothing; their choice |
@@ -71,6 +73,10 @@ For example, after an export, open the saved file and check the requested values
   `threading.Event`: set it from another thread and the run ends before its next model call. Both return what was
   done so far, usage included. A Python run with an already-set cancellation event or exhausted time or cost budget
   returns before opening a desktop.
+- **`max_requests`** sets a hard count of HTTP attempts by the built-in model clients. Each attempt consumes one
+  request before dispatch, including a retry, a switch to JSON after tools are refused, and a planner or pointer
+  call. Capped runs skip speculative duplicate calls. Zero skips the run. The price of each request depends on the
+  model, context and reply.
 - **`max_cost_usd`** ends the run once the cost its model calls report reaches it. It is checked between model
   turns, so a run can pass it by one turn, and it counts only providers that report cost (OpenRouter does; a
   server that reports none never reaches the limit, so pair it with `max_steps` or `timeout_s`).
@@ -105,7 +111,7 @@ print(result.answer)
 ```
 
 `agent.run(task, desk, max_steps=40, on_step=None, *, timeout_s=None, cancel=None, raise_desktop_errors=True,
-max_cost_usd=None, record_dir=None)` takes the same `timeout_s`, `cancel`, `max_cost_usd` and `record_dir`. A desktop
+max_cost_usd=None, max_requests=None, record_dir=None)` takes the same `timeout_s`, `cancel`, `max_cost_usd`, `max_requests` and `record_dir`. A desktop
 that fails raises out of `agent.run`; pass `raise_desktop_errors=False` to get it back as a result, as `legato.run`
 does.
 

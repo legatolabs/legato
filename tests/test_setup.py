@@ -359,6 +359,8 @@ def test_cli_budget_expired_before_and_during_open(monkeypatch, own_config, caps
         raise legato.DesktopStartError("desktop did not start")
 
     monkeypatch.setattr(legato.agent, "open_desktop", opened)
+    assert main(["run", "Say hello", "--json", "--max-requests", "0"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "max_requests"
     for seconds in ("0", "0.1"):
         assert main(["run", "Say hello", "--json", "--timeout", seconds]) == 1
         result = json.loads(capsys.readouterr().out)

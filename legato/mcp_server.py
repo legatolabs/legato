@@ -130,7 +130,7 @@ def wait_for_launch(screenshot, before: str, appear_s: float = 10.0) -> None:
 
 class RunTaskOutput(TypedDict):
     """desktop_run_task's structured result, for a client to branch on."""
-    status: str               # done, failed, max_steps, timeout, cancelled, stopped or error
+    status: str               # done, failed, max_steps, max_requests, timeout, cancelled, stopped or error
     answer: str               # what the agent said at the end ("" if nothing)
     seconds: float            # how long the run took
     steps: int                # model turns
@@ -241,13 +241,17 @@ def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85) -> Image
 
 def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory, about: str = "",
                  record: str | None = None, image_format: str = "jpeg",
-                 background: Callable[[str], Env] | None = None, allowed_apps: tuple[str, ...] | None = None) -> _Server:
+                 background: Callable[[str], Env] | None = None, allowed_apps: tuple[str, ...] | None = None,
+                 max_requests_per_task: int | None = None) -> _Server:
     """The MCP server. `factory(resolution)` returns (sandbox, env); the default starts an E2B desktop. `about` tells
     the agent what kind of desktop it gets. With `record`, every screenshot the agent gets is saved under
     record/<desktop_id>/, with a log.jsonl of the actions. `image_format`: "jpeg" (default) or "png" for the
     screenshots the agent gets; recordings stay PNG. With `background(app) -> Env`, desktop_open works in one app's
     window in the background (macOS, `legato.background`). With allowed_apps, only those bundle IDs may be opened,
-    the first is the default, and desktop_shell is unavailable."""
+    the first is the default, and desktop_shell is unavailable. max_requests_per_task sets the server owner's ceiling on model HTTP
+    attempts for each desktop_run_task invocation."""
+    if max_requests_per_task is not None and (type(max_requests_per_task) is not int or max_requests_per_task < 0):
+        raise ValueError("max_requests_per_task must be a nonnegative integer")
     if image_format not in ("jpeg", "png"):
         raise ValueError("image_format must be 'jpeg' or 'png'")
     from legato import providers
@@ -583,7 +587,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 
     def desktop_run_task(task: str, desktop_id: str | None = None, model: str | None = None,
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
-                         max_steps: int = 40, timeout_s: float | None = None) -> Any:
+                         max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None) -> Any:
         """Hand a whole task to Legato's own agent and get back what it found, its report and the final screen (also
         as structured content: status, answer, seconds, steps, error, cost_usd). desktop_id: the desktop to work on;
         without one, a desktop is opened for the run and closed after it. Good for long GUI chores while you keep
@@ -593,13 +597,19 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         setup --add-key PROVIDER`, or ANTHROPIC_API_KEY, OPENAI_API_KEY, ... in this server's environment). provider:
         name it instead (openrouter, anthropic, openai, gemini, xai, together, fireworks, groq, cerebras). base_url:
         any other OpenAI-compatible server, with its key in the environment variable api_key_env.
-        The reply starts with `status:`, how the run ended: done, failed, max_steps, timeout, cancelled, stopped or
-        error; only done means the agent says it finished, so check the result before relying on it. timeout_s: a
-        deadline for the run in seconds, including opening a desktop. A synchronous desktop open or screen capture
-        can finish after the deadline (status timeout, with what was done so far)."""
+        The reply starts with `status:`, how the run ended: done, failed, max_steps, max_requests, timeout,
+        cancelled, stopped or error; only done means the agent says it finished, so check the result before
+        relying on it. timeout_s: a deadline for the run in seconds, including opening a desktop. A synchronous desktop open or screen capture
+        can finish after the deadline (status timeout, with what was done so far). max_requests bounds model HTTP
+        attempts for this task, including retries (status max_requests). The server can set a lower ceiling."""
         from legato import config
         start = time.monotonic()
-        limits = _Limits(timeout_s)
+        if max_requests_per_task is not None:
+            max_requests = max_requests_per_task if max_requests is None else min(max_requests, max_requests_per_task)
+        try:
+            limits = _Limits(timeout_s, max_requests=max_requests)
+        except ValueError as e:
+            raise ToolError(str(e)) from None
         initial = RunResult(task)
         if desktop_id:
             get(desktop_id)
@@ -657,7 +667,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                          actions=[a.describe() if a else "screenshot" for a in actions],
                          seconds={k: round(v, 3) for k, v in timing.items() if isinstance(v, float)})
             res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, raise_desktop_errors=False,
-                            timeout_s=limits.remaining(), record_dir=record_dir)
+                            timeout_s=limits.remaining(), record_dir=record_dir,
+                            max_requests=limits.budget.maximum if limits.budget is not None else None)
         res.wall_s = time.monotonic() - start
         if res.status == "timeout" and limits.timeout_s is not None:
             res.error = f"the run's time limit ({limits.timeout_s:g} s) ran out"
@@ -716,6 +727,8 @@ def main(argv=None) -> int:
     where.add_argument("--local", "--screen", action="store_true", help="the same as --sandbox local (moves your real mouse)")
     ap.add_argument("--record", metavar="DIR", help="save every screenshot the agent gets, with a log of its actions, "
                                                    "under DIR/<desktop_id>/")
+    ap.add_argument("--max-requests-per-task", type=int, metavar="N",
+                    help="send at most N model HTTP requests per desktop_run_task invocation, including retries")
     ap.add_argument("--image-format", choices=("jpeg", "png"), default="jpeg",
                     help="screenshots the agent gets: jpeg (default, about a fifth of the bytes) or png (lossless)")
     ap.add_argument("--fixed-wait", type=float, metavar="S",
@@ -735,6 +748,8 @@ def main(argv=None) -> int:
                     help="macOS background mode: allow this app and disable desktop_shell. Repeat for more apps; "
                          "the first is the default for new desktops.")
     a = ap.parse_args(argv)
+    if a.max_requests_per_task is not None and a.max_requests_per_task < 0:
+        ap.error("--max-requests-per-task must be a nonnegative integer")
     desktop = "background" if a.background else "screen" if a.local else a.sandbox
     try:
         selected = config.desktop_spec(desktop or config.load().desktop or config.default_desktop())
@@ -774,7 +789,7 @@ def main(argv=None) -> int:
             return background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
     try:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
-                              image_format=a.image_format, background=bg,
+                              image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None)
     except ValueError as e:
         ap.error(str(e))

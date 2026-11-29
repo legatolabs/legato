@@ -126,7 +126,7 @@ def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None 
 def run(task: str, desktop: str | Env | None = None, *, model: str | None = None, base_url: str | None = None,
         api_key: str | None = None, provider: str | None = None, app: str | None = None, max_steps: int = 40, on_step: Callable | None = None,
         confirm: Any = "auto", timeout_s: float | None = None, cancel: threading.Event | None = None,
-        max_cost_usd: float | None = None, record_dir: str | os.PathLike | None = None,
+        max_cost_usd: float | None = None, max_requests: int | None = None, record_dir: str | os.PathLike | None = None,
         **options: Any) -> RunResult:
     """Run one task with your saved model on your saved desktop (`legato setup`), or the ones given. `desktop` is a
     name ("background", "screen", "docker", "e2b"), a --sandbox spec, or an Env you opened yourself. The result has
@@ -142,6 +142,7 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
     --sandbox function and the first screenshot are not. cancel: a threading.Event that ends the run before its next
     model call once set (status "cancelled"). max_cost_usd: ends the run (status "max_cost") once the cost its model
     calls report reaches it, checked between turns; only providers that report cost count (OpenRouter does).
+    max_requests: a hard limit on model HTTP attempts, including the planner and retries (status "max_requests").
     record_dir: a folder for the screen after each turn (start.png, turn-001.png, ...); result.trace names them.
 
     model: a model's name picks where it runs when provider and base_url are not given: claude-... on Anthropic's
@@ -156,7 +157,7 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
     confirm(description) -> bool decides each one: False skips the action and the model is told to find another
     way. None never asks and runs them all; legato.safety.deny refuses them all, even at a terminal."""
     t0 = time.monotonic()
-    limits = _Limits(timeout_s, cancel, max_cost_usd)
+    limits = _Limits(timeout_s, cancel, max_cost_usd, max_requests=max_requests)
     initial = RunResult(task)
     if limits.hit(initial):
         initial.wall_s = time.monotonic() - t0
@@ -184,7 +185,8 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
             return initial
         agent = agent_for(env, model=model, base_url=base_url, api_key=api_key, provider=provider, **options)
         res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, timeout_s=limits.remaining(),
-                        cancel=cancel, raise_desktop_errors=False, max_cost_usd=max_cost_usd, record_dir=record_dir)
+                        cancel=cancel, raise_desktop_errors=False, max_cost_usd=max_cost_usd, max_requests=max_requests,
+                        record_dir=record_dir)
         if res.status == "timeout" and timeout_s is not None:   # report the original budget
             res.error = f"the run's time limit ({timeout_s:g} s) ran out"
         res.task = task
