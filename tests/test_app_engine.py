@@ -781,3 +781,13 @@ def test_a_kept_app_does_not_shield_an_app_whose_name_it_contains():
     ae.quit_apps_tool(app.request, lambda question: True,
                       task="Quit Safari but keep Safari Technology Preview open").handler({"apps": ["Safari"]})
     assert ("quit_apps", {"apps": ["Safari"]}) in app.calls
+
+
+def test_each_quit_clause_preserves_its_own_exceptions():
+    from legato import app_engine as ae
+    for task in ("Keep Notes open and close everything except Safari.",
+                 "Leave Notes open, then quit all but Safari."):
+        app = QuitApp(["Notes", "Safari", "Chess"])
+        tool = ae.quit_apps_tool(app.request, lambda question: True, task=task)
+        tool.handler({"keep": ["Notes"]})
+        assert [args["apps"] for method, args in app.calls if method == "quit_apps"] == [["Chess"]]

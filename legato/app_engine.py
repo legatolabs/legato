@@ -461,10 +461,11 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
         running = [a for a in (request("apps").get("apps") or []) if isinstance(a, str)]
         lower = {a.lower(): a for a in running}
         stay = {k.lower() for k in keep} | _ALWAYS_OPEN
-        for clause in re.split(r"[.;!?\n]", task.casefold().replace("’", "'")):
-            excluded = re.search(r"\b(?:keep|except(?: for)?|leave|apart from|other than|never|do not|don't)\b", clause)
+        for clause in re.split(r"[.;!?\n]|(?:\b(?:and|but|then)\b|,)\s*(?=(?:(?:please|do)\s+)?(?:quit|close|exit)\b)",
+                               task.casefold().replace("’", "'")):
+            excluded = re.search(r"\b(?:keep|except(?: for)?|leave|apart from|other than|all but|never|do not|don't)\b", clause)
             if excluded:
-                rest = re.split(r"(?:\b(?:and|but|then)\b|,)\s*(?:quit|close|exit)\b", clause[excluded.end():])[0]
+                rest = clause[excluded.end():]
                 for a in sorted(lower, key=len, reverse=True):      # "Safari Technology Preview" before "Safari"
                     named = r"(?<!\w)" + re.escape(a) + r"(?!\w)"
                     if re.search(named, rest):
