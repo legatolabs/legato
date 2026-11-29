@@ -86,7 +86,7 @@ FILE_ITEMS = re.compile(r"(save|duplicate|export|print|revert|rename|move to)\b"
 WINDOW_BUTTONS = {"AXCloseButton": "close", "AXMinimizeButton": "minimize", "AXZoomButton": "zoom",
                   "AXFullScreenButton": "full screen"}
 # read(): the attributes of each element, short role names, and containers that get no line of their own
-READ_ATTRS = ["AXRole", "AXTitle", "AXValue", "AXDescription", "AXPlaceholderValue", "AXEnabled", "AXFocused",
+READ_ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXValue", "AXDescription", "AXPlaceholderValue", "AXEnabled", "AXFocused",
               "AXSelected", "AXChildren"]
 ROLE_NAMES = {"AXStaticText": "text", "AXTextField": "textbox", "AXTextArea": "textbox",
               "AXSecureTextField": "password", "AXWebArea": "page", "AXPopUpButton": "popup", "AXCheckBox": "checkbox",
@@ -917,7 +917,9 @@ class BackgroundEnv(LocalEnv):
             kids = list(a.get("AXChildren") or [])
             label = _str(a.get("AXTitle")) or _str(a.get("AXDescription"))
             value = a.get("AXValue")
-            if role == "AXStaticText":
+            if role == "AXSecureTextField" or a.get("AXSubrole") == "AXSecureTextField":
+                role, value, kids = "AXSecureTextField", None, []
+            elif role == "AXStaticText":
                 label, value = _str(value) or label, None
                 if not label or label in (above, last):
                     continue                      # empty, or the text of what holds it or of the line before
@@ -967,7 +969,9 @@ class BackgroundEnv(LocalEnv):
         name = ROLE_NAMES.get(role) or (role[2:].lower() if role.startswith("AX") else role.lower()) or "element"
         out = f"- {name}" + (f" {_quote(label)}" if label else "")
         states = []
-        if role in TEXT_ROLES:
+        if role == "AXSecureTextField":
+            pass                                  # a password contributes only its label and state
+        elif role in TEXT_ROLES:
             out += f": {_quote(_str(value))}"
             if not _str(value) and _str(a.get("AXPlaceholderValue")):
                 states.append(f"placeholder {_quote(_str(a.get('AXPlaceholderValue')))}")
@@ -985,7 +989,7 @@ class BackgroundEnv(LocalEnv):
             states.append("disabled")
         if a.get("AXSelected") is True:
             states.append("selected")
-        if not kids and not states and out == f"- {name}":
+        if role != "AXSecureTextField" and not kids and not states and out == f"- {name}":
             return None
         return out + (f" [{', '.join(states)}]" if states else "")
 

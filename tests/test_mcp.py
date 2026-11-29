@@ -76,7 +76,7 @@ def test_act_can_return_the_window_outline_after_input(tmp_path, monkeypatch):
     assert len(actions) == 1
 
 
-@pytest.mark.parametrize("reader", ["absent", "empty", "failed"])
+@pytest.mark.parametrize("reader", ["absent", "empty", "empty tree", "failed"])
 def test_act_returns_settled_pixels_when_outline_unavailable(reader):
     actions, grabs = [], []
     def grab():
@@ -86,6 +86,8 @@ def test_act_returns_settled_pixels_when_outline_unavailable(reader):
     def read(*, max_chars):
         if reader == "failed":
             raise RuntimeError("Window closed")
+        if reader == "empty tree":
+            return 'window "Canvas"\n(no text: the window\'s Accessibility tree is empty; use a screenshot)'
         return "  "
     if reader != "absent":
         env.read = read

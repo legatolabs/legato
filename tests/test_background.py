@@ -861,6 +861,16 @@ def test_read_outlines_an_apps_window_and_nests_what_says_something():
     assert '- textbox "Search": "" [placeholder "Search notes"]' in out
 
 
+@pytest.mark.parametrize("by_subrole", [False, True])
+def test_read_omits_password_values_and_children(by_subrole):
+    e, m = env()
+    win, _ = _window_with_buttons(m)
+    field = El("AXTextField" if by_subrole else "AXSecureTextField", win, title="Password", value="private value")
+    field.extra = {"AXFocused": True, "AXSubrole": "AXSecureTextField" if by_subrole else ""}
+    El("AXStaticText", field, value="private descendant")
+    assert e.read().splitlines()[1:] == ['- password "Password" [focused]']
+
+
 def test_read_is_cut_at_max_chars_and_says_so():
     e, m = env()
     win, _ = _window_with_buttons(m)

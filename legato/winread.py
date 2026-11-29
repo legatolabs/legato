@@ -88,7 +88,7 @@ while ($todo.Count -gt 0) {
     $on = Val $e $TG
     if ($on -ne $null) { if ([int]$on -eq 1) { $flags += 'c' } else { $flags += 'u' } }
     $more = $type -ne 'Text' -and $type -ne 'Heading'
-    if ($e.Cached.IsPassword) { $value = $null; $flags += 'p' }
+    if ($e.Cached.IsPassword) { $more = $false; $value = $null; $flags += 'p' }
     elseif ($value -eq $null -and ($type -eq 'Document' -or $type -eq 'Edit') -and
             $e.Cached.FrameworkId -ne 'Chrome' -and $e.Cached.FrameworkId -ne 'Gecko') {
       try {   # a rich text box (WordPad, the new Notepad) has no value: its text is in the text pattern
@@ -216,6 +216,9 @@ def outline(raw: str, max_chars: int = 8000) -> str:
             kind = "Edit" if "richedit" in kind.lower() else CLASSES.get(kind[5:].lower(), "Pane")
             if kind == "Edit":
                 name, value = "", name
+        if "p" in flags:
+            value = ""
+            skip_below = depth
         above = shown[-1][2] if shown else ""
         kids = following is not None and following[0] > depth
         if kind == "Text":

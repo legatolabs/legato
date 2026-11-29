@@ -434,7 +434,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             # Input already ran. A reader failure must never invite the client to retry the action.
             try:
                 outline = read_text(d, 8000)
-                if outline.strip():
+                if outline.strip() and not outline.endswith("tree is empty; use a screenshot)"):
                     return [note + "\n" + outline[:8000]]
             except Exception:
                 logging.getLogger(__name__).debug("Could not read window after action", exc_info=True)
