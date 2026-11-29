@@ -48,7 +48,8 @@ async def verify_mcp(url, receipts):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    params = StdioServerParameters(command=sys.executable, args=["-m", "legato", "mcp", "--background"])
+    params = StdioServerParameters(command=sys.executable, args=["-m", "legato", "mcp", "--background",
+                                                               "--allow-app", "com.apple.Safari"])
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
         await client.initialize()
         opened = await client.call_tool("desktop_open", {"app": "Safari", "url": url})
@@ -57,12 +58,19 @@ async def verify_mcp(url, receipts):
             for n in (1001, 1002):
                 outline = await client.call_tool("desktop_read", {"desktop_id": did, "include_points": True})
                 x, y = accessible_button_point(outline.content[0].text)
-                acted = await client.call_tool("desktop_act", {"desktop_id": did, "action": "click", "x": x, "y": y})
-                assert any(item.type == "image" for item in acted.content)
+                args = {"desktop_id": did, "action": "click", "x": x, "y": y}
+                if n == 1002:
+                    args["observation"] = "text"
+                acted = await client.call_tool("desktop_act", args)
+                if n == 1002:
+                    assert [item.type for item in acted.content] == ["text"]
+                    assert f"Receipt {n}" in acted.content[0].text
+                else:
+                    assert any(item.type == "image" for item in acted.content)
                 assert receipts.get(timeout=5) == f"/receipt/{n}"
                 observed = await client.call_tool("desktop_read", {"desktop_id": did})
                 assert f"Receipt {n}" in observed.content[0].text
-            print("Verified two additional Safari receipts through MCP stdio using public control centers.")
+            print("Verified allowlisted Safari actions through MCP stdio with screenshot and text replies.")
         finally:
             await client.call_tool("desktop_close", {"desktop_id": did})
 

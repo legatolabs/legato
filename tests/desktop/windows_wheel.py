@@ -3,6 +3,7 @@
 Opens a temporary topmost window, moves the cursor inside it
 and scrolls. It checks the target window's process before each event and terminates only its own form.
 """
+import asyncio
 import ctypes
 import ctypes.wintypes as w
 import json
@@ -22,12 +23,14 @@ using System.Windows.Forms;
 
 public sealed class WheelProbe : Form {
     private readonly string folder;
+    private readonly Label receipt = new Label { AutoSize = true, Text = "Waiting for wheel input" };
     public WheelProbe(string folder) {
         this.folder = folder;
         Text = "Legato wheel acceptance";
         Size = new Size(420, 220);
         StartPosition = FormStartPosition.CenterScreen;
         TopMost = true;
+        Controls.Add(receipt);
         Shown += delegate {
             Activate();
             Focus();
@@ -38,12 +41,31 @@ public sealed class WheelProbe : Form {
     protected override void WndProc(ref Message m) {
         if (m.Msg == 0x20A || m.Msg == 0x20E) {
             short delta = unchecked((short)((m.WParam.ToInt64() >> 16) & 65535));
+            receipt.Text = "Wheel delta " + delta;
             File.AppendAllText(Path.Combine(folder, "wheel.txt"), m.Msg + "," + delta + Environment.NewLine);
         }
         base.WndProc(ref m);
     }
 }
 """
+
+
+async def verify_text_observation(last_delta):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    params = StdioServerParameters(command=sys.executable, args=["-m", "legato", "mcp", "--local", "--fixed-wait", "0"])
+    async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
+        await client.initialize()
+        opened = await client.call_tool("desktop_open", {})
+        did = opened.content[0].text.split("desktop_id: ")[1].split()[0]
+        try:
+            reply = await client.call_tool("desktop_act", {"desktop_id": did, "action": "wait", "observation": "text"})
+            assert [item.type for item in reply.content] == ["text"]
+            assert f"Wheel delta {last_delta}" in reply.content[0].text, reply.content[0].text
+            print("Read the last delivered wheel delta from the foreground form through MCP.")
+        finally:
+            await client.call_tool("desktop_close", {"desktop_id": did})
 
 
 def main():
@@ -108,6 +130,7 @@ def main():
             print(json.dumps({"expected": expected, "received": rows, "matches": totals == expected}))
             if totals != expected:
                 raise AssertionError("Incorrect wheel axis or delta")
+            asyncio.run(verify_text_observation(rows[-1][1]))
         finally:
             if env is not None:
                 env.close()
