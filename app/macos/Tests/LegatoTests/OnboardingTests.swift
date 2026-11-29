@@ -83,3 +83,18 @@ extension OnboardingTests {
         XCTAssertEqual(commandStatus, 0)
     }
 }
+
+extension OnboardingTests {
+    func testEngineLogRetainsRecentDiagnosticsAcrossRestartsAndLargeWrites() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: log) }
+        try Data("old session".utf8).write(to: log)
+        EngineClient.appendLog(Data(": error".utf8), to: log, limit: 24)
+        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "old session: error")
+        EngineClient.appendLog(Data("new session".utf8), to: log, limit: 24)
+        XCTAssertTrue(try String(contentsOf: log, encoding: .utf8).hasSuffix("errornew session"))
+        XCTAssertLessThanOrEqual(try Data(contentsOf: log).count, 24)
+        EngineClient.appendLog(Data(repeating: 65, count: 100), to: log, limit: 24)
+        XCTAssertEqual(try Data(contentsOf: log), Data(repeating: 65, count: 24))
+    }
+}
