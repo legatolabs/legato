@@ -19,6 +19,8 @@ from typing import Callable
 # call (a CacheRequest), which is what keeps a page of a thousand elements to a second or two.
 SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
+# A stdio client can omit PSModulePath. Load the inbox cmdlets directly to avoid a discovery stall.
+Import-Module ($PSHOME + '\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]

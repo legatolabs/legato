@@ -457,7 +457,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if observation == "text":
             # Input already ran. A reader failure must never invite the client to retry the action.
             try:
-                outline = read_text(d, 8000)
+                # An optional Windows UI Automation read should not hold up the available image.
+                outline = read_text(d, 8000, timeout_s=5.0)
                 if outline.strip() and not outline.endswith("tree is empty; use a screenshot)"):
                     return [note + "\n" + outline[:8000]]
             except Stopped:

@@ -72,7 +72,8 @@ codex mcp add legato -- legato mcp                                   # Codex: th
 - **`desktop_act` lets your agent drive.** Use it when your agent's own model (for example Claude in Claude Code) does
   the computer use. Request `observation="text"` when you need to verify a field value or a message. The action
   still waits for the screen to settle. A successful read returns the window outline in the same reply, omitting the image.
-  If the reader is unavailable or returns no text, the reply includes the settled screenshot. Choose
+  On Windows this action allows five seconds for its PowerShell read. If the reader is unavailable or returns
+  no text, the reply includes the settled screenshot. Choose
   `observation="screenshot"` for canvases, drag targets and layout. Recordings retain the action's screenshot.
 - **Screenshots are JPEG** (quality 85), the same pixels in about a fifth of the bytes, as the harness sends them.
   `legato mcp --image-format png` sends lossless PNG.

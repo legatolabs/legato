@@ -102,6 +102,25 @@ def test_act_returns_settled_pixels_when_outline_unavailable(reader):
     assert len(grabs) == 2
 
 
+def test_slow_windows_action_reader_falls_back_without_repeating_input(monkeypatch):
+    import legato.mcp_server as m
+    actions, timeouts = [], []
+    env = legato.attach(screenshot=png, execute=actions.append, fixed_wait_s=0)
+    def slow(command, timeout_s):
+        timeouts.append(timeout_s)
+        return f"[exit timeout after {timeout_s:g} s]"
+    env.shell = slow
+    monkeypatch.setattr(m, "windows_screen", lambda env: True)
+    srv = build_server(lambda res: (None, env))
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        reply = await srv.call_tool("desktop_act", {"desktop_id": did, "action": "key",
+                                                    "keys": "Return", "observation": "text"})
+        assert kinds(reply) == ["text", "image"] and "settled screenshot" in reply.content[0].text
+    asyncio.run(go())
+    assert timeouts == [5.0] and len(actions) == 1
+
+
 def test_action_read_honors_a_persons_stop_without_returning_pixels():
     from legato.safety import Stopped
     calls = []
