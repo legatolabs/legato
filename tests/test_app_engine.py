@@ -380,6 +380,29 @@ def test_link_answers_requests_and_releases_them_when_the_app_goes(tmp_path):
     assert got["stop"] == "the Legato app closed"
 
 
+def test_stop_command_alone_releases_a_handoff_and_the_next_run_can_start(server, tmp_path):
+    out = io.StringIO()
+    link = Link(out=out)
+    engine = Engine(link, env_factory=lambda run: ScriptEnv())
+    server["script"] = [{"content": '{"action":"auth_handoff"}'}, {"content": '{"action":"done"}'}]
+    msg = {"type": "run", "model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)}
+    engine.handle({**msg, "id": "first"})
+    try:
+        for _ in range(200):
+            if '"method":"auth_handoff"' in out.getvalue():
+                break
+            threading.Event().wait(0.01)
+        assert '"method":"auth_handoff"' in out.getvalue()
+        engine.handle({"type": "stop"})
+        engine.thread.join(3)
+        assert engine.run.record["status"] == "stopped" and not engine.thread.is_alive()
+        engine.handle({**msg, "id": "second"})
+        engine.thread.join(3)
+        assert engine.run.record["status"] == "done" and not link.stopping
+    finally:
+        link.close()
+
+
 def test_engine_says_ready_and_refuses_a_second_run(tmp_path):
     out = io.StringIO()
     link = Link(out=out, inp=io.StringIO(""))

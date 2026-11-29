@@ -445,6 +445,7 @@ class Link:
         self.pending: dict[int, tuple[threading.Event, dict]] = {}
         self.next_id = 0
         self.closed = False
+        self.stopping = False
 
     def send(self, msg: dict) -> None:
         with self.lock:
@@ -460,6 +461,8 @@ class Link:
         with self.lock:
             if self.closed:
                 return {"stop": "the Legato app closed"}
+            if self.stopping:
+                return {"stop": "stopped from the Legato app"}
             self.next_id += 1
             rid = self.next_id
             self.pending[rid] = (done, box)
@@ -474,13 +477,20 @@ class Link:
             slot[1].update(msg)
             slot[0].set()
 
-    def close(self) -> None:
+    def _release(self, why: str) -> None:
         with self.lock:
-            self.closed = True
             slots, self.pending = list(self.pending.values()), {}
         for done, box in slots:
-            box["stop"] = "the Legato app closed"
+            box["stop"] = why
             done.set()
+
+    def stop(self) -> None:
+        self.stopping = True
+        self._release("stopped from the Legato app")
+
+    def close(self) -> None:
+        self.closed = True
+        self._release("the Legato app closed")
 
 
 class _NoGrab:
@@ -878,12 +888,14 @@ class Engine:
                 self.link.event("finished", id=msg.get("id"), status="error", error="a task is already running",
                                 steps=0, wall_s=0, usage={}, message="")
                 return
+            self.link.stopping = False
             self.run = Run(self.link, msg, self.env_factory)
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         elif t == "stop":
             if self.run:
                 self.run.stopping = True
+                self.link.stop()           # release a handoff even if the client only sent the stop command
         elif t == "test":
             threading.Thread(target=lambda: self.link.event("test_result", test_id=msg.get("test_id"), **test_connection(msg)), daemon=True).start()
 
