@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.3
+## Unreleased
 
 - **`legato run --preset planner`** (and `legato.run(..., preset="planner")`, `agent_for(env, preset="planner")`) runs
   the setup behind the published Windows runs against Devin: GPT-6.1 Terra plans and keeps notes, UI-TARS-1.5-7B
@@ -12,6 +12,8 @@
   after two failed scripts for one app, that app is done on the screen.
 - **An AppleScript `set` no longer asks for a yes.** The check for commands that print the environment read
   AppleScript's `set x to y` as the shell's bare `set`, so most scripts asked "reads private data" before running.
+
+## 0.3.3
 
 - Generated starters honor the desktop selected in setup, including custom adapters and E2B. The CLI and MCP
   reject conflicting desktop options before opening a session. Headless Linux users get X11 and Docker guidance.
