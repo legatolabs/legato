@@ -102,6 +102,23 @@ def test_act_returns_settled_pixels_when_outline_unavailable(reader):
     assert len(grabs) == 2
 
 
+def test_action_read_honors_a_persons_stop_without_returning_pixels():
+    from legato.safety import Stopped
+    calls = []
+    env = legato.attach(screenshot=png, execute=calls.append, fixed_wait_s=0)
+    def read(*, max_chars):
+        raise Stopped("manual stop")
+    env.read = read
+    srv = build_server(lambda res: (None, env))
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        result = await srv.call_tool("desktop_act", {"desktop_id": did, "observation": "text",
+                                                     "action": "click", "x": 1, "y": 2})
+        assert kinds(result) == ["text"] and "stopped" in result.content[0].text
+    asyncio.run(go())
+    assert len(calls) == 1
+
+
 def test_record(tmp_path):
     import json
 

@@ -460,6 +460,12 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 outline = read_text(d, 8000)
                 if outline.strip() and not outline.endswith("tree is empty; use a screenshot)"):
                     return [note + "\n" + outline[:8000]]
+            except Stopped:
+                return [note + "\nThe person stopped the agent during the read. Wait for them to resume."]
+            except Unavailable:
+                pass
+            except Denied:
+                return [note + "\nThe person declined the observation."]
             except Exception:
                 logging.getLogger(__name__).debug("Could not read window after action", exc_info=True)
             note += "\nNo window text available. Showing the settled screenshot."
