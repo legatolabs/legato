@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import XCTest
 @testable import Legato
 
@@ -143,5 +144,36 @@ extension OnboardingTests {
         XCTAssertEqual(events, ["first", "second", "alive"])
         XCTAssertEqual(exits, 0)
         XCTAssertTrue(engine.running)
+    }
+}
+
+extension OnboardingTests {
+    @MainActor func testSecureFieldIsRecognizedWithoutReadingItsContents() async throws {
+        guard AXIsProcessTrusted(), ProcessInfo.processInfo.environment["LEGATO_TEST_AX_PROBE"] != nil else {
+            throw XCTSkip("This test needs an interactive Mac with Accessibility access for the test process.")
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        app.finishLaunching()
+        app.activate(ignoringOtherApps: true)
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 200, width: 240, height: 30),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 30))
+        field.stringValue = "synthetic test value"
+        window.contentView = field
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let center = MainDisplay.fromAppKit(window.convertPoint(toScreen: NSPoint(x: 120, y: 15)))
+        let recognized = await Task.detached {
+            for _ in 0..<20 {
+                if AX.focusedIsSecure(), let target = AX.element(at: center), target.isSecure && target.label.isEmpty {
+                    return true
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            return false
+        }.value
+        XCTAssertTrue(recognized)
     }
 }

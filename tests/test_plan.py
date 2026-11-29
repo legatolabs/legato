@@ -53,6 +53,16 @@ def test_a_plan_runs_shell_a_click_by_name_a_wait_and_finishes_in_one_call(serve
     assert res.timings[0]["plan_steps"] == 3 and res.timings[0]["plan_ran"] == 3
 
 
+def test_unattended_handoff_in_text_stops_before_a_shell_step(server):
+    ran = []
+    server["script"] = [{"content": '{"steps":[{"action":"shell","command":"echo stale"},{"action":"auth_handoff"}]}'}]
+    h = legato.Harness("m", server["url"], tools=[shell(ran)], plan=True)
+    res = h.run("t", fake_env([]))
+    assert res.status == "stopped" and not res.done and not ran
+    assert res.error == "Authentication needs a person at the computer." and len(server["bodies"]) == 1
+    assert "auth_handoff" not in json.dumps(server["bodies"][0]["tools"])
+
+
 def test_a_label_that_is_not_there_stops_the_plan_and_the_model_sees_why(server, monkeypatch):
     labels(monkeypatch, {})
     acts = []

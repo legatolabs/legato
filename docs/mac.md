@@ -21,6 +21,11 @@ macOS 14 or later · signed and notarized, and it updates itself.
   it ("Click · Send").
 - **Take over:** move the mouse, click or press a key and it pauses; it looks at the screen again before it goes on.
   Esc stops it.
+- **Sign in yourself.** When the model recognizes a login, two-factor prompt or CAPTCHA, it can hand you the
+  current window. Legato also pauses before clicking a field macOS identifies as secure. With one focused, it
+  pauses before capturing a frame for the model or starting a keyboard action.
+  Finish verification in the app and choose **Resume**. While the handoff is waiting, the run takes no screenshots
+  and makes no model calls. On Resume it looks at the screen again. Custom controls can go unrecognized.
 - **Risky actions wait for your yes:** clicking Send, Delete, Pay or Sign out, quitting apps, deleting files, and
   shell commands that delete, send or change settings.
 - **Switch models** from the command bar (⌘1 to ⌘4, ⌘K for all).

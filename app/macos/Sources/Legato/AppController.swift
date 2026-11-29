@@ -457,6 +457,12 @@ final class AppController: NSObject {
         switch method {
         case "capture":
             let kind = m["kind"] as? String ?? "png"
+            if model.stopping { engine.reply(id, ["stop": "stopped from the Legato app"]); return }
+            // Digests are computed locally for settle. Only a full frame goes to the model and run history.
+            if kind == "png", model.active, AX.focusedIsSecure() {
+                authenticationHandoff(id)
+                return
+            }
             let s = m["size"] as? [Double] ?? []
             let size = s.count == 2 ? CGSize(width: s[0], height: s[1]) : MainDisplay.frame.size
             let front = (m["scope"] as? String) == "app" ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
@@ -489,6 +495,12 @@ final class AppController: NSObject {
                 let ok = await AppFocus.bring(name: name, bundle: bundle, url: url)
                 self.engine.reply(id, ["ok": ok, "front": NSWorkspace.shared.frontmostApplication?.localizedName ?? ""])
             }
+        case "auth_handoff":
+            guard model.active, !model.stopping else {
+                engine.reply(id, ["stop": "stopped from the Legato app"])
+                return
+            }
+            authenticationHandoff(id)
         case "will_act":
             willAct(id, m)
         case "confirm":
@@ -499,6 +511,19 @@ final class AppController: NSObject {
         default:
             engine.reply(id, ["error": "unknown request \(method)"])
         }
+    }
+
+    /// Hold the engine's request until Resume or Stop. The engine can do no work on this run while it waits.
+    private func authenticationHandoff(_ id: Int) {
+        heldWillAct = id
+        pausedSincePlan = true
+        pausedWhyNote = "The person returned control after an authentication handoff."
+        model.phase = .paused
+        model.pausedWhy = "Finish signing in or verifying in the app, then choose Resume."
+        monitor.endActing()
+        ghost.hide()
+        hud.show()
+        refreshMenu()
     }
 
     private static let clicks: Set<String> = ["click", "double_click", "triple_click", "right_click"]
@@ -513,6 +538,10 @@ final class AppController: NSObject {
         let describe = m["describe"] as? String ?? type
         let x = (a["x"] as? NSNumber)?.doubleValue, y = (a["y"] as? NSNumber)?.doubleValue
 
+        if (type == "type" || type == "key") && AX.focusedIsSecure() {
+            authenticationHandoff(id)
+            return
+        }
         var caption = Self.caption(type: type, a: a, describe: describe)
         if let x, let y {
             let p = CGPoint(x: x, y: y)
@@ -520,6 +549,10 @@ final class AppController: NSObject {
             var el: AX.Element?
             if Self.clicks.contains(type) {
                 el = elementUnder(p)
+                if el?.isSecure == true {
+                    authenticationHandoff(id)
+                    return
+                }
                 if let label = el?.label, !label.isEmpty { caption += " · \(label)" }
             }
             model.line = caption

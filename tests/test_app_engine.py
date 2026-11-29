@@ -161,6 +161,71 @@ def test_replan_drops_the_rest_of_the_turn_and_tells_the_model(tmp_path):
     assert rec["turns"][0]["actions"] == ["click (1, 1)", "paused before: click (2, 2)"]
 
 
+@pytest.mark.parametrize("reply,expected", [({"replan": "The person resumed."}, "done"),
+                                            ({"stop": "The person stopped."}, "stopped"),
+                                            ({"error": "unknown request"}, "stopped")])
+def test_auth_handoff_waits_without_acting_or_observing_and_replans(server, tmp_path, reply, expected):
+    env_actions, frames = [], []
+    waiting, release = threading.Event(), threading.Event()
+
+    def respond(method, params):
+        assert method == "auth_handoff" and not params
+        waiting.set()
+        assert release.wait(5)
+        return reply
+
+    def capture():
+        frames.append(len(frames))
+        return png((255, 0, 0) if len(frames) == 1 else (0, 255, 0))
+
+    mixed = [{"action": "type", "text": "stale"}, {"action": "done"}, {"action": "auth_handoff"}]
+    server["script"] = [{"tool_calls": [{"type": "function", "function": {
+        "name": "plan", "arguments": json.dumps({"steps": mixed})}}]}, {"content": '{"action": "done"}'}]
+    run = Run(FakeLink(respond), {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
+              env_factory=lambda run: Env(capture, execute=env_actions.append))
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        assert waiting.wait(5)
+        assert len(frames) == len(server["bodies"]) == 1 and not env_actions
+        schema = server["bodies"][0]["tools"][0]["function"]["parameters"]
+        assert "auth_handoff" in schema["properties"]["steps"]["items"]["properties"]["action"]["enum"]
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive() and run.record["status"] == expected
+    assert not env_actions and run.record["turns"][0]["actions"] == ["authentication handoff"]
+    if expected == "done":
+        assert len(frames) == len(server["bodies"]) == 2
+        turns = server["bodies"][1]["messages"]
+        assert "person returned control" in str(turns[-1])
+        assert turns[-1]["content"][-1]["image_url"] != turns[1]["content"][-1]["image_url"]
+    else:
+        assert len(frames) == len(server["bodies"]) == 1
+
+
+def test_text_handoff_after_a_silent_turn_still_rechecks_the_new_screen(server, tmp_path):
+    server["script"] = [{"content": "Checking."}, {"content": '{"action":"auth_handoff"}'},
+                        {"content": '{"action":"fail","text":"Verification was cancelled"}'}]
+    link = FakeLink(lambda method, params: {"replan": "The person resumed."})
+    rec = Run(link, {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
+              env_factory=lambda run: ScriptEnv())()
+    assert rec["status"] == "failed" and len(server["bodies"]) == 3
+    assert rec["turns"][1]["actions"] == ["authentication handoff"]
+
+
+def test_secure_field_before_first_frame_waits_and_retries_without_a_model_call(tmp_path):
+    replies = iter([{"replan": "Returned control"}, {"replan": "Still focused"}, {"stop": "Stopped"}])
+    link = FakeLink(lambda method, params: next(replies))
+    run = Run(link, {"runs_dir": str(tmp_path)}, env_factory=lambda run: app_env(link, run, gui=FakeGui()),
+              harness=FakeHarness([]))
+    rec = run()
+    assert rec["status"] == "stopped" and rec["message"] == "Stopped"
+    requests = [m for m in link.sent if m.get("type") == "request"]
+    assert [m["kind"] for m in requests] == ["png", "png", "png"]
+    assert not link.events("thinking") and "first" not in rec
+
+
 def test_a_denied_action_is_reported_and_the_run_goes_on(tmp_path):
     def fx(a):
         raise safety.Denied("click Send")
@@ -238,6 +303,27 @@ def app_link(tmp_path, will_act=None, confirm=True):
 
 class _Run:
     stopping = False
+
+
+def test_capture_handoff_after_input_drops_remaining_steps_and_keeps_completed_ones(server, tmp_path):
+    gui, held = FakeGui(), []
+    link = app_link(tmp_path)
+    normal_reply = link.answer
+
+    def reply(method, params):
+        if method == "capture" and params["kind"] == "png" and len(gui.calls) == 2 and not held:
+            held.append(True)
+            return {"replan": "The person returned control after authentication."}
+        return normal_reply(method, params)
+
+    link.answer = reply
+    steps = [{"action": "key", "keys": "Tab"}, {"action": "key", "keys": "Return"}, {"action": "type", "text": "stale"}]
+    server["script"] = [{"content": json.dumps({"steps": steps})}, {"content": '{"action":"done"}'}]
+    rec = Run(link, {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
+              env_factory=lambda run: app_env(link, run, gui=gui))()
+    assert rec["status"] == "done" and len(gui.calls) == 2 and held
+    assert rec["turns"][0]["actions"] == ["key Tab", "key Return", "paused"]
+    assert "returned control after authentication" in str(server["bodies"][1]["messages"][-1])
 
 
 def test_app_env_asks_before_each_action_and_says_when_its_input_is_done(tmp_path):

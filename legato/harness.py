@@ -318,6 +318,7 @@ class Plan:
     failed: bool = False
     cut_off: bool = False       # the reply hit the token limit before any action (a thinking model ran out of room)
     invalid: str = ""           # plan mode: why a step could not be read; it and the steps after it did not run
+    handoff: bool = False       # the model yielded the entire turn for the person to authenticate
 
 
 # How a run ended (RunResult.status); docs/python.md has the table of what to do about each:
@@ -478,7 +479,8 @@ class Harness:
                  plan_trust_first_click: bool = False, ocr_cache: bool = False,
                  ocr_near: bool = False, strict_done: bool = False, image_format: str = "jpeg", jpeg_quality: int = 85,
                  change_log_lines: int = 15, change_log_turns: int | None = None, progress_note: bool = False,
-                 history_scale: float | None = None, planner: "Planner | None" = None, ask_answer: bool | None = None):
+                 history_scale: float | None = None, planner: "Planner | None" = None, ask_answer: bool | None = None,
+                 on_auth_handoff: Callable[[], bool] | None = None):
         """plan: one `plan` tool whose steps (screen actions, click_text, shell through the `bash` tool in `tools`,
         wait_for, done) run in order until one cannot go on (legato/plan.py). end_fix: a reply with no action gets
         a note to call done if the task is complete, and a second such reply in a row ends the task as done. coords: "norm1000" or "pixels" (default: pixels for Claude, norm1000 otherwise). image_max: screenshots kept
@@ -499,7 +501,13 @@ class Harness:
         planner, the planner gives the answer and is asked once more the same way.
         plan: on a computer with no text reader (not macOS, no rapidocr-onnxruntime) the prompt leaves out click_text,
         wait_for and labelled clicks, and without a `bash` tool in `tools` it leaves out shell steps: plans are then
-        screen actions, and done comes in a turn of its own."""
+        screen actions, and done comes in a turn of its own.
+        on_auth_handoff: in plan mode, a synchronous callback for a login or verification challenge the model
+        recognizes. The entire plan is discarded. Return True after the person explicitly resumes on this desktop;
+        False ends the run. The host controls how long it waits for the person."""
+        if on_auth_handoff is not None and (not plan or planner is not None):
+            raise ValueError("on_auth_handoff requires plan=True without a separate planner")
+        self.on_auth_handoff = on_auth_handoff
         key_source = "" if api_key is None else "the api_key passed to legato.Harness"
         if model is None or base_url is None or api_key is None:     # what `legato setup` saved
             from legato import config
@@ -612,6 +620,10 @@ class Harness:
                 sys_text = plans.strict_system(sys_text)
             sys_text = plans.fit_system(sys_text, *self._plan_can()).format(
                 w=w, h=h, coords=COORDS[self.coords], batch=self.plan_max)
+            if self.on_auth_handoff is not None:
+                sys_text += ("\nIf the task needs a login, verification code, passkey or CAPTCHA, use the "
+                             "auth_handoff step alone. The person completes it in the app. Never ask for, read or "
+                             "enter credentials or solve the challenge. Resume work from the new screen.")
             if self.progress_note:
                 sys_text += plans.PROGRESS_NOTE
         else:
@@ -760,8 +772,11 @@ class Harness:
         msgs = self._messages(ep.task, ep.mw, ep.mh, ep.turns)
         names = CLAUDE_STYLE_ACTIONS + (["screenshot"] if self.screenshot_action else [])
         if self.plan_mode:
-            tools = [plans.plan_tool(self.plan_max, progress=self.progress_note,
-                                     actions=plans.step_actions(*self._plan_can()))] if self.native_tools else None
+            actions = plans.step_actions(*self._plan_can())
+            if self.on_auth_handoff is not None:
+                actions.append("auth_handoff")
+            tools = ([plans.plan_tool(self.plan_max, progress=self.progress_note, actions=actions)]
+                     if self.native_tools else None)
         else:
             tools = [computer_tool(names)] + [t.spec() for t in self.tools.values()] if self.native_tools else None
         # Claude caches only where asked: OpenRouter's automatic caching (one top-level marker that follows the end of
@@ -850,6 +865,11 @@ class Harness:
             if note:
                 plan.reply.append(f"Progress: {note[:300]}")
         steps = plans.plan_steps(rec) or []
+        if any(str(st.get("action", "")).strip().lower() == "auth_handoff" for st in steps):
+            # A handoff anywhere in the reply takes priority, including over shell, typing and done.
+            plan.handoff = True
+            plan.reply = ["auth_handoff"]
+            return plan
         shell = next((t for t in self.tools.values() if t.name == "bash"), None)
         labels = self._plan_can()[2]
         no_reader = ("this computer has no text reader, so {kind} can't run: click by coordinate, and look at the "
@@ -934,6 +954,12 @@ class Harness:
             timing["obs_s"] += time.monotonic() - t
             return png
 
+        if plan.handoff:
+            timing["plan_steps"], timing["plan_ran"] = 0, 0
+            if self.on_auth_handoff is None or self.on_auth_handoff() is not True:
+                raise NeedsYes("Authentication needs a person at the computer.")
+            return [look()], ["The person returned control. Check the current screen before continuing."]
+
         def find(label: str, near):
             t = time.monotonic()
             try:
@@ -1009,6 +1035,7 @@ class Harness:
                 stop = f"step {i}: {e}"
                 break
             ran = i
+            timing["plan_ran"] = ran    # preserve completed steps when a later handoff interrupts the loop
         if stop:
             notes.append(f"The plan ran {ran} of {n} steps and stopped: {stop}. Nothing after it ran.")
         elif plan.invalid:                      # the model is told, or it sends the same step again

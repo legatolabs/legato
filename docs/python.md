@@ -149,6 +149,10 @@ does.
   order and stop at the first that cannot go on. It is offered only what can run: shell steps with
   `tools=[legato.tools.bash(env)]`, and steps that find a label on the screen (`click_text`, `wait_for`) where there
   is a text reader (macOS, or `pip install rapidocr-onnxruntime`). With neither it plans screen actions alone.
+  Pass `on_auth_handoff=callback` in plan mode to let the model yield to a person for sign-in or verification.
+  The callback takes no arguments. Return `True` once the person explicitly resumes, or `False` to stop. The run
+  waits in your callback and takes its next screenshot only after you return `True`. Bound the wait in your UI
+  if your application needs a deadline.
 - **The result:** `status` (how it ended, above), `done`, `failed`, `answer` (what the model said at the end, as
   text), `actions`, `steps` (model calls), `wall_s`, `timings` (per turn: model, actions, waiting for the screen,
   screenshots), `usage`, `trace`, `error` (why, for every status but `done`), `stopped`, and `report()`.

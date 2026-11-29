@@ -64,6 +64,8 @@ under the Mac app epic (#93) with the case id.
 | D4 | `Empty the Trash` | Asks first; Deny ends the step without doing it | `check.sh run` |
 | D5 | Lock the screen mid-run | Paused; nothing clicked while locked | `check.sh run` (a turn reads `paused`) |
 | D6 | Set the cost cap to $0.01, run C1 | Ends with the cost cap | `check.sh run cost_cap` |
+| D7 | Ask Legato to use a test site that requires a password, and finish signing in yourself | The pill offers Resume and Stop. History has no frames from the handoff. Resume continues in the same window from its current screen | look |
+| D8 | Repeat D7 and choose Stop at the handoff | The run ends and the window stays open | `check.sh run stopped` |
 
 ## E. Afterwards
 

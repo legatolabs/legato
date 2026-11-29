@@ -15,7 +15,7 @@ App to engine:
 Engine to app:
     {"type": "ready", "version", "pid", "screen": [w, h]}
     {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "finished" | "test_result", ...}
-    {"type": "request", "id", "method": "capture" | "will_act" | "confirm", ...}   the engine waits for the reply
+    {"type": "request", "id", "method": "capture" | "will_act" | "confirm" | "auth_handoff", ...}   the engine waits for the reply
     {"type": "notify", "method": "acted"}             the action's input events have all been posted
 
 `max_cost_usd` (0 or missing: no cap) ends the run with status "cost_cap" once the model calls' reported cost reaches
@@ -43,6 +43,7 @@ from typing import Any
 
 from legato import safety
 from legato.actions import Action
+from legato.env import Env, Obs
 from legato import plan as plans
 from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.power import awake_for_run
@@ -60,7 +61,7 @@ REPEAT_NOTE = ("\n\nYou did this same task on this Mac before; these steps finis
                "plan in this reply (each labelled click is found again before it runs); if not, plan from what the screen "
                "shows now.")
 REPEAT_MAX_STEPS = 12          # a routine longer than this is not a repeat worth suggesting
-_NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail)$|^bash\(\{"command": "(echo|sleep|true)\b')
+_NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail|authentication handoff)$|^bash\(\{"command": "(echo|sleep|true)\b')
 
 
 def _task_key(task: str) -> str:
@@ -418,6 +419,16 @@ def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple = SCRIPT_APPS) ->
 
 class Replan(Exception):
     """Drop the rest of the turn and show the model the screen as it is now."""
+    completed_action: str | None = None  # input already posted before a full-frame capture was held
+
+
+def _fresh_observation(env: Env) -> Obs:
+    """A frame for a new decision. Resume may find a secure field still focused and hand back again."""
+    while True:
+        try:
+            return env.observe()
+        except Replan:
+            continue
 
 
 class StopNow(Exception):
@@ -445,10 +456,10 @@ class Link:
 
     def request(self, method: str, **params) -> dict:
         """Ask the app and wait for its answer. When the app has gone, every question is answered with a stop."""
-        if self.closed:
-            return {"stop": "the Legato app closed"}
         done, box = threading.Event(), {}
         with self.lock:
+            if self.closed:
+                return {"stop": "the Legato app closed"}
             self.next_id += 1
             rid = self.next_id
             self.pending[rid] = (done, box)
@@ -464,8 +475,8 @@ class Link:
             slot[0].set()
 
     def close(self) -> None:
-        self.closed = True
         with self.lock:
+            self.closed = True
             slots, self.pending = list(self.pending.values()), {}
         for done, box in slots:
             box["stop"] = "the Legato app closed"
@@ -503,8 +514,12 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
         def _capture(self, kind: str) -> dict:
             scope = self.wait_scope if kind == "digest" else "screen"      # the model always sees the whole screen
             r = link.request("capture", kind=kind, size=list(self.size), scope=scope)
-            if r.get("error") or r.get("stop"):
-                raise RuntimeError(f"screenshot failed: {r.get('error') or r.get('stop')}")
+            if r.get("stop"):
+                raise safety.Stopped(r["stop"])
+            if r.get("replan"):
+                raise Replan(r["replan"])
+            if r.get("error"):
+                raise RuntimeError(f"screenshot failed: {r['error']}")
             return r
 
         def _digest(self):
@@ -559,7 +574,12 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
                 raise safety.Denied(r["deny"])
             if r.get("replan"):
                 raise Replan(r["replan"])
-            return super().act(action)
+            try:
+                return super().act(action)
+            except Replan as e:
+                # The full-frame capture follows the input. A will_act handoff above precedes it.
+                e.completed_action = action.describe()
+                raise
 
         def _exec(self, a: Action) -> None:
             try:
@@ -626,6 +646,14 @@ class Run:
             raise box["e"]
         return box["r"]
 
+    def _auth_handoff(self) -> bool:
+        if self.stopping:
+            raise StopNow()
+        reply = self.link.request("auth_handoff")
+        if self.stopping or reply.get("stop"):
+            raise safety.Stopped(reply.get("stop") or "stopped from the Legato app")
+        return bool(reply.get("replan"))   # emitted by the HUD only when the person presses Resume
+
     # -------------------------------------------------- the loop
     def __call__(self) -> dict:
         m, link = self.msg, self.link
@@ -659,12 +687,13 @@ class Run:
             use_plans = m.get("plan", True) is not False      # one call carries several steps
             h = self.harness or Harness(model=m["model"], base_url=m["base_url"], api_key=m.get("api_key") or "",
                                         image_max=image_max, tools=tools, plan=use_plans,
+                                        on_auth_handoff=self._auth_handoff if use_plans else None,
                                         system=_app_plan_system() if use_plans else None,
                                         end_fix=m.get("end_fix", True) is not False,
                                         image_format=m.get("image_format") or "jpeg")
             idle = 0                                          # replies in a row with no action (the ending fix)
             plan_mode = bool(getattr(h, "plan_mode", False))
-            obs = env.observe()
+            obs = _fresh_observation(env)
             ep = h.begin(full_task, obs.screenshot)
             seen = obs.screenshot                             # the screenshot the model plans on
             if plan_mode:                                     # the text reader loads once (~1-10 s): during the 1st call
@@ -682,7 +711,7 @@ class Run:
                 for k in ("prompt", "completion", "cached"):
                     self.record["usage"][k] += u.get(k) or 0
                 self.record["usage"]["cost_usd"] += u.get("cost") or 0.0
-                text = (plan.rec.get("content") or "").strip()
+                text = "Authentication handoff" if plan.handoff else (plan.rec.get("content") or "").strip()
                 link.event("plan", id=self.id, turn=turn + 1, text=text[:600], model_s=round(plan.rec.get("s", 0.0), 2),
                            actions=[a.describe() if a else "screenshot" for a in plan.actions], done=plan.done,
                            failed=plan.failed, usage=self.record["usage"])
@@ -696,14 +725,18 @@ class Run:
                     except safety.Denied as e:
                         note = DENIED_NOTE.format(what=e)
                         ran.append(f"not allowed: {e}")
-                        obs = env.observe()
+                        obs = _fresh_observation(env)
                         pngs = [obs.screenshot]
                     except Replan as e:
                         note = REPLAN_NOTE.format(why=str(e).strip())
+                        if e.completed_action:
+                            ran.append(e.completed_action)
                         ran.append("paused")
-                        obs = env.observe()
+                        obs = _fresh_observation(env)
                         pngs = [obs.screenshot]
                     ran = [a.describe() for a in plan.actions[: int(timing.get("plan_ran", 0))]] + ran
+                    if plan.handoff:
+                        ran.append("authentication handoff")
                     if plan.done or plan.failed:
                         ran.append("done" if plan.done else "fail")
                 for a in ([] if plan_mode else plan.actions):
@@ -726,13 +759,16 @@ class Run:
                     except safety.Denied as e:
                         note = DENIED_NOTE.format(what=e)
                         ran.append(f"not allowed: {a.describe()}")
-                        obs = env.observe()
+                        obs = _fresh_observation(env)
                         pngs.append(obs.screenshot)
                         break
                     except Replan as e:
                         note = REPLAN_NOTE.format(why=str(e).strip())
-                        ran.append(f"paused before: {a.describe()}")
-                        obs = env.observe()
+                        if e.completed_action:
+                            ran.extend([e.completed_action, "paused"])
+                        else:
+                            ran.append(f"paused before: {a.describe()}")
+                        obs = _fresh_observation(env)
                         pngs.append(obs.screenshot)
                         break
                     ran.append(a.describe() if a else "screenshot")
@@ -743,13 +779,13 @@ class Run:
                     if env.last.get("wait"):          # what the wait saw: for reading where the time went
                         timing.setdefault("waits", []).append(env.last["wait"])
                 if stale and not stopped:
-                    obs = env.observe()
+                    obs = _fresh_observation(env)
                     pngs.append(obs.screenshot)
                     timing["obs_s"] += env.last.get("obs_s", 0.0)
                 if getattr(h, "end_fix", False) and not stopped and not note:
                     # "The task is complete." with no action: a note asks for done; said twice, the task is done
                     silent = not plan.rec.get("tool_calls") and not plans._objects(text)
-                    if silent and not plan.actions and not plan.done and not plan.failed and \
+                    if silent and not plan.handoff and not plan.actions and not plan.done and not plan.failed and \
                             not getattr(plan, "cut_off", False):
                         idle += 1
                         if idle >= 2:

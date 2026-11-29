@@ -8,6 +8,7 @@ enum AX {
         let role: String
         let label: String
         let app: String
+        var isSecure: Bool = false
     }
 
     private static func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
@@ -17,6 +18,19 @@ enum AX {
 
     private static func string(_ el: AXUIElement, _ name: String) -> String? {
         (attr(el, name) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+    }
+
+    private static func isSecure(_ el: AXUIElement, role: String) -> Bool {
+        role == "AXSecureTextField" || (role == "AXTextField" && string(el, kAXSubroleAttribute) == "AXSecureTextField")
+    }
+
+    static func focusedIsSecure() -> Bool {
+        let sys = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sys, 0.25)
+        guard let focus = attr(sys, kAXFocusedUIElementAttribute) else { return false }
+        let field = focus as! AXUIElement
+        AXUIElementSetMessagingTimeout(field, 0.25)
+        return isSecure(field, role: string(field, kAXRoleAttribute) ?? "")
     }
 
     private static let actionable: Set<String> = ["AXButton", "AXMenuItem", "AXMenuBarItem", "AXLink", "AXCheckBox",
@@ -37,6 +51,7 @@ enum AX {
         var first: Element?
         for _ in 0..<4 {
             let role = string(el, kAXRoleAttribute) ?? ""
+            if isSecure(el, role: role) { return Element(role: role, label: "", app: app, isSecure: true) }
             let label = string(el, kAXTitleAttribute) ?? string(el, kAXDescriptionAttribute)
                 ?? (role == "AXStaticText" ? string(el, kAXValueAttribute) : nil) ?? string(el, kAXHelpAttribute) ?? ""
             let e = Element(role: role, label: String(label.prefix(80)), app: app)
@@ -94,8 +109,12 @@ enum AX {
             c.window = string(win as! AXUIElement, kAXTitleAttribute) ?? ""
         }
         if let focused = attr(app, kAXFocusedUIElementAttribute) {
-            let sel = string(focused as! AXUIElement, kAXSelectedTextAttribute) ?? ""
-            c.selection = String(sel.prefix(2000))
+            let field = focused as! AXUIElement
+            AXUIElementSetMessagingTimeout(field, 0.25)
+            if !isSecure(field, role: string(field, kAXRoleAttribute) ?? "") {
+                let sel = string(field, kAXSelectedTextAttribute) ?? ""
+                c.selection = String(sel.prefix(2000))
+            }
         }
         c.window = cleanTitle(c.window, app: c.app)
         return c
