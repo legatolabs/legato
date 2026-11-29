@@ -16,6 +16,9 @@ def test_versions_agree():
     assert server["version"] == server["packages"][0]["version"] == v
     assert json.loads((ROOT / "gemini-extension.json").read_text())["version"] == v
     assert json.loads((ROOT / "mcpb/manifest.json").read_text())["version"] == v
+    extension = (ROOT / "mcpb/pyproject.toml").read_text()
+    assert f'version = "{v}"' in extension
+    assert f'"legatolabs[mcp,local,e2b]=={v}"' in extension
     assert json.loads((ROOT / ".cursor-plugin/plugin.json").read_text())["version"] == v
     # The Claude Code plugin pins the package it runs (the plugin directory refuses an unpinned uvx), so a new
     # release raises the plugin's version and its pin together.
