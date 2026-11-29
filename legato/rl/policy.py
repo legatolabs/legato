@@ -21,6 +21,7 @@ import json
 import re
 import threading
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -77,6 +78,27 @@ class PolicyError(RuntimeError):
     """Every attempt at a model call failed. `cut`: attempts that were sent and cut off before a reply (a timeout,
     a dropped connection), which the provider may still bill."""
     cut: int = 0
+
+
+class RequestBudget:
+    """Model HTTP attempts available to one run. Capped runs send them serially."""
+
+    def __init__(self, maximum: int):
+        if type(maximum) is not int or maximum < 0:
+            raise ValueError("max_requests must be a nonnegative integer")
+        self.maximum = self.remaining = maximum
+        self.refused = False
+        self.lock = threading.Lock()
+
+    def check(self, cut: int = 0) -> None:
+        if not self.remaining:
+            self.refused = True
+            raise _failed(f"the run's model request limit ({self.maximum}) was reached", cut)
+
+    def reserve(self, cut: int) -> None:
+        with self.lock:
+            self.check(cut)
+            self.remaining -= 1
 
 
 class _Deadline(Exception):
@@ -168,6 +190,8 @@ class PolicyClient:
     def __init__(self, cfg: PolicyConfig, semaphore: Any = None):
         self.cfg = cfg
         self.sem = semaphore
+        # Separate concurrent runs and leave other clients in callbacks outside this run's limit.
+        self.request_budget: ContextVar[RequestBudget | None] = ContextVar("legato_request_budget", default=None)
         # a time.monotonic() deadline (Harness.run's timeout_s): no attempt, retry or wait runs past it, and each
         # attempt's timeout is at most the time left. None: no deadline (each attempt gets timeout_s).
         self.deadline: float | None = None
@@ -231,6 +255,15 @@ class PolicyClient:
         t0 = time.perf_counter()
         attempt = failures = cut = 0                       # cut: attempts sent and cut off before a reply
         busy_waited = 0.0
+        budget = self.request_budget.get()
+        if budget is not None:
+            budget.check()                       # an exhausted run must not queue for the server semaphore
+
+        def post(body: dict, started: float, timeout: float) -> _Resp:
+            if budget is not None:
+                budget.reserve(cut)
+            return self._post(body, started, timeout)
+
         while True:
             limit = self._limit()
             if self.deadline is not None and limit <= 0:   # the run's deadline has passed: no new attempt
@@ -241,11 +274,11 @@ class PolicyClient:
             ta = time.perf_counter()
             try:
                 body = self._body(messages, max_tokens, temperature, top_p, tools, tool_choice, extra, seed)
-                r = self._post(body, ta, limit)
+                r = post(body, ta, limit)
                 if r.status_code == 400 and self.cfg.token_ids and "token_ids" in r.text:
                     self.cfg.token_ids = False             # server does not know return_token_ids: drop it, retry
                     body = self._body(messages, max_tokens, temperature, top_p, tools, tool_choice, extra, seed)
-                    r = self._post(body, ta, limit)
+                    r = post(body, ta, limit)
                 if r.status_code in RETRY_STATUS:
                     last = provider_error(r.status_code, r.content, 200)
                     if r.status_code in BUSY_STATUS and busy_waited < self.cfg.busy_wait_s:
@@ -274,6 +307,8 @@ class PolicyClient:
                 if self.sem is not None and acquired:
                     self.sem.release()
             why.append(last + (" (busy: waited, not counted against retries)" if wait is not None else ""))
+            if budget is not None and (wait is not None or failures < self.cfg.retries):
+                budget.check(cut)                          # no backoff when no retry can be sent
             if wait is not None:                           # busy or starting: wait it out, not counted as a failure
                 wait = min(wait, max(0.0, self._limit()))
                 time.sleep(wait)

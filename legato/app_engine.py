@@ -15,7 +15,7 @@ App to engine:
 Engine to app:
     {"type": "ready", "version", "pid", "screen": [w, h]}
     {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "finished" | "test_result", ...}
-    {"type": "request", "id", "method": "capture" | "will_act" | "confirm", ...}   the engine waits for the reply
+    {"type": "request", "id", "method": "capture" | "will_act" | "confirm" | "auth_handoff", ...}   the engine waits for the reply
     {"type": "notify", "method": "acted"}             the action's input events have all been posted
 
 `max_cost_usd` (0 or missing: no cap) ends the run with status "cost_cap" once the model calls' reported cost reaches
@@ -37,6 +37,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ from legato import safety
 from legato.actions import Action
 from legato import plan as plans
 from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
+from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
 from legato.tools import Tool, ToolCall, applescript, clip, local_shell
@@ -58,7 +60,7 @@ REPEAT_NOTE = ("\n\nYou did this same task on this Mac before; these steps finis
                "plan in this reply (each labelled click is found again before it runs); if not, plan from what the screen "
                "shows now.")
 REPEAT_MAX_STEPS = 12          # a routine longer than this is not a repeat worth suggesting
-_NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail)$|^bash\(\{"command": "(echo|sleep|true)\b')
+_NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail|authentication handoff)$|^bash\(\{"command": "(echo|sleep|true)\b')
 
 
 def _task_key(task: str) -> str:
@@ -432,6 +434,7 @@ class Link:
         self.pending: dict[int, tuple[threading.Event, dict]] = {}
         self.next_id = 0
         self.closed = False
+        self.stopping = False
 
     def send(self, msg: dict) -> None:
         with self.lock:
@@ -443,10 +446,12 @@ class Link:
 
     def request(self, method: str, **params) -> dict:
         """Ask the app and wait for its answer. When the app has gone, every question is answered with a stop."""
-        if self.closed:
-            return {"stop": "the Legato app closed"}
         done, box = threading.Event(), {}
         with self.lock:
+            if self.closed:
+                return {"stop": "the Legato app closed"}
+            if self.stopping:
+                return {"stop": "stopped from the Legato app"}
             self.next_id += 1
             rid = self.next_id
             self.pending[rid] = (done, box)
@@ -461,13 +466,20 @@ class Link:
             slot[1].update(msg)
             slot[0].set()
 
-    def close(self) -> None:
-        self.closed = True
+    def _release(self, why: str) -> None:
         with self.lock:
             slots, self.pending = list(self.pending.values()), {}
         for done, box in slots:
-            box["stop"] = "the Legato app closed"
+            box["stop"] = why
             done.set()
+
+    def stop(self) -> None:
+        self.stopping = True
+        self._release("stopped from the Legato app")
+
+    def close(self) -> None:
+        self.closed = True
+        self._release("the Legato app closed")
 
 
 class _NoGrab:
@@ -501,8 +513,10 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
         def _capture(self, kind: str) -> dict:
             scope = self.wait_scope if kind == "digest" else "screen"      # the model always sees the whole screen
             r = link.request("capture", kind=kind, size=list(self.size), scope=scope)
-            if r.get("error") or r.get("stop"):
-                raise RuntimeError(f"screenshot failed: {r.get('error') or r.get('stop')}")
+            if r.get("stop"):
+                raise safety.Stopped(r["stop"])
+            if r.get("error"):
+                raise RuntimeError(f"screenshot failed: {r['error']}")
             return r
 
         def _digest(self):
@@ -624,6 +638,14 @@ class Run:
             raise box["e"]
         return box["r"]
 
+    def _auth_handoff(self) -> bool:
+        if self.stopping:
+            raise StopNow()
+        reply = self.link.request("auth_handoff")
+        if self.stopping or reply.get("stop"):
+            raise safety.Stopped(reply.get("stop") or "stopped from the Legato app")
+        return bool(reply.get("replan"))   # emitted by the HUD only when the person presses Resume
+
     # -------------------------------------------------- the loop
     def __call__(self) -> dict:
         m, link = self.msg, self.link
@@ -648,13 +670,16 @@ class Run:
             self.record["follow_up"] = (fu.get("task") or "")[:300]
         link.event("run_started", id=self.id, task=task, dir=str(self.dir),
                    routine={"from": routine["id"], "steps": len(routine["steps"]), "wall_s": routine.get("wall_s")} if routine else None)
+        activity = ExitStack()
         try:
             env = self.env_factory(self)
+            activity.enter_context(awake_for_run(env))
             tools = ([shell_tool(env._confirm, focus=getattr(env, "_focus", None)), applescript_tool(env._confirm)]
                      if m.get("shell") else [])
             use_plans = m.get("plan", True) is not False      # one call carries several steps
             h = self.harness or Harness(model=m["model"], base_url=m["base_url"], api_key=m.get("api_key") or "",
                                         image_max=image_max, tools=tools, plan=use_plans,
+                                        on_auth_handoff=self._auth_handoff if use_plans else None,
                                         system=_app_plan_system() if use_plans else None,
                                         end_fix=m.get("end_fix", True) is not False,
                                         image_format=m.get("image_format") or "jpeg")
@@ -678,7 +703,7 @@ class Run:
                 for k in ("prompt", "completion", "cached"):
                     self.record["usage"][k] += u.get(k) or 0
                 self.record["usage"]["cost_usd"] += u.get("cost") or 0.0
-                text = (plan.rec.get("content") or "").strip()
+                text = "Authentication handoff" if plan.handoff else (plan.rec.get("content") or "").strip()
                 link.event("plan", id=self.id, turn=turn + 1, text=text[:600], model_s=round(plan.rec.get("s", 0.0), 2),
                            actions=[a.describe() if a else "screenshot" for a in plan.actions], done=plan.done,
                            failed=plan.failed, usage=self.record["usage"])
@@ -700,6 +725,8 @@ class Run:
                         obs = env.observe()
                         pngs = [obs.screenshot]
                     ran = [a.describe() for a in plan.actions[: int(timing.get("plan_ran", 0))]] + ran
+                    if timing.get("auth_handoff"):
+                        ran.append("authentication handoff")
                     if plan.done or plan.failed:
                         ran.append("done" if plan.done else "fail")
                 for a in ([] if plan_mode else plan.actions):
@@ -745,7 +772,7 @@ class Run:
                 if getattr(h, "end_fix", False) and not stopped and not note:
                     # "The task is complete." with no action: a note asks for done; said twice, the task is done
                     silent = not plan.rec.get("tool_calls") and not plans._objects(text)
-                    if silent and not plan.actions and not plan.done and not plan.failed and \
+                    if silent and not plan.handoff and not plan.actions and not plan.done and not plan.failed and \
                             not getattr(plan, "cut_off", False):
                         idle += 1
                         if idle >= 2:
@@ -785,6 +812,8 @@ class Run:
         except Exception as e:  # noqa: BLE001 - the app shows it; the engine keeps serving
             status, error = "error", f"{type(e).__name__}: {e}"[:500]
             traceback.print_exc(file=sys.stderr)
+        finally:
+            activity.close()
         self.record.update(status=status, message=message[:2000], error=error, ended=time.time(),
                            wall_s=round(time.monotonic() - t0, 1), steps=len(self.record["turns"]))
         try:
@@ -836,12 +865,14 @@ class Engine:
                 self.link.event("finished", id=msg.get("id"), status="error", error="a task is already running",
                                 steps=0, wall_s=0, usage={}, message="")
                 return
+            self.link.stopping = False
             self.run = Run(self.link, msg, self.env_factory)
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         elif t == "stop":
             if self.run:
                 self.run.stopping = True
+                self.link.stop()           # release a handoff even if the client only sent the stop command
         elif t == "test":
             threading.Thread(target=lambda: self.link.event("test_result", test_id=msg.get("test_id"), **test_connection(msg)), daemon=True).start()
 

@@ -5,7 +5,7 @@
       [--app NAME | --screen | --sandbox docker|e2b|path/to/file.py:function]   where (default: the saved one; on
                                   a Mac, one app's window in the background, so you keep using the Mac)
       [--model M --base-url URL --api-key-env VAR]   another model for this run
-      [--max-steps 40] [--timeout S] [--json] [--yes]
+      [--max-steps 40] [--max-requests N] [--timeout S] [--json] [--yes]
   legato mcp                      an MCP server: a computer for Claude Code, Codex, Cursor (see docs/mcp.md)
   legato doctor [--json]          what is installed and set up, and how to fix what is missing
       [--model [NAME]]            also try the saved model (or NAME): images, tool calls, where its clicks land
@@ -113,6 +113,7 @@ def run_main(argv) -> int:
     ap.add_argument("--base-url", help="OpenAI-compatible root, e.g. https://openrouter.ai/api/v1")
     ap.add_argument("--api-key-env", help="the environment variable holding the key for --base-url")
     ap.add_argument("--max-steps", type=int, default=40)
+    ap.add_argument("--max-requests", type=int, metavar="N", help="send at most N model HTTP requests, including retries")
     ap.add_argument("--timeout", type=float, metavar="S", help="end the run after S seconds (status timeout)")
     ap.add_argument("--coords", default=None, choices=["norm1000", "pixels"],
                     help="default: pixels for Claude models, norm1000 (0-1000 grid) otherwise")
@@ -145,7 +146,10 @@ def run_main(argv) -> int:
     from legato.agent import agent_for, open_desktop
     import time
     from legato.harness import RunResult, _Limits
-    limits = _Limits(a.timeout)
+    try:
+        limits = _Limits(a.timeout, max_requests=a.max_requests)
+    except ValueError as e:
+        return fail(str(e))
     initial = RunResult(a.task)
     t_start = time.monotonic()
     if limits.hit(initial):
@@ -182,7 +186,7 @@ def run_main(argv) -> int:
         from legato.agent import ANSWER_NOTE
         # a desktop that fails mid-run comes back as status "error", with the usage so far
         res = agent.run(a.task + ANSWER_NOTE, env, max_steps=a.max_steps, on_step=show, timeout_s=limits.remaining(),
-                        raise_desktop_errors=False)
+                        raise_desktop_errors=False, max_requests=a.max_requests)
         if res.status == "timeout" and a.timeout is not None:
             res.error = f"the run's time limit ({a.timeout:g} s) ran out"
     except ValueError as e:

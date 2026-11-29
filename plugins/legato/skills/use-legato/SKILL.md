@@ -1,12 +1,15 @@
 ---
 name: use-legato
-description: Set up Legato or run a computer-use task with it (any OpenAI-compatible vision model; one app's window on a Mac in the background, this screen, a Docker desktop, any sandbox). Use when the user asks to set up Legato, or when a task needs clicks, typing and reading on a real GUI.
+description: Set up Legato or configure its model or desktop. Use for explicit requests about installing Legato or running its CLI or Python SDK.
 license: Apache-2.0
 ---
 
 # Use Legato
 
-**Not set up yet?** Follow https://legato.computer/setup.md. In short: `pip install legatolabs` (or
+**Connect Claude Code.** `legato setup --mcp claude` registers the desktop tools. Claude can drive them with its
+own model. For an ordinary GUI task on a connected desktop, use the desktop skill.
+
+**Set up a model for Legato.** Follow https://legato.computer/setup.md. In short: `pip install legatolabs` (or
 `uv tool install legatolabs`), then `legato setup --json` to see what is missing. A model key already in the
 environment is used; otherwise ask the user for one and pass it on stdin
 (`printf '%s' "$KEY" | legato setup --yes --provider openrouter --api-key -`). Never invent a key.

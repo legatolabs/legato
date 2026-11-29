@@ -6,12 +6,14 @@ comes back with a screenshot as soon as the screen stops changing, so your agent
 
 ```bash
 pip install legatolabs
-legato setup            # adds Legato to the coding agents it finds (Claude Code, Codex, Cursor, Claude Desktop)
+legato setup --mcp claude
 ```
 
-Or tell your agent *"Set up Legato for me: https://legato.computer/setup"*. Then start a new session and ask it to use
-its Legato desktop. This path works everywhere, Windows included: it needs only Python, and `legato setup --mcp cursor`
-(or `claude`, `codex`, `claude-desktop`) adds the server to one client.
+Start a new Claude Code session and ask, for example,
+*“Open the signup page and click through it to check the confirmation screen.”* Legato advertises the first tool
+for that GUI task. With a configured Legato model, Claude can delegate the whole task in one call. On a fresh
+install, Claude can open the desktop and drive it using its own model. The same setup command accepts `cursor`,
+`codex` or `claude-desktop`. Run `legato setup` to choose a model and desktop for delegation.
 
 By hand, the server is `legato mcp`, with the desktop `legato setup` saved (on a Mac, one app's window in the
 background; elsewhere the whole screen), or one you name:
@@ -27,6 +29,13 @@ codex mcp add legato -- legato mcp                                   # Codex: th
 - **In the background on your Mac:** your agent works in one app's window (`desktop_open(app="Safari", url=...)`,
   default your browser) without moving your pointer or taking the screen, so you keep working
   ([what it can and can't do](sandboxes.md#in-the-background-while-you-keep-working-macos)).
+- **Limit background access to specific apps.** Start the server with
+  `legato mcp --background --allow-app TextEdit --allow-app Safari`.
+  Each entry takes an installed app name or a bundle identifier such as `com.apple.Safari`. The server resolves
+  configured names at startup. Opening a desktop without an app uses the first entry, including when
+  `desktop_run_task` opens its own desktop. This server offers window actions and reading, and disables its shell.
+  The list controls which apps Legato targets. A permitted app can still access its files and accounts or open a
+  link in another app.
 - **A desktop container:** needs only Docker. The agent gets its own Linux desktop with a terminal and Firefox, and
   can't touch your screen. Apps on your machine are at `http://host.docker.internal:PORT` inside it.
 - **Your own screen:** macOS, Windows, or Linux on X11. The agent moves your real mouse and keyboard; move the mouse
@@ -54,16 +63,20 @@ codex mcp add legato -- legato mcp                                   # Codex: th
 | tool | what it does |
 |---|---|
 | `desktop_open(width, height, url=None, app=None)` | opens a desktop (your screen with `--local`, else a fresh sandbox); returns its id, size and first screenshot, and `{desktop_id, width, height, started, start_error}` as structured content. `width` and `height` size a new container or cloud desktop (default 1280x800); a real screen keeps its own size, which the result gives. With `url` or `app` it starts that first and returns once the window has drawn (`app` is an app name on macOS, a command on Linux and Windows); one that did not start is marked as a tool error (`isError`) with the reason in `start_error`, and the desktop is open all the same |
-| `desktop_act(desktop_id, action, x, y, text, keys, direction, amount, end_x, end_y)` | click, double_click, triple_click, right_click, type, key, scroll, drag or wait, in pixels of the latest screenshot; returns the settled screenshot and how long the screen took |
+| `desktop_act(desktop_id, action, x, y, text, keys, direction, amount, end_x, end_y, observation="screenshot")` | click, double_click, triple_click, right_click, type, key, scroll, drag or wait, in pixels of the latest screenshot; returns the settled screenshot and how long the screen took |
 | `desktop_screenshot(desktop_id)` | the current screen |
 | `desktop_read(desktop_id, max_chars=8000)` | the window's text without a screenshot, as an outline (`- heading "Counter"`, `- text "Count: 1"`, `- button "+1"`) of at most `max_chars` characters; in a browser, the page with its title and address. In the background on a Mac (the desktop's window, from its Accessibility tree) and on a Windows screen (the foreground window, from UI Automation). A custom desktop can implement `env.read(*, max_chars)` to return the text of its own target. Text waits use that reader too. An optional `env.wait_for_text_change(seconds)` can return early on a target-window notification and must return by the supplied timeout. Legato rereads the text after every wake |
 | `desktop_wait(desktop_id, text=None, timeout_s=10)` | with `text`: waits until the window's text contains it (where `desktop_read` works) and returns the lines that have it; without: waits until the screen differs from the last screenshot and holds still, on any desktop, and returns it. Text that never came is a tool error that says what the window read |
 | `desktop_shell(desktop_id, command, timeout_s=30)` | runs a shell command on the desktop's computer (the container, the sandbox, or yours with `--local` or `--background`, where it is not sandboxed); returns its output and exit code |
-| `desktop_run_task(task, desktop_id=None, model, provider, base_url, api_key_env, max_steps, timeout_s)` | hands a whole task to Legato's own agent, with the model `legato setup` saved unless you name one (see [Any model, your keys](#any-model-your-keys)), on a desktop from `desktop_open` or, with no `desktop_id`, on one it opens for the run and closes after; returns the run report and the final screen, and `{status, answer, seconds, steps, error, cost_usd}` as structured content to branch on (`cost_usd` where the provider reports it, as OpenRouter does, else null). A run that failed, timed out or errored is marked as a tool error (`isError`). `timeout_s` includes desktop startup. Opening a desktop or taking a screenshot can finish after the deadline |
+| `desktop_run_task(task, desktop_id=None, model, provider, base_url, api_key_env, max_steps, timeout_s, max_requests)` | hands a whole task to Legato's own agent, with the model `legato setup` saved unless you name one (see [Any model, your keys](#any-model-your-keys)), on a desktop from `desktop_open` or, with no `desktop_id`, on one it opens for the run and closes after; returns the run report and the final screen, and `{status, answer, seconds, steps, error, cost_usd}` as structured content to branch on (`cost_usd` where the provider reports it, as OpenRouter does, else null). A run that failed, timed out or errored is marked as a tool error (`isError`). `timeout_s` includes desktop startup. Opening a desktop or taking a screenshot can finish after the deadline. The caller can set `max_requests` to cap model HTTP requests, including retries, for this invocation |
 | `desktop_close(desktop_id)` | stops the desktop (a container or sandbox is deleted; in the background, the browser window the desktop opened is closed, a new document stays open, and the app stays open). A normal server exit releases any desktops it still owns |
 
 - **`desktop_act` lets your agent drive.** Use it when your agent's own model (for example Claude in Claude Code) does
-  the computer use.
+  the computer use. Request `observation="text"` when you need to verify a field value or a message. The action
+  still waits for the screen to settle. A successful read returns the window outline in the same reply, omitting the image.
+  On Windows this action allows five seconds for its PowerShell read. If the reader is unavailable or returns
+  no text, the reply includes the settled screenshot. Choose
+  `observation="screenshot"` for canvases, drag targets and layout. Recordings retain the action's screenshot.
 - **Screenshots are JPEG** (quality 85), the same pixels in about a fifth of the bytes, as the harness sends them.
   `legato mcp --image-format png` sends lossless PNG.
 - **On your own Mac, with other apps open:** `legato mcp --local --wait-scope app` waits on the front app's windows
@@ -88,7 +101,8 @@ codex mcp add legato -- legato mcp                                   # Codex: th
   actions, under `DIR/<desktop_id>/`, including each step of a `desktop_run_task`.
 - **`desktop_shell` skips the screen** for what a command does faster: starting apps, reading files, checking results.
 - **`desktop_run_task` delegates.** Use it to offload a whole GUI task to a cheaper open model while your agent keeps
-  working.
+  working. Start the server with `legato mcp --max-requests-per-task N` to limit each delegated task to N model
+  HTTP attempts. A caller can lower that ceiling for one invocation. Each new invocation starts a fresh allowance.
 
 ## Any model, your keys
 

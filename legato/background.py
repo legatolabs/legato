@@ -86,7 +86,7 @@ FILE_ITEMS = re.compile(r"(save|duplicate|export|print|revert|rename|move to)\b"
 WINDOW_BUTTONS = {"AXCloseButton": "close", "AXMinimizeButton": "minimize", "AXZoomButton": "zoom",
                   "AXFullScreenButton": "full screen"}
 # read(): the attributes of each element, short role names, and containers that get no line of their own
-READ_ATTRS = ["AXRole", "AXTitle", "AXValue", "AXDescription", "AXPlaceholderValue", "AXEnabled", "AXFocused",
+READ_ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXValue", "AXDescription", "AXPlaceholderValue", "AXEnabled", "AXFocused",
               "AXSelected", "AXChildren"]
 ROLE_NAMES = {"AXStaticText": "text", "AXTextField": "textbox", "AXTextArea": "textbox",
               "AXSecureTextField": "password", "AXWebArea": "page", "AXPopUpButton": "popup", "AXCheckBox": "checkbox",
@@ -332,6 +332,18 @@ def _pump(seconds: float) -> None:
     NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(seconds))
 
 
+BUNDLE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9-]+)+")
+
+
+def bundle_id_for_name(name: str) -> str | None:
+    """Resolve an installed application name without launching it."""
+    from AppKit import NSWorkspace
+    from Foundation import NSBundle
+    path = NSWorkspace.sharedWorkspace().fullPathForApplication_(name)
+    bundle = NSBundle.bundleWithPath_(path) if path else None
+    return bundle.bundleIdentifier() if bundle else None
+
+
 class MacApp:
     """The few macOS calls background mode needs, for one app. Tests swap in a fake with the same methods.
 
@@ -355,9 +367,10 @@ class MacApp:
 
     # ------------------------------------------------------------ the app and its window
     def _find(self) -> int | None:
-        for a in self.ws.runningApplications():
-            if self.name in (a.localizedName(), a.bundleIdentifier()):
-                return int(a.processIdentifier())
+        if self.flag == "-a":
+            for a in self.ws.runningApplications():
+                if self.name in (a.localizedName(), a.bundleIdentifier()):
+                    return int(a.processIdentifier())
         # NSWorkspace's list is refreshed only by the main run loop, so in a long-lived process (the MCP server runs
         # tools on worker threads) it can miss an app opened after the first look. Asking by bundle id is always fresh.
         if bid := self._bundle_id():
@@ -370,10 +383,7 @@ class MacApp:
         if self.flag == "-b":
             return self.name
         if not hasattr(self, "_bid"):
-            from Foundation import NSBundle
-            path = self.ws.fullPathForApplication_(self.name)
-            bundle = NSBundle.bundleWithPath_(path) if path else None
-            self._bid = bundle.bundleIdentifier() if bundle is not None else None
+            self._bid = bundle_id_for_name(self.name)
         return self._bid
 
     def _launch(self, wait_s: float) -> int:
@@ -917,7 +927,9 @@ class BackgroundEnv(LocalEnv):
             kids = list(a.get("AXChildren") or [])
             label = _str(a.get("AXTitle")) or _str(a.get("AXDescription"))
             value = a.get("AXValue")
-            if role == "AXStaticText":
+            if role == "AXSecureTextField" or a.get("AXSubrole") == "AXSecureTextField":
+                role, value, kids = "AXSecureTextField", None, []
+            elif role == "AXStaticText":
                 label, value = _str(value) or label, None
                 if not label or label in (above, last):
                     continue                      # empty, or the text of what holds it or of the line before
@@ -967,7 +979,9 @@ class BackgroundEnv(LocalEnv):
         name = ROLE_NAMES.get(role) or (role[2:].lower() if role.startswith("AX") else role.lower()) or "element"
         out = f"- {name}" + (f" {_quote(label)}" if label else "")
         states = []
-        if role in TEXT_ROLES:
+        if role == "AXSecureTextField":
+            pass                                  # a password contributes only its label and state
+        elif role in TEXT_ROLES:
             out += f": {_quote(_str(value))}"
             if not _str(value) and _str(a.get("AXPlaceholderValue")):
                 states.append(f"placeholder {_quote(_str(a.get('AXPlaceholderValue')))}")
@@ -985,7 +999,7 @@ class BackgroundEnv(LocalEnv):
             states.append("disabled")
         if a.get("AXSelected") is True:
             states.append("selected")
-        if not kids and not states and out == f"- {name}":
+        if role != "AXSecureTextField" and not kids and not states and out == f"- {name}":
             return None
         return out + (f" [{', '.join(states)}]" if states else "")
 

@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from legato.actions import Action
-from legato.settle import LOCAL_RULES, Waiter, _ScreenSample, rule_kind
+from legato.settle import LOCAL_RULES, Waiter, _ScreenSample, digest, rule_kind
 from legato.tools import wrap_command
 
 class DesktopError(RuntimeError):
@@ -271,8 +271,13 @@ class Env:
                  step: Callable[[Action], dict] | None = None, fixed_wait_s: float | None = None):
         self._shot, self._execute, self._step = screenshot, execute, step
         self.fixed_wait_s = fixed_wait_s
-        self.waiter = Waiter(screenshot)
+        self.waiter = Waiter(self._screen_sample)
         self.last: dict = {}
+
+    def _screen_sample(self) -> _ScreenSample:
+        """Keep the full frame alongside its settle key so act can return the frame it just waited for."""
+        frame = self._shot()
+        return _ScreenSample(frame, digest(frame))
 
     def observe(self) -> Obs:
         t = time.monotonic()
@@ -300,7 +305,8 @@ class Env:
             timing["act_s"] = time.monotonic() - t
             t = time.monotonic()
             sample = self.waiter.settle(rule_kind(action.type))
-            if isinstance(sample, _ScreenSample):
+            # A custom observe() may crop or redact the captured frame before returning it.
+            if isinstance(sample, _ScreenSample) and getattr(self.observe, "__func__", None) is Env.observe:
                 self._pending_png = sample.png
             timing["settle_s"] = time.monotonic() - t
             if self.waiter.background and self.waiter.last:

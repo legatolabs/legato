@@ -197,7 +197,7 @@ def plan_tool(max_steps: int, progress: bool = False, actions: list[str] | None 
         "name": "plan", "description": "Run steps in order: screen actions, click_text, shell, wait_for, then done.",
         "parameters": {"type": "object", "required": ["steps"], "properties": {
             "steps": {"type": "array", "items": step, "maxItems": max_steps}}}}}
-    if actions and len(actions) < len(STEP_ACTIONS):      # only what can run here is offered
+    if actions and not set(STEP_ACTIONS).issubset(actions):      # only what can run here is offered
         gone = {"shell": ("command",), "applescript": ("script", "check"), "wait_for": ("timeout_s",),
                 "click_text": ("double", "right")}
         for name, keys in gone.items():

@@ -161,6 +161,62 @@ def test_replan_drops_the_rest_of_the_turn_and_tells_the_model(tmp_path):
     assert rec["turns"][0]["actions"] == ["click (1, 1)", "paused before: click (2, 2)"]
 
 
+@pytest.mark.parametrize("reply,expected", [({"replan": "The person resumed."}, "done"),
+                                            ({"stop": "The person stopped."}, "stopped"),
+                                            ({"error": "unknown request"}, "stopped")])
+def test_auth_handoff_waits_without_acting_or_observing_and_replans(server, tmp_path, reply, expected):
+    env_actions, frames = [], []
+    waiting, release = threading.Event(), threading.Event()
+
+    def respond(method, params):
+        assert method == "auth_handoff" and not params
+        waiting.set()
+        assert release.wait(5)
+        return reply
+
+    def capture():
+        frames.append(len(frames))
+        return png((0, 255, 0) if release.is_set() else (255, 0, 0))
+
+    mixed = [{"action": "key", "keys": "Tab"}, {"action": "auth_handoff"},
+             {"action": "type", "text": "stale"}, {"action": "done"}]
+    server["script"] = [{"tool_calls": [{"type": "function", "function": {
+        "name": "plan", "arguments": json.dumps({"steps": mixed})}}]}, {"content": '{"action": "done"}'}]
+    run = Run(FakeLink(respond), {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
+              env_factory=lambda run: Env(capture, execute=env_actions.append, fixed_wait_s=0))
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        assert waiting.wait(5)
+        assert len(frames) == 2 and len(server["bodies"]) == 1
+        assert [a.type for a in env_actions] == ["key"]
+        schema = server["bodies"][0]["tools"][0]["function"]["parameters"]
+        assert "auth_handoff" in schema["properties"]["steps"]["items"]["properties"]["action"]["enum"]
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive() and run.record["status"] == expected
+    assert [a.type for a in env_actions] == ["key"]
+    assert run.record["turns"][0]["actions"] == [env_actions[0].describe(), "authentication handoff"]
+    if expected == "done":
+        assert len(frames) == 3 and len(server["bodies"]) == 2
+        turns = server["bodies"][1]["messages"]
+        assert "person returned control" in str(turns[-1])
+        assert turns[-1]["content"][-1]["image_url"] != turns[1]["content"][-1]["image_url"]
+    else:
+        assert len(frames) == 2 and len(server["bodies"]) == 1
+
+
+def test_text_handoff_after_a_silent_turn_still_rechecks_the_new_screen(server, tmp_path):
+    server["script"] = [{"content": "Checking."}, {"content": '{"action":"auth_handoff"}'},
+                        {"content": '{"action":"fail","text":"Verification was cancelled"}'}]
+    link = FakeLink(lambda method, params: {"replan": "The person resumed."})
+    rec = Run(link, {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
+              env_factory=lambda run: ScriptEnv())()
+    assert rec["status"] == "failed" and len(server["bodies"]) == 3
+    assert rec["turns"][1]["actions"] == ["authentication handoff"]
+
+
 def test_a_denied_action_is_reported_and_the_run_goes_on(tmp_path):
     def fx(a):
         raise safety.Denied("click Send")
@@ -292,6 +348,29 @@ def test_link_answers_requests_and_releases_them_when_the_app_goes(tmp_path):
     link.close()
     t.join(2)
     assert got["stop"] == "the Legato app closed"
+
+
+def test_stop_command_alone_releases_a_handoff_and_the_next_run_can_start(server, tmp_path):
+    out = io.StringIO()
+    link = Link(out=out)
+    engine = Engine(link, env_factory=lambda run: ScriptEnv())
+    server["script"] = [{"content": '{"action":"auth_handoff"}'}, {"content": '{"action":"done"}'}]
+    msg = {"type": "run", "model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)}
+    engine.handle({**msg, "id": "first"})
+    try:
+        for _ in range(200):
+            if '"method":"auth_handoff"' in out.getvalue():
+                break
+            threading.Event().wait(0.01)
+        assert '"method":"auth_handoff"' in out.getvalue()
+        engine.handle({"type": "stop"})
+        engine.thread.join(3)
+        assert engine.run.record["status"] == "stopped" and not engine.thread.is_alive()
+        engine.handle({**msg, "id": "second"})
+        engine.thread.join(3)
+        assert engine.run.record["status"] == "done" and not link.stopping
+    finally:
+        link.close()
 
 
 def test_engine_says_ready_and_refuses_a_second_run(tmp_path):

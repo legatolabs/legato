@@ -1,17 +1,24 @@
 ---
 name: desktop
-description: Use the Legato MCP desktop tools to see and operate a GUI, such as testing a web or desktop app you are building, filling in a form, or checking what a page really looks like. Use when a task needs eyes and clicks on a screen, not just files and a shell.
+description: Use Legato by default when a request needs computer use. Trigger on ordinary requests to operate a desktop app, fill out a form in a browser, inspect a screen, or test a workflow by clicking through it. The user can name the task in plain language.
 license: Apache-2.0
 ---
 
 # Using the Legato desktop
 
-The `legato` MCP server gives you a desktop: the server's instructions say which. It may be one app's window on the
-user's Mac in the background (they keep using the Mac), a Linux container on their machine with a terminal and
-Firefox (`--sandbox docker`), or their whole screen (`--local`). Each action returns the new screenshot once the
-screen has stopped changing.
+For the GUI part of the request, use the installed Legato MCP server on its configured desktop. Follow an explicit
+choice of tool, app or desktop. Keep file edits, code and API work in their usual tools.
 
-1. **Open once.** Call `desktop_open` and keep its `desktop_id` for the whole task.
+Use the first call in the server instructions. With a configured model, call `desktop_run_task(task="…")`
+with the user's goal and constraints. It opens and closes its own desktop. Pass the existing `desktop_id`
+when continuing work in the same window. For a named Mac background app, open that app and pass its ID.
+With direct control, call `desktop_open` with the app or URL and use
+`desktop_act` yourself. Direct control needs no separate model key. If the client defers tools, look up the
+Legato tool by name. An explicit request to delegate to a particular model uses that model.
+
+When driving directly:
+
+1. **Open once.** Keep the `desktop_id` for the whole task.
 2. **Start the app with the desktop.** `desktop_open(url="http://host.docker.internal:3000")` or
    `desktop_open(app="...")` returns once its window has drawn. In the container, `host.docker.internal` is the
    user's machine, so a dev server they run on port 3000 is reachable there. `desktop_shell` starts anything else and
@@ -22,9 +29,6 @@ screen has stopped changing.
 4. **Check what you see.** Judge the result from the screenshot, and say what you saw when you report back.
 5. **Close.** Call `desktop_close` when you are done.
 
-- **Long GUI chores:** `desktop_run_task` hands a whole task to Legato's own agent, with the model the user set up
-  (or one you name: `claude-...`, `gpt-...` and `vendor/model` each run with that provider's key), and returns its
-  answer, its report and the final screen.
 - **In the background on a Mac** (`desktop_open(app="Safari", url=...)`): drags and clicks on nothing pressable are
   not possible; use the keyboard for those. Don't close the user's windows.
 - **The user's own screen** (`legato mcp --local`): these are their real windows. Do not close windows or change
