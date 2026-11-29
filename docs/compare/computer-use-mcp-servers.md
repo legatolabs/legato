@@ -5,7 +5,7 @@ the desktop runs and how they see the screen. Checked against each project's own
 
 | project | the desktop | sees the screen through | after an action | own model loop | license |
 |---|---|---|---|---|---|
-| [Legato](https://github.com/legatolabs/legato) | a Docker container on your machine, your own screen (macOS, Windows, Linux), any Linux sandbox you can run a command in, or E2B | screenshots and pixel coordinates | returns once the screen stops changing, with the screenshot | yes: `desktop_run_task` hands a task to any OpenAI-compatible model | Apache-2.0 |
+| [Legato](https://github.com/legatolabs/legato) | a Mac background window, your own screen, a Docker container, a Linux sandbox, or E2B | screenshots and pixel coordinates, plus accessible text on supported desktops | returns a settled screenshot or, on request, the window's text when available | whole-task delegation to the configured vision model | Apache-2.0 |
 | [Claude Code computer use](https://code.claude.com/docs/en/computer-use) | your own screen (CLI: macOS) | screenshots | not stated | no | proprietary; Pro, Max or Ultra plan |
 | [Cua Driver](https://github.com/trycua/cua) | your own computer, in the background (macOS, Windows, Linux) | accessibility tree and screenshots | waits up to 300 ms for a new window, menu or dialog | no | MIT |
 | [Hybrid Computer Use (Microsoft Research)](https://github.com/microsoft/Hybrid-Computer-Use) | an already-running desktop (Linux, macOS, Windows), one desktop per server process | accessibility tree (AT-SPI2, AX, UI Automation) and screenshots | `AX` runs up to 64 actions with waits and returns a diff of the tree | no | MIT |
@@ -25,9 +25,7 @@ the desktop runs and how they see the screen. Checked against each project's own
   For VMs or your own cloud account, also look at Cua's `cua mcp`.
 - **Test the app you are building:** Legato's container reaches your dev server at `host.docker.internal`
   ([guide](../guides/coding-agent-computer.md)).
-- **Work in your real Mac or Windows apps without taking over your pointer:** Cua Driver, munim, Open Computer Use
-  or Peekaboo. They act through the accessibility tree and send input in the background. Legato's `--local` mode moves
-  your real mouse.
+- **Keep using your Mac.** Legato's background mode works in a [single app window](../sandboxes.md#in-the-background-while-you-keep-working-macos) while your pointer stays free. Cua Driver, munim, Open Computer Use and Peekaboo also offer background control. On Windows, Legato's local desktop uses your real mouse.
 - **Accessibility-tree control on Linux as well as macOS and Windows:** Hybrid Computer Use.
 - **Native Windows automation:** Windows-MCP or Terminator.
 - **Hand a long GUI task to a cheaper model,** or measure agents: Legato (`desktop_run_task`,
@@ -35,5 +33,4 @@ the desktop runs and how they see the screen. Checked against each project's own
 - **No install, on a Claude plan, on a Mac:** Claude Code's built-in computer use. On Linux, a Team plan, Bedrock, in
   `claude -p` or in parallel sessions, it isn't available; Legato is ([guide](../guides/claude-code-computer-use-anywhere.md)).
 
-Legato works from screenshots and pixel coordinates, the way vision-language models are trained to act. That works on
-any app, including ones with a poor accessibility tree, but it gives the model no element IDs.
+Legato uses pixel coordinates for clicks and drags. A Mac background window or Windows foreground window also exposes accessible text through `desktop_read`. A custom desktop can supply a reader. [MCP tool reference](../mcp.md#tool-reference).
