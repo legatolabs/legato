@@ -1486,3 +1486,17 @@ def test_mixed_controls_stop_label_probes_at_the_first_control():
     outline = desktop.read()
     assert all(s in outline for s in ("Selected", "First", "Second"))
     assert control in probed and not any(child in probed for child in row.children[1:])
+
+
+def test_read_control_centers_use_the_owned_window_and_omit_disabled_or_off_window():
+    e, m = env()
+    win, page, _ = _page(m)
+    window = e.window()
+    for name, offset, enabled in [("Apply", (18, 24), True), ("Outside", (-80, 5), True), ("Disabled", (5, 5), False)]:
+        item = El("AXButton", page, actions=["AXPress"], title=name,
+                  frame=(window["x"] + offset[0], window["y"] + offset[1], 30, 20))
+        item.extra = {"AXEnabled": enabled}
+    assert "[center" not in e.read()
+    lines = e.read(include_points=True).splitlines()
+    assert '- button "Apply" [center x=33, y=34]' in lines
+    assert all("center" not in line for line in lines if '"Outside"' in line or '"Disabled"' in line)

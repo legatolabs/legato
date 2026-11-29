@@ -860,12 +860,12 @@ class BackgroundEnv(LocalEnv):
         h.update(repr((w["id"], w["x"], w["y"], w["w"], w["h"])).encode())
         return _ScreenSample(png, h.hexdigest())
 
-    def read(self, max_chars: int = 8000) -> str:
+    def read(self, max_chars: int = 8000, *, include_points: bool = False) -> str:
         """The window's text from its Accessibility tree: one line per element that says something, indented under
         what holds it, such as `- button "+1"` or `- text "Count: 1"`, with states in brackets ([focused],
         [disabled], [checked], [selected]). In a browser, the page only (its title and address first, the browser's
         own toolbar left out). At most `max_chars` characters, the note saying it was cut included."""
-        self.window()
+        window = self.window()
         win = self._ax_window()
         if win is None:
             raise DesktopError(f"{self.app}'s window has no Accessibility tree to read")
@@ -876,7 +876,7 @@ class BackgroundEnv(LocalEnv):
         head = f"{'page' if page is not None else 'window'} {_quote(title)}"
         if page is not None and (url := _url(a.get("AXURL"))):
             head += f" {url}"
-        return self._outline(root, head, max(1, int(max_chars)))
+        return self._outline(root, head, max(1, int(max_chars)), window=window if include_points else None)
 
     def _attrs(self, el: Any, names: list[str]) -> dict:
         if hasattr(self.m, "attrs"):
@@ -895,7 +895,8 @@ class BackgroundEnv(LocalEnv):
             todo.extend(a.get("AXChildren") or [])
         return None
 
-    def _outline(self, root: Any, head: str, max_chars: int, max_nodes: int = 6000, max_s: float = 8.0) -> str:
+    def _outline(self, root: Any, head: str, max_chars: int, max_nodes: int = 6000, max_s: float = 8.0,
+                 *, window: dict | None = None) -> str:
         lines, size, seen, cut, last = [head], len(head), 0, "", ""
         note = f"[cut at {max_chars} characters: ask for more with max_chars]"
         if len(note) * 3 > max_chars:
@@ -934,6 +935,14 @@ class BackgroundEnv(LocalEnv):
             if line is None:                      # an element that says nothing: its children take its place
                 todo.extend((k, depth, above) for k in reversed(kids))
                 continue
+            if window and role in ("AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
+                                   "AXTextField", "AXTextArea") and a.get("AXEnabled") is not False:
+                frame = self.m.frame(node)
+                if frame and frame[2] > 0 and frame[3] > 0:
+                    x = round(frame[0] + frame[2] / 2 - window["x"])
+                    y = round(frame[1] + frame[3] / 2 - window["y"])
+                    if 0 <= x < window["w"] and 0 <= y < window["h"]:
+                        line += f" [center x={x}, y={y}]"
             line = "  " * depth + line
             if size + len(line) + 1 + len(note) + 1 > max_chars:
                 cut = note
