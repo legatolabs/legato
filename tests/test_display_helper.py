@@ -146,6 +146,21 @@ def test_killing_one_of_two_clients_frees_its_display_and_leaves_the_others_alon
     assert rig.counts() == {"created": 2, "removed": 0, "connected": 2, "in_use": 2}
 
 
+def test_a_seat_with_two_windows_holds_one_lease_and_its_display_stays_for_the_next_process(rig):
+    a = rig.client()
+    first = a.ask("seat")
+    assert first["windows"] == [1, 2] and first["at"] == [16, 644] and first["typed"] == 2 and first["in_active"]
+    assert rig.counts() == {"created": 1, "removed": 0, "connected": 1, "in_use": 1}
+    a.kill()                                                               # with both windows open
+    rig.until(lambda: rig.counts()["in_use"] == 0)
+    b = rig.client()
+    second = b.ask("seat")
+    assert second["display"] == first["display"] and second["in_active"]
+    assert rig.counts() == {"created": 1, "removed": 0, "connected": 1, "in_use": 1}
+    assert b.ask("seat")["display"] != first["display"]                    # a second seat at once: its own display
+    assert rig.counts() == {"created": 2, "removed": 0, "connected": 2, "in_use": 2}
+
+
 def test_a_release_that_comes_late_does_not_free_the_next_clients_display(rig):
     a, b = rig.client(), rig.client()
     old = a.ask("claim")

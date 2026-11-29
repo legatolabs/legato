@@ -80,7 +80,8 @@ def desktop_kind(env: Env | None) -> str:
         return "other"
     from legato.local import LocalEnv
     if not isinstance(env, LocalEnv):
-        return "other"
+        from legato.virtual_display import Seat
+        return "mac-background" if isinstance(env, Seat) else "other"    # a seat's windows are background windows
     from legato.background import BackgroundEnv
     if isinstance(env, BackgroundEnv):
         return "mac-background"

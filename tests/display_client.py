@@ -77,6 +77,13 @@ def client(folder):
             del typed[:]
             env.act(Action("type", text="hi"))
             return {"typed": len(typed), "own_window": all(win is env.m.target for win in typed)}
+        if what == "seat":                   # several windows on one leased display, and keys to the active one
+            seat = vd.Seat(fixed_wait_s=0, confirm=None)
+            numbers = [seat.open("Safari") for _ in range(2)]
+            del typed[:]
+            seat.act(Action("type", text="hi"))
+            return {"display": seat.display.id, "windows": numbers, "at": [v["x"] for v in seat.layout()],
+                    "typed": len(typed), "in_active": all(w is seat.windows[seat.active].m.target for w in typed)}
         if what == "close":
             envs[m["i"]].close()
             return {}

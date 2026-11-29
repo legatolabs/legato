@@ -48,9 +48,11 @@ def fake_app(state):
                 return self.active()
             return state.attr(el, name)
 
-        def position(self, el, bounds):
+        def position(self, el, frame):
             w = state.wins[state.app.extra["AXWindows"].index(el)]
-            w["x"], w["y"] = bounds[0] + 16, bounds[1] + 40
+            w["x"], w["y"] = frame[0], frame[1]
+            if getattr(state, "resizable", False):               # most fakes keep their size, like a fixed-size window
+                w["w"], w["h"] = frame[2], frame[3]
             el.frame = w["x"], w["y"], w["w"], w["h"]
 
         def set(self, el, name, value):

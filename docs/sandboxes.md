@@ -192,6 +192,12 @@ shares, so they also stay connected when an MCP server or `legato run` ends, or 
 `python -m legato.display_helper status` lists them. The helper exits once it has no display and no client. Set
 `LEGATO_DISPLAY_HELPER=0` to run without it: each process then has its own displays, which go when it ends.
 
+For several app windows on one display, start `legato mcp --seat`. Each desktop is then a display of its own:
+`desktop_open(app="Safari")` opens the first window, `desktop_open_window(desktop_id, app="TextEdit")` adds one
+beside it, and `desktop_close_window` closes one. The screenshot is the whole display. A click goes to the window
+under it, and typed text and keys go to the window clicked or opened last, which is outlined. From Python, use
+`legato.virtual_display.Seat`. This has been checked with fake apps and displays only, not yet on a real display.
+
 From the CLI, use `legato run --virtual-display Safari "your task"`. From Python, use
 `legato.run("your task", desktop="virtual-display", app="Safari")`.
 Grant Accessibility and Screen Recording to the host running Legato in System Settings → Privacy & Security.

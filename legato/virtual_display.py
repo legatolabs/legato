@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import io
 import os
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -12,7 +15,7 @@ from legato import safety
 from legato.actions import Action
 from legato.background import BackgroundEnv, MacApp, _pump, _windows_dir, other_browser
 from legato.display_helper import LeaseLost, _Pool, _Shared
-from legato.env import DesktopError, DesktopStartError, Obs
+from legato.env import DesktopError, DesktopStartError, Env, Obs
 
 
 @contextlib.contextmanager
@@ -185,26 +188,35 @@ class _VirtualMacApp(MacApp):
             # none main when asked (see VirtualDisplayEnv._focus_own). Making the window key again prevents that.
             self.server.make_key(wid)
 
-    def position(self, window: Any, bounds: tuple[float, float, float, float]) -> None:
-        x, y, width, height = bounds
+    def position(self, window: Any, frame: tuple[float, float, float, float]) -> None:
+        """Move `window` to `frame` (x, y, width, height in screen points). A window that keeps its own size is
+        only moved."""
+        x, y, width, height = frame
         a = self.AS
-        size = a.AXValueCreate(a.kAXValueCGSizeType, (width - 32, height - 64))
-        position = a.AXValueCreate(a.kAXValueCGPointType, (x + 16, y + 40))
+        size = a.AXValueCreate(a.kAXValueCGSizeType, (width, height))
+        position = a.AXValueCreate(a.kAXValueCGPointType, (x, y))
         self.set(window, "AXSize", size)  # Fixed-size windows can still fit.
         if not self.set(window, "AXPosition", position):
-            raise DesktopStartError("The app refused to move its new window to the virtual display")
+            raise DesktopStartError("The app refused to move its window on the virtual display")
+
+
+def _usable(width: float, height: float) -> tuple[float, float, float, float]:
+    """The part of a display its windows go in, from the display's top left: clear of the menu bar and the edges."""
+    return (16.0, 40.0, width - 32.0, height - 64.0)
 
 
 class VirtualDisplayEnv(BackgroundEnv):
     """One new app window on an extended macOS display, using the app's existing login. The display is leased from
     the display helper (legato.display_helper): one kept from an earlier desktop, of this process or another, when
     one is free, else a new one. `close` closes the window and leaves the display connected for the next desktop
-    (`release_displays` disconnects them)."""
+    (`release_displays` disconnects them). For several windows on one display, see `Seat`.
+
+    `on` is a `Seat`'s: (the display it leased, the part of it this window takes). The lease stays the seat's."""
     shell = None
 
     def __init__(self, app: str, width: int = 1280, height: int = 800, *,
                  confirm: safety.Confirm | str | None = "auto", fixed_wait_s: float | None = None,
-                 launch_s: float = 30.0):
+                 launch_s: float = 30.0, on: tuple[Any, tuple[float, float, float, float]] | None = None):
         if sys.platform != "darwin":
             raise DesktopStartError("Virtual displays require a logged-in macOS session")
         if width < 320 or height < 240:
@@ -220,35 +232,52 @@ class VirtualDisplayEnv(BackgroundEnv):
                 _pump(0.1)
             if mac.active():
                 raise DesktopStartError(f"Switch to a different app before giving {app} to an agent")
-            self.display, self._hold = _POOL.claim(width, height)
+            self._closed = False
+            if on is None:
+                self.display, self._hold = _POOL.claim(width, height)
+                self.area = _usable(width, height)
+            else:                                 # a seat's display: the lease is the seat's to give up
+                (self.display, self.area), self._hold = on, None
             try:
                 super().__init__(app, mac=mac, confirm=confirm, fixed_wait_s=fixed_wait_s)
                 if self.kind == "attached" or len(self.own) != 1:
                     raise DesktopStartError(f"{app} did not create a new agent window")
                 self.wid = self.own[0]
                 mac.target = self._ax[self.wid]
-                bounds = self.display.bounds()
-                if bounds is None:
-                    raise DesktopStartError("The virtual display disconnected")
-                mac.position(mac.target, bounds)
-                end = time.monotonic() + 2
-                while True:
-                    try:
-                        self.window()
-                        break
-                    except DesktopError:
-                        if time.monotonic() >= end:
-                            raise DesktopStartError("The new window did not fit on its virtual display") from None
-                        _pump(0.05)
+                self._place(self.area, DesktopStartError)
             except BaseException:
                 claim, self._hold = self._hold, None
+                self._closed = True
                 try:
                     if hasattr(self, "opened"):
                         super().close()
                 finally:
-                    with contextlib.suppress(LeaseLost):
-                        _POOL.release(self.display, claim)
+                    if claim is not None:
+                        with contextlib.suppress(LeaseLost):
+                            _POOL.release(self.display, claim)
                 raise
+
+    def _place(self, area: tuple[float, float, float, float], error: type[DesktopError] = DesktopError) -> None:
+        bounds = self.display.bounds()
+        if bounds is None:
+            raise error("The virtual display disconnected")
+        self.area = area
+        self.m.position(self.m.target, (bounds[0] + area[0], bounds[1] + area[1], area[2], area[3]))
+        end = time.monotonic() + 2
+        while True:
+            try:
+                self.window()
+                return
+            except DesktopError:
+                if time.monotonic() >= end:
+                    raise error("The new window did not fit on its virtual display") from None
+                _pump(0.05)
+
+    def place(self, area: tuple[float, float, float, float]) -> None:
+        """Move and size its window to `area` of its display: (x, y, width, height) in points from the display's
+        top left. Returns once the window is there."""
+        with _app_input(self.m.pid):
+            self._place(area)
 
     def window(self) -> dict:
         # macOS keeps extended displays edge-adjacent, so opening or closing another agent's display renumbers the
@@ -378,11 +407,265 @@ class VirtualDisplayEnv(BackgroundEnv):
 
     def close(self) -> None:
         with _app_input(self.m.pid):
-            claim, self._hold = self._hold, None
-            if claim is None:                     # closed already: the display may be another desktop's by now
+            if self._closed:                      # closed already: the display may be another desktop's by now
                 return
+            self._closed = True
+            claim, self._hold = self._hold, None
             try:
                 super().close()
             finally:
+                if claim is not None:             # its own lease; a seat's window leaves the seat's alone
+                    with contextlib.suppress(LeaseLost):      # the helper went, and the display with it
+                        _POOL.release(self.display, claim)
+
+
+class Seat(Env):
+    """A desktop of its own for one agent: one virtual display with several app windows on it, in this Mac's login.
+
+    `open(app, url=None)` puts a new window of an app on the display, beside the ones already there; the windows
+    share the display's width in columns, in the order they were opened. `observe()` is one screenshot of the whole
+    display. `act()` takes coordinates in pixels of that screenshot: a click, drag or scroll goes to the window under
+    its point, and typed text and keys go to the active window, the one clicked or opened last (outlined in the
+    screenshot). Each window is worked as a `VirtualDisplayEnv` works its one window, so the same limits hold: the
+    person's app stays in front, and input to a window pauses while its app is in front. A window that will not
+    shrink to its column overlaps its neighbour; the active one is then on top, and gets the clicks there.
+
+    The display is leased from the display helper when the seat is made. `close()` closes the seat's windows and
+    leaves the display connected for the next desktop (`release_displays` disconnects it)."""
+    shell = None
+    GAP = 8                                   # points between two windows
+    NARROWEST = 300                           # points: no column is made narrower than this
+    BACKGROUND, OUTLINE = (38, 38, 42), (10, 132, 255)
+
+    def __init__(self, width: int = 1280, height: int = 800, *, confirm: safety.Confirm | str | None = "auto",
+                 fixed_wait_s: float | None = None, launch_s: float = 30.0):
+        if sys.platform != "darwin":
+            raise DesktopStartError("Virtual displays require a logged-in macOS session")
+        if width < 320 or height < 240:
+            raise DesktopStartError("The virtual display must be at least 320 by 240 pixels")
+        self.confirm = safety.default_confirm() if confirm == "auto" else confirm
+        self.launch_s = launch_s
+        self.wh = (int(width), int(height))
+        self.windows: dict[int, VirtualDisplayEnv] = {}      # by the number `open` gave each, which it keeps
+        self.order: list[int] = []            # back to front; the last is the active window
+        self._count = 0
+        self._lock = threading.RLock()
+        self._hold: Any = None                # the lease on its display; None once the seat is closed
+        Env.__init__(self, self._png, None, fixed_wait_s=fixed_wait_s)
+        self.display, self._hold = _POOL.claim(*self.wh)
+
+    @property
+    def active(self) -> int | None:
+        """The number of the window that typed text and keys go to, or None when the seat has no window."""
+        return self.order[-1] if self.order else None
+
+    # ------------------------------------------------------------ its windows
+    def open(self, app: str, url: str | None = None) -> int:
+        """Open a new window of `app` on this seat's display, with `url` loaded in it when given (Safari), and make
+        it the active window. The windows already there are made narrower first. Returns the window's number.
+        Raises DesktopStartError, and leaves the seat as it was, when the app gives no new window or there is no
+        room for one more."""
+        with self._lock:
+            self._open()
+            columns = self._columns(len(self.windows) + 1)
+            env = None
+            try:
+                for n, area in zip(self.windows, columns):
+                    self.windows[n].place(area)
+                env = VirtualDisplayEnv(app, *self.wh, confirm=self.confirm, fixed_wait_s=self.fixed_wait_s,
+                                        launch_s=self.launch_s, on=(self.display, columns[-1]))
+                if url:
+                    env.open_url(url)
+            except BaseException:
+                try:
+                    if env is not None:
+                        env.close()
+                finally:
+                    self._tile()
+                raise
+            self._count += 1
+            self.windows[self._count] = env
+            self.order.append(self._count)
+            return self._count
+
+    def close_window(self, number: int) -> None:
+        """Close window `number` (a browser window closes; a document stays open in its app, off this seat) and
+        give its room to the others."""
+        with self._lock:
+            self._open()
+            env = self._window(number)
+            del self.windows[number]
+            self.order.remove(number)
+            try:
+                env.close()
+            finally:
+                self._tile()
+
+    def layout(self) -> list[dict]:
+        """Where each window is in the screenshot: {"window", "app", "x", "y", "width", "height", "active"}, in
+        the order they were opened."""
+        with self._lock:
+            self._open()
+            bx, by = self._origin()
+            out = []
+            for n, env in self.windows.items():
+                w = env.window()
+                out.append({"window": n, "app": env.app, "x": round(w["x"] - bx), "y": round(w["y"] - by),
+                            "width": int(w["w"]), "height": int(w["h"]), "active": n == self.active})
+            return out
+
+    def describe(self) -> str:
+        width, height = self.wh
+        said = [f"window {v['window']}: {v['app']} at ({v['x']}, {v['y']}), {v['width']}x{v['height']}"
+                + (", active" if v["active"] else "") for v in self.layout()]
+        return (f"a {width}x{height} virtual display of its own with "
+                + ("no window yet" if not said else "; ".join(said)))
+
+    def read(self, max_chars: int = 8000) -> str:
+        """The text of every window, the active one first, each under a line naming it (as `BackgroundEnv.read`
+        gives one window's). At most `max_chars` characters, shared between the windows."""
+        with self._lock:
+            self._open()
+            if not self.windows:
+                return "this desktop has no window yet"
+            each = max(1, (max(1, int(max_chars)) - (len(self.windows) - 1)) // len(self.windows))   # less the joins
+            parts = []
+            for n in reversed(self.order):
+                head = f"window {n}: {self.windows[n].app}" + (" [active]" if n == self.active else "")
+                parts.append((head + "\n" + self.windows[n].read(max(1, each - len(head) - 1)))[:each])
+            return "\n".join(parts)[:max(1, int(max_chars))]
+
+    def close(self) -> None:
+        """Close the seat's windows and give up its display, which stays connected for the next desktop. Calling
+        it again does nothing."""
+        with self._lock:
+            hold, self._hold = self._hold, None
+            if hold is None:
+                return
+            try:
+                for n in list(reversed(self.order)):
+                    try:
+                        self.windows.pop(n).close()
+                    except Exception:  # noqa: BLE001 - the other windows still close, and the display is given up
+                        pass
+                self.order.clear()
+            finally:
                 with contextlib.suppress(LeaseLost):          # the helper went, and the display with it
-                    _POOL.release(self.display, claim)
+                    _POOL.release(self.display, hold)
+
+    # ------------------------------------------------------------ seeing and acting
+    def act(self, action: Action) -> Obs:
+        """Run `action` in the window it is for and return the whole display. Raises `safety.Unavailable` when no
+        window can take it: a click outside every window, a drag from one window into another, keys with no window
+        open."""
+        with self._lock:
+            self._open()
+            if action.done:
+                return self.observe()
+            if action.type == "wait" and not self.windows:
+                time.sleep(1.0)
+                return self.observe()
+            pointed = action.x is not None and action.y is not None
+            if action.type in ("click", "double_click", "triple_click", "right_click", "drag") or (
+                    action.type == "scroll" and pointed):
+                if not pointed:
+                    raise safety.Unavailable(f"{action.type} needs x and y")
+                number, dx, dy = self._at(action.x, action.y)
+                moved: dict[str, Any] = {"x": round(action.x - dx), "y": round(action.y - dy)}
+                if action.type == "drag":
+                    if action.x2 is None or action.y2 is None:
+                        raise safety.Unavailable("drag needs an end point")
+                    if self._at(action.x2, action.y2)[0] != number:
+                        raise safety.Unavailable(f"{action.describe()}: a drag has to start and end in one window")
+                    moved.update(x2=round(action.x2 - dx), y2=round(action.y2 - dy))
+                if action.type != "scroll":       # a click in a window makes it the active one, as on any desktop
+                    self.order.remove(number)
+                    self.order.append(number)
+                action = dataclasses.replace(action, **moved)
+            elif self.active is None:
+                raise safety.Unavailable(f"{action.describe()}: this desktop has no window yet; open one first")
+            else:
+                number = self.active
+            env = self.windows[number]
+            obs = env.act(action)
+            t = time.monotonic()
+            png = self._png({number: obs.screenshot})
+            self.last = {**env.last, "obs_s": env.last.get("obs_s", 0.0) + time.monotonic() - t, "window": number}
+            return Obs(png, *self.wh)
+
+    def _at(self, x: float, y: float) -> tuple[int, float, float]:
+        """(the number of the front window at seat point (x, y), and where its top left is in the seat)."""
+        bx, by = self._origin()
+        for n in reversed(self.order):
+            w = self.windows[n].window()
+            left, top = w["x"] - bx, w["y"] - by
+            if left <= x < left + w["w"] and top <= y < top + w["h"]:
+                return n, left, top
+        raise safety.Unavailable(f"no window is at ({x}, {y}) of this desktop"
+                                 + (": it has none yet; open one first" if not self.windows else
+                                    ": click inside one of its windows"))
+
+    def _png(self, taken: dict[int, bytes] | None = None) -> bytes:
+        """The display as one picture: each window where it is, back to front, on a plain background, with the
+        active one outlined. `taken` has the screenshots already in hand, by window number."""
+        from PIL import Image, ImageDraw
+        with self._lock:
+            self._open()
+            bx, by = self._origin()
+            canvas = Image.new("RGB", self.wh, self.BACKGROUND)
+            for n in self.order:
+                env = self.windows[n]
+                try:
+                    if taken and n in taken and env.win is not None:
+                        w, png = env.win, taken[n]
+                    else:
+                        w, png = env._capture()
+                except LeaseLost:
+                    raise
+                except DesktopError as e:
+                    raise DesktopError(f"window {n} ({env.app}): {e}. Close it (close_window({n})) to go on with "
+                                       "the others") from None
+                picture = Image.open(io.BytesIO(png)).convert("RGB")
+                size = (int(w["w"]), int(w["h"]))
+                if picture.size != size:
+                    picture = picture.resize(size)
+                left, top = round(w["x"] - bx), round(w["y"] - by)
+                if n == self.active and len(self.order) > 1:
+                    ImageDraw.Draw(canvas).rectangle((left - 3, top - 3, left + size[0] + 2, top + size[1] + 2),
+                                                     fill=self.OUTLINE)
+                canvas.paste(picture, (left, top))
+            out = io.BytesIO()
+            canvas.save(out, "PNG")
+            return out.getvalue()
+
+    def _origin(self) -> tuple[float, float]:
+        bounds = self.display.bounds()
+        if bounds is None:
+            raise DesktopError("The virtual display disconnected")
+        return bounds[0], bounds[1]
+
+    def _open(self) -> None:
+        if self._hold is None:
+            raise DesktopError("this desktop is closed")
+
+    def _window(self, number: int) -> VirtualDisplayEnv:
+        if number not in self.windows:
+            have = ", ".join(str(n) for n in self.windows) or "none"
+            raise DesktopError(f"this desktop has no window {number} (its windows: {have})")
+        return self.windows[number]
+
+    def _columns(self, count: int) -> list[tuple[float, float, float, float]]:
+        x, y, width, height = _usable(*self.wh)
+        each = (width - self.GAP * (count - 1)) // count
+        if each < self.NARROWEST:
+            raise DesktopStartError(f"this {self.wh[0]}x{self.wh[1]} desktop has no room for {count} windows side by "
+                                    "side: close one first, or open a wider desktop")
+        return [(x + i * (each + self.GAP), y, float(each), height) for i in range(count)]
+
+    def _tile(self) -> None:
+        """Give each window its column. A window that cannot be moved keeps its place: the rest are still placed."""
+        if not self.windows:
+            return
+        for n, area in zip(list(self.windows), self._columns(len(self.windows))):
+            with contextlib.suppress(DesktopError):
+                self.windows[n].place(area)

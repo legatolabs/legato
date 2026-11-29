@@ -20,6 +20,11 @@
   run one after another shared one display, connected once and removed once
   ([docs/benchmarks.md](docs/benchmarks.md#virtual-displays-across-three-mcp-servers-single-check)). A desktop has to
   be opened from an ordinary desktop Space, not while a full-screen app's Space is active.
+- **A desktop can hold several app windows on its display (`legato mcp --seat`, `legato.virtual_display.Seat`).**
+  `desktop_open_window` adds an app's window beside the ones there and `desktop_close_window` closes one. The
+  screenshot is the whole display; a click goes to the window under it, and typed text and keys go to the window
+  clicked or opened last. `--virtual-display` desktops are unchanged. Checked with fake apps and displays so far,
+  not on a real display.
 - **Clicking a field in a web page no longer brings Safari in front of the app you are in.** The field was asked for
   the keyboard focus, and Safari came forward until the front was handed back; a second agent that started in that
   moment stopped with "Safari is in front". The field is now focused by placing the insertion point in it, which

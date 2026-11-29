@@ -21,7 +21,8 @@ Tools:
 - desktop_run_task: hand a whole task to Legato's own agent (your saved model, or one you name) and get back its
   report and the final screen.
 - desktop_close: stop the desktop.
-- desktop_release_displays (with --virtual-display): disconnect the displays kept for the next desktop.
+- desktop_release_displays (with --virtual-display or --seat): disconnect the displays kept for the next desktop.
+- desktop_open_window, desktop_close_window (with --seat): add an app's window to a desktop, or close one.
 """
 from __future__ import annotations
 
@@ -226,12 +227,14 @@ def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85) -> Image
 def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory, about: str = "",
                  record: str | None = None, image_format: str = "jpeg",
                  background: Callable[[str], Env] | None = None,
-                 virtual_display: Callable[[str, int, int], Env] | None = None) -> _Server:
+                 virtual_display: Callable[[str, int, int], Env] | None = None,
+                 seat: Callable[[int, int], Any] | None = None) -> _Server:
     """The MCP server. `factory(resolution)` returns (sandbox, env); the default starts an E2B desktop. `about` tells
     the agent what kind of desktop it gets. With `record`, every screenshot the agent gets is saved under
     record/<desktop_id>/, with a log.jsonl of the actions. `image_format`: "jpeg" (default) or "png" for the
     screenshots the agent gets; recordings stay PNG. With `background(app) -> Env`, desktop_open works in one app's
-    window in the background (macOS, `legato.background`) and needs `app`."""
+    window in the background (macOS, `legato.background`) and needs `app`. With `seat(width, height)`, which
+    returns a `legato.virtual_display.Seat`, each desktop is a virtual display that holds several app windows."""
     if image_format not in ("jpeg", "png"):
         raise ValueError("image_format must be 'jpeg' or 'png'")
     srv = _Server("legato", instructions=(
@@ -288,6 +291,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         background, the app to work in, default the browser; a command on Linux or Windows, such as
         "gnome-calculator" or "notepad"). With url or app the screenshot is taken once the window has drawn; if
         starting it failed, the result is an error that says why, and the desktop is open all the same."""
+        if seat is not None:
+            return open_seat(url, app, width, height)
         if background is not None or virtual_display is not None:
             return open_background(url, app, width, height)
         asked = (width, height) if width or height else None
@@ -364,6 +369,69 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 return result
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             raise ToolError(f"could not open {app} in the background: {e}") from None
+
+    SEAT_NOTE = ("Coordinates are pixels of this whole display. A click goes to the window under it and makes that "
+                 "window the active one; typed text and keys go to the active window, the outlined one. Clicks press, "
+                 "focus or select what is under them. desktop_open_window adds an app's window beside these and "
+                 "desktop_close_window closes one. The person's own windows are on another display and are left alone.")
+
+    def open_seat(url: str | None, app: str | None, width: int | None, height: int | None) -> Any:
+        try:
+            env = seat(1280 if width is None else width, 800 if height is None else height)
+            with ExitStack() as opening:
+                opening.callback(env.close)
+                if app or url:
+                    if not app:
+                        from legato import config
+                        app = config.pick_app("")               # the saved app, else the browser
+                    env.open(app, url)
+                    if url:
+                        Waiter(lambda: env.observe().screenshot, PAGE_RULE).settle("page", cap_s=5.0, poll_s=0.1)
+                did = uuid.uuid4().hex[:12]
+                d = {"sb": None, "env": env, "wh": (0, 0), "opened": time.time()}
+                img = shot(d)
+                w, h = d["wh"]
+                what = env.describe()
+                keep(did, "open", d["png"], state=d, width=w, height=h, url=url, app=app, window=what)
+                result = open_result(f"desktop_id: {did} ({w}x{h}): {what}. {SEAT_NOTE}", img, {
+                    "desktop_id": did, "width": w, "height": h, "started": url or app, "start_error": None})
+                desks[did] = d
+                opening.pop_all()
+                return result
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            raise ToolError(f"could not open the desktop: {e}") from None
+
+    if seat is not None:
+        @srv.tool()
+        @_said
+        def desktop_open_window(desktop_id: str, app: str | None = None, url: str | None = None) -> list:
+            """Open one more app window on a desktop, beside the ones already there, and return the screen. app: the
+            app to open a new window or document of, such as "TextEdit" (default: the browser). url: load it in the
+            new window (Safari). The windows share the display's width, so the others get narrower and their
+            coordinates change: use the returned screenshot. The new window is the active one. An app that gives no
+            new window, or no room for one more, is an error, and the desktop stays as it was."""
+            d = get(desktop_id)
+            if not app:
+                from legato import config
+                app = config.pick_app("")
+            number = d["env"].open(app, url)
+            if url:
+                Waiter(lambda: d["env"].observe().screenshot, PAGE_RULE).settle("page", cap_s=5.0, poll_s=0.1)
+            img = shot(d)
+            keep(desktop_id, "open_window", d["png"], app=app, url=url, window=number)
+            return [f"opened window {number}: {d['env'].describe()}", img]
+
+        @srv.tool()
+        @_said
+        def desktop_close_window(desktop_id: str, window: int) -> list:
+            """Close one window of a desktop, by its number (desktop_open and desktop_open_window say them), and
+            return the screen. A browser window closes; a document stays open in its app, off this desktop. The
+            windows left get its room, so their coordinates change: use the returned screenshot."""
+            d = get(desktop_id)
+            d["env"].close_window(int(window))
+            img = shot(d)
+            keep(desktop_id, "close_window", d["png"], window=int(window))
+            return [f"closed window {window}: {d['env'].describe()}", img]
 
     @srv.tool()
     @_said
@@ -542,7 +610,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             raise ToolError(no_key(choice))
         own = not desktop_id
         if own:                                 # a desktop for this run only, once there is a model to run it
-            first = desktop_open()
+            # (its agent cannot open windows, so a seat for it starts with the app the task names)
+            first = desktop_open(app=config.pick_app(task)) if seat is not None else desktop_open()
             desktop_id = (first.content[0].text if NEW_MCP else first[0]).split()[1].rstrip(":")
         try:
             return run_task(desktop_id, task, choice, max_steps, timeout_s)
@@ -598,7 +667,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         try:
             providers.close(d["sb"])                     # only the handle its factory gave us
         finally:
-            if isinstance(d["env"], BackgroundEnv) and d["sb"] is not d["env"]:
+            if (isinstance(d["env"], BackgroundEnv) or seat is not None) and d["sb"] is not d["env"]:
                 d["env"].close()
 
     @srv.tool()
@@ -614,7 +683,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             release(d)
         return f"closed {desktop_id} after {time.time() - d['opened']:.0f} s"
 
-    if virtual_display is not None:
+    if virtual_display is not None or seat is not None:
         @srv.tool()
         @_said
         def desktop_release_displays() -> str:
@@ -632,12 +701,13 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         from legato.background import BackgroundEnv
         from legato.local import LocalEnv
         for did, d in list(desks.items()):
-            if isinstance(d["env"], (BackgroundEnv, LocalEnv)) and desks.pop(did, None) is not None:
+            if (isinstance(d["env"], (BackgroundEnv, LocalEnv)) or seat is not None) \
+                    and desks.pop(did, None) is not None:
                 try:
                     release(d)
                 except Exception:  # noqa: BLE001 - continue closing the other screens
                     pass
-        if virtual_display is not None:             # its leases end; the display helper keeps the displays
+        if virtual_display is not None or seat is not None:     # its leases end; the helper keeps the displays
             from legato import virtual_display as displays
             displays._POOL.leave()
     import atexit
@@ -676,12 +746,15 @@ def main(argv=None) -> int:
                          "the screen, so you can keep using the Mac (docs/sandboxes.md)")
     ap.add_argument("--virtual-display", action="store_true",
                     help="macOS: create an extended display for each agent's new app window")
+    ap.add_argument("--seat", action="store_true",
+                    help="macOS: give each desktop an extended display of its own that holds several app windows "
+                         "(desktop_open_window adds one), with one screenshot of the whole display")
     ap.add_argument("--native-window", nargs=2, metavar=("PID", "TITLE"),
                     help="edit text and press named buttons in this existing native window, using its current login")
     a = ap.parse_args(argv)
     if a.native_window:
         from legato.native_window import serve
-        if a.local or a.background or a.sandbox or a.virtual_display:
+        if a.local or a.background or a.sandbox or a.virtual_display or a.seat:
             ap.error("--native-window selects its own backend")
         pid, title = a.native_window
         if not pid.isdecimal() or int(pid) < 1 or not title:
@@ -691,19 +764,20 @@ def main(argv=None) -> int:
         except (ImportError, RuntimeError, OSError) as e:
             ap.error(str(e))
         return 0
-    if a.virtual_display:
-        if a.local or a.background or a.sandbox:
-            ap.error("--virtual-display selects its own desktop backend")
+    if a.virtual_display or a.seat:
+        flag = "--seat" if a.seat else "--virtual-display"
+        if a.local or a.background or a.sandbox or (a.seat and a.virtual_display):
+            ap.error(f"{flag} selects its own desktop backend")
         if sys.platform != "darwin":
-            ap.error("--virtual-display requires macOS")
-    if not (a.virtual_display or a.local or a.background or a.sandbox):        # what legato setup saved
+            ap.error(f"{flag} requires macOS")
+    if not (a.virtual_display or a.seat or a.local or a.background or a.sandbox):        # what legato setup saved
         from legato import config
         saved = config.load().desktop or config.default_desktop()
         a.background = saved == "background"
         a.sandbox = {"screen": "local", "background": "local"}.get(saved, saved)
     if a.background and sys.platform != "darwin":
         ap.error("background mode requires macOS; use --local for the foreground screen or --sandbox docker")
-    spec = "local" if a.virtual_display or a.local or a.background else a.sandbox
+    spec = "local" if a.virtual_display or a.seat or a.local or a.background else a.sandbox
     make = providers.load(spec)
     if spec == "local" and a.wait_scope != "screen":
         def make(w, h):  # noqa: F811 - the same desktop, with the wait on the front app's windows
@@ -737,5 +811,14 @@ def main(argv=None) -> int:
                         "display. Apps use this Mac's signed-in account. Input pauses when the app is in front. "
                         "A closed desktop's display stays connected for the next one; desktop_release_displays "
                         "disconnects them when no more desktops are coming.")
+    if a.seat:
+        from legato.virtual_display import Seat
+        def create_seat(width: int, height: int) -> Seat:
+            return Seat(width, height, fixed_wait_s=a.fixed_wait, confirm=confirm)
+        settings.update(seat=create_seat, about="Each desktop is a virtual display of its own on this Mac, holding "
+                        "the app windows opened on it: desktop_open(app=...) for the first, desktop_open_window for "
+                        "more. Apps use this Mac's signed-in account. Input to a window pauses while its app is in "
+                        "front. A closed desktop's display stays connected for the next one; "
+                        "desktop_release_displays disconnects them when no more desktops are coming.")
     build_server(factory, **settings).run()
     return 0
