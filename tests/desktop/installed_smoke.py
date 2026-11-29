@@ -56,7 +56,7 @@ async def mac_background_policy():
     from legato.background import bundle_id_for_name
 
     assert bundle_id_for_name("TextEdit") == "com.apple.TextEdit"
-    args = ["-m", "legato", "mcp", "--background", "--allow-app", "com.apple.TextEdit"]
+    args = ["-m", "legato", "mcp", "--background", "--allow-app", "TextEdit"]
     async with stdio_client(StdioServerParameters(command=sys.executable, args=args)) as (reader, writer):
         async with ClientSession(reader, writer) as client:
             await client.initialize()

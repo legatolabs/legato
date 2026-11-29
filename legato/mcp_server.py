@@ -247,9 +247,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     the agent what kind of desktop it gets. With `record`, every screenshot the agent gets is saved under
     record/<desktop_id>/, with a log.jsonl of the actions. `image_format`: "jpeg" (default) or "png" for the
     screenshots the agent gets; recordings stay PNG. With `background(app) -> Env`, desktop_open works in one app's
-    window in the background (macOS, `legato.background`). With allowed_apps, only those bundle IDs may be opened,
-    the first is the default, and desktop_shell is unavailable. max_requests_per_task sets the server owner's ceiling on model HTTP
-    attempts for each desktop_run_task invocation."""
+    window in the background (macOS, `legato.background`). allowed_apps accepts app names or bundle IDs.
+    The first becomes the default and desktop_shell is unavailable. max_requests_per_task sets the server owner's
+    ceiling on model HTTP attempts for each desktop_run_task invocation."""
     if max_requests_per_task is not None and (type(max_requests_per_task) is not int or max_requests_per_task < 0):
         raise ValueError("max_requests_per_task must be a nonnegative integer")
     if image_format not in ("jpeg", "png"):
@@ -262,11 +262,21 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         from legato.background import BUNDLE_ID, bundle_id_for_name
         if background is None:
             raise ValueError("--allow-app requires a macOS background desktop")
-        if not allowed_apps or any(not BUNDLE_ID.fullmatch(app) for app in allowed_apps):
-            raise ValueError("--allow-app needs a bundle identifier such as com.apple.Safari")
-        allowed = {app.casefold(): app for app in allowed_apps}
-        shell_hint = (f"Allowed background apps: {', '.join(allowed.values())}. The default is {allowed_apps[0]}. "
-                      "Use desktop_open with a listed bundle identifier.")
+        if not allowed_apps:
+            raise ValueError("--allow-app needs an installed app name or a bundle identifier")
+        configured = {}
+        for app in allowed_apps:
+            name = app.strip()
+            bid = name
+            if name and not BUNDLE_ID.fullmatch(name):
+                bid = bundle_id_for_name(name)
+            if not bid or not BUNDLE_ID.fullmatch(bid):
+                raise ValueError(f"--allow-app could not resolve {app!r}. Use an installed app name or bundle identifier.")
+            configured[name.casefold()] = bid
+        allowed = {bid.casefold(): bid for bid in configured.values()}
+        default_app = next(iter(configured.values()))
+        shell_hint = (f"Allowed background apps: {', '.join(allowed.values())}. The default is {default_app}. "
+                      "Use desktop_open with an allowed app name or bundle identifier.")
     srv = _Server("legato", instructions=(
         "Desktops for computer use. Open one with desktop_open, act with desktop_act using pixel coordinates of "
         "the latest screenshot, and close it with desktop_close when done. desktop_act returns as soon as the screen "
@@ -364,9 +374,11 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 
     def open_background(url: str | None, app: str | None) -> Any:
         if allowed_apps is not None:
-            target = app or allowed_apps[0]
-            # Always hand the factory the configured identifier, including when the client used an app name.
-            bid = target if BUNDLE_ID.fullmatch(target) else bundle_id_for_name(target)
+            target = app or default_app
+            # Use the identity approved at startup even if the name resolves differently later.
+            bid = configured.get(target.casefold(), target)
+            if not BUNDLE_ID.fullmatch(bid):
+                bid = bundle_id_for_name(target)
             if not bid or bid.casefold() not in allowed:
                 raise ToolError(f"Background app {target!r} is not allowed. Allowed apps: {', '.join(allowed.values())}")
             app = allowed[bid.casefold()]
@@ -751,9 +763,9 @@ def main(argv=None) -> int:
     where.add_argument("--background", action="store_true",
                     help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
                          "the screen, so you can keep using the Mac (docs/sandboxes.md)")
-    ap.add_argument("--allow-app", metavar="BUNDLE_ID", action="append",
-                    help="macOS background mode: allow this app and disable desktop_shell. Repeat for more apps; "
-                         "the first is the default for new desktops.")
+    ap.add_argument("--allow-app", metavar="APP", action="append",
+                    help="macOS background mode: allow an installed app by name or bundle identifier and disable "
+                         "desktop_shell. Repeat for more apps; the first is the default for new desktops.")
     a = ap.parse_args(argv)
     if a.max_requests_per_task is not None and a.max_requests_per_task < 0:
         ap.error("--max-requests-per-task must be a nonnegative integer")

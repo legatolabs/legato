@@ -654,23 +654,24 @@ def test_saved_mac_background_never_opens_the_foreground_on_another_os(monkeypat
     assert exit_info.value.code == 2
 
 
-def test_allow_app_requires_background_and_bundle_identifiers(monkeypatch, capsys):
-    from legato import mcp_server
+def test_allow_app_requires_background_and_resolvable_names(monkeypatch, capsys):
+    from legato import background, mcp_server
+    monkeypatch.setattr(background, "bundle_id_for_name", lambda name: None)
     with pytest.raises(SystemExit):
         mcp_server.main(["--sandbox", "docker", "--allow-app", "com.apple.Safari"])
     assert "--allow-app requires a macOS background desktop" in capsys.readouterr().err
     with pytest.raises(ValueError, match="background"):
         build_server(allowed_apps=("com.apple.Safari",))
-    for ids in ((), ("com.apple.*",), ("Safari",), ("com.apple.Safari", "")):
+    for ids in ((), ("com.apple.*",), ("Uninstalled App",), ("com.apple.Safari", "")):
         with pytest.raises(ValueError, match="bundle identifier"):
             build_server(background=lambda app: pytest.fail("opened an app"), allowed_apps=ids)
     built = {}
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(mcp_server, "build_server", lambda factory, **kw: built.update(kw) or
                         type("Server", (), {"run": lambda self: None})())
-    assert mcp_server.main(["--background", "--allow-app", "com.apple.TextEdit",
+    assert mcp_server.main(["--background", "--allow-app", "TextEdit",
                             "--allow-app", "com.apple.Safari", "--yes"]) == 0
-    assert built["allowed_apps"] == ("com.apple.TextEdit", "com.apple.Safari") and callable(built["background"])
+    assert built["allowed_apps"] == ("TextEdit", "com.apple.Safari") and callable(built["background"])
 
 
 def test_desktop_read_and_wait_use_the_attached_reader_without_capturing():

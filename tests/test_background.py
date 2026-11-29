@@ -587,9 +587,15 @@ def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, mon
     def open_window(app):
         opened.append(app)
         return BackgroundEnv(app, mac=FakeMac(), confirm=None)
-    monkeypatch.setattr(bg, "bundle_id_for_name", {"Safari": allowed[1], "Mail": "com.apple.mail"}.get)
+    looked_up = []
+    def resolve(name):
+        looked_up.append(name)
+        return {"TextEdit": allowed[0], "Safari": allowed[1], "Mail": "com.apple.mail"}.get(name)
+    monkeypatch.setattr(bg, "bundle_id_for_name", resolve)
     monkeypatch.setattr(config, "pick_app", lambda task: pytest.fail("used the unrestricted app default"))
-    srv = build_server(lambda res: pytest.fail("opened the foreground"), background=open_window, allowed_apps=allowed)
+    srv = build_server(lambda res: pytest.fail("opened the foreground"), background=open_window,
+                       allowed_apps=("TextEdit", allowed[1]))
+    assert looked_up == ["TextEdit"] and not opened
     async def go():
         assert "desktop_shell" not in {tool.name for tool in await srv.list_tools()}
         with pytest.raises(Exception, match="desktop_shell"):
@@ -600,14 +606,15 @@ def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, mon
         with pytest.raises(Exception, match="Expected a URL"):
             await srv.call_tool("desktop_open", {"url": "--args"})
         assert not opened
-        for target in ("Safari", "COM.APPLE.TEXTEDIT"):
+        for target in ("Safari", "textedit", "COM.APPLE.TEXTEDIT"):
             result = await srv.call_tool("desktop_open", {"app": target})
             did = result.content[0].text.split()[1]
             await srv.call_tool("desktop_close", {"desktop_id": did})
         result = await srv.call_tool("desktop_run_task", {"task": "Finish", "model": "m", "base_url": server["url"]})
         assert "status: done" in result.content[0].text
     asyncio.run(go())
-    assert opened == [allowed[1], allowed[0], allowed[0]]
+    assert opened == [allowed[1], allowed[0], allowed[0], allowed[0]]
+    assert looked_up == ["TextEdit", "Mail", "Unknown", "Safari"]
     assert [t["function"]["name"] for t in server["bodies"][0]["tools"]] == ["computer"]
 
 

@@ -49,10 +49,10 @@ async def verify_mcp(url, receipts):
     from mcp.client.stdio import stdio_client
 
     params = StdioServerParameters(command=sys.executable, args=["-m", "legato", "mcp", "--background",
-                                                               "--allow-app", "com.apple.Safari"])
+                                                               "--allow-app", "Safari"])
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
         await client.initialize()
-        opened = await client.call_tool("desktop_open", {"app": "Safari", "url": url})
+        opened = await client.call_tool("desktop_open", {"url": url})
         did = opened.content[0].text.split("desktop_id: ")[1].split()[0]
         try:
             for n in (1001, 1002):
