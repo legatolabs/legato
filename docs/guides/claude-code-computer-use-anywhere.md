@@ -20,8 +20,7 @@ claude mcp add legato -- legato mcp --sandbox docker
 | running several sessions at once | one session holds a lock on your screen | each `desktop_open` starts its own container |
 | wanting the agent off your real screen | it controls your actual desktop | `--sandbox docker` gives it a separate Linux desktop |
 
-The built-in server still has things Legato doesn't: per-app approval, hiding your other apps, and the iOS Simulator
-on a Mac. On a Mac with an eligible plan, use whichever fits the task.
+For local Mac MCP use, Legato can work in a background window and limit the server to named apps with `--allow-app`. The full-screen Mac app has its own controls. [Choose a desktop](../mcp.md#choose-a-desktop).
 
 ## In CI
 

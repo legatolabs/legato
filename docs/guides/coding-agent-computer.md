@@ -1,13 +1,8 @@
 # Give Claude Code, Cursor or Codex a computer
 
-Coding agents can read and write files, but they can't see or click a GUI. Legato's MCP server gives them a desktop:
-the agent opens it, clicks and types, and gets a screenshot back after every action, as soon as the screen settles.
-Use it to check the app you are building, fill in a web form, or hand a whole GUI task to a cheaper open model. For a
-web page whose accessibility tree describes what you are checking, Playwright's MCP server may be enough
-([which to use](../compare/playwright-mcp.md)).
+Ask your coding agent to test the app you are building on a desktop of its own. With a configured Legato model, it can delegate the GUI task in one call. Without one, the coding agent drives the same desktop with its own model. For a simple first task on the saved desktop, follow the [MCP quickstart](../mcp.md#try-a-first-task-in-claude-code).
 
-Pick the desktop, then add the server to your client. The safest default is a container on your own machine, which
-needs only Docker and keeps the agent off your real screen.
+For this guide, start Docker and register a separate Linux desktop that can reach your development server.
 
 ```bash
 pip install legatolabs

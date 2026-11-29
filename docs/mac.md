@@ -20,12 +20,12 @@ macOS 14 or later · signed and notarized, and it updates itself.
   macOS identifies as secure.
 - **Watch:** a pill at the bottom of the screen says what it is doing, and a cursor glides to each target and names
   it ("Click · Send").
-- **Take over:** move the mouse, click or press a key and it pauses; it looks at the screen again before it goes on.
-  Esc stops it.
+- **Take over.** Move the mouse, click or press a key to pause. Choose **Resume** when you are ready.
+  Press Esc or choose **Stop** to end the run. An action already sent to the app can take effect and appears in History.
 - **Sign in yourself.** The model can use your existing session or choose the account you specified. When the
   next step needs private input, your approval or verification, it can hand you the current window. Complete
   that step in the app and choose **Resume**. The run takes no screenshots and makes no model calls while the
-  handoff waits. Resume gives the model a fresh view.
+  handoff waits. Resume gives the model a fresh view. Choose **Stop** to end the task from the handoff.
 - **Risky actions wait for your yes:** clicking Send, Delete, Pay or Sign out, quitting apps, deleting files, and
   shell commands that delete, send or change settings.
 - **Switch models** from the command bar (⌘1 to ⌘4, ⌘K for all).
