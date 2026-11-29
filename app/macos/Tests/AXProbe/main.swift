@@ -21,6 +21,7 @@ for _ in 0..<30 {
         let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { value(element, $0) as? String }
         seen.append(role + " " + labels.joined(separator: "/"))
         if role == kAXTextFieldRole as String { hasField = true }
+        if mode == "control", role == kAXButtonRole as String, labels.contains("Native control") { exit(0) }
         if labels.contains("Allow this synthetic test action?") { hasQuestion = true }
         if role == kAXButtonRole as String {
             buttons.formUnion(labels)
@@ -28,12 +29,15 @@ for _ in 0..<30 {
         }
         for child in value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1) }
     }
-    for window in value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] { visit(window, 0) }
+    for attr in [kAXWindowsAttribute, kAXChildrenAttribute] {
+        for window in value(app, attr) as? [AXUIElement] ?? [] { visit(window, 0) }
+    }
     if mode == "command", hasField { exit(0) }
     if mode == "hud", hasQuestion, buttons.isSuperset(of: ["Allow", "Stop"]), let deny {
         exit(AXUIElementPerformAction(deny, kAXPressAction as CFString) == .success ? 0 : 2)
     }
     Thread.sleep(forTimeInterval: 0.1)
 }
+print("AX probe", mode, "trusted", AXIsProcessTrusted(), "process", NSRunningApplication(processIdentifier: Int32(CommandLine.arguments[1])!)?.localizedName ?? "unknown")
 print("Accessibility roles and labels from test process:", seen)
 exit(1)

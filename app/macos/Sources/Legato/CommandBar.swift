@@ -45,6 +45,9 @@ final class CommandBarController: NSObject, NSWindowDelegate {
                                   stop: stop,
                                   openSettings: { [weak self] in self?.hide(); openSettings() })
         let host = NSHostingView(rootView: view)
+        panel.setAccessibilityElement(true)
+        panel.setAccessibilityRole(.window)
+        panel.setAccessibilitySubrole(.floatingWindow)
         panel.setAccessibilityLabel("Legato command bar")
         host.setAccessibilityRole(.group)
         host.setAccessibilityElement(true)

@@ -41,7 +41,14 @@ extension OnboardingTests {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
+        app.finishLaunching()
         app.activate(ignoringOtherApps: true)
+        let control = NSWindow(contentRect: NSRect(x: 20, y: 40, width: 200, height: 100),
+                               styleMask: [.titled], backing: .buffered, defer: false)
+        control.title = "Ordinary control window"
+        control.contentView = NSButton(title: "Native control", target: nil, action: nil)
+        control.makeKeyAndOrderFront(nil)
+        defer { control.orderOut(nil) }
         let model = RunModel()
         var allowed: Bool?
         let hud = HUDController(model: model, actions: HUDActions(pause: {}, resume: {}, stop: {},
@@ -61,6 +68,8 @@ extension OnboardingTests {
                 return client.terminationStatus
             }.value
         }
+        let baseline = try await read("control")
+        XCTAssertEqual(baseline, 0, "Native control window must be visible to Accessibility")
         let hudStatus = try await read("hud")
         XCTAssertEqual(hudStatus, 0)
         XCTAssertEqual(allowed, false)

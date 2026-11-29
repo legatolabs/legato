@@ -30,6 +30,9 @@ final class HUDController {
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         let host = FirstMouseHostingView(rootView: HUDView(model: model, actions: actions))
+        panel.setAccessibilityElement(true)
+        panel.setAccessibilityRole(.window)
+        panel.setAccessibilitySubrole(.floatingWindow)
         panel.setAccessibilityLabel("Legato task controls")
         host.setAccessibilityRole(.group)
         host.setAccessibilityElement(true)
