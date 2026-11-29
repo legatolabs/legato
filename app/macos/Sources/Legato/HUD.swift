@@ -8,6 +8,7 @@ import SwiftUI
 final class HUDController {
     let panel: NSPanel
     private let model: RunModel
+    private var lastPlaced: NSRect?
     private var atTop = false
     private var hideWork: DispatchWorkItem?
     private var watch: AnyCancellable?
@@ -29,6 +30,13 @@ final class HUDController {
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         let host = FirstMouseHostingView(rootView: HUDView(model: model, actions: actions))
+        panel.setAccessibilityElement(true)
+        panel.setAccessibilityRole(.window)
+        panel.setAccessibilitySubrole(.floatingWindow)
+        panel.setAccessibilityLabel("Legato task controls")
+        host.setAccessibilityRole(.group)
+        host.setAccessibilityElement(true)
+        host.setAccessibilityLabel("Legato task controls")
         host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
         watch = model.objectWillChange
@@ -54,12 +62,18 @@ final class HUDController {
 
     func keepOpen() { hideWork?.cancel() }
 
-    private func place() {
-        let vis = MainDisplay.screen.visibleFrame
+    private func place(force: Bool = false) {
+        guard let vis = MainDisplay.screen?.visibleFrame else { return }
         panel.contentView?.layoutSubtreeIfNeeded()
         let size = panel.contentView?.fittingSize ?? NSSize(width: HUDController.width, height: 64)
-        let x = vis.midX - size.width / 2
-        let y = atTop ? vis.maxY - size.height - 12 : vis.minY + 18
+        var x = vis.midX - size.width / 2
+        var y = atTop ? vis.maxY - size.height - 12 : vis.minY + 18
+        if !force, panel.isVisible, let lastPlaced, panel.frame.origin != lastPlaced.origin {
+            x = min(max(panel.frame.minX, vis.minX), max(vis.minX, vis.maxX - size.width))
+            y = min(max(panel.frame.minY, vis.minY), max(vis.minY, vis.maxY - size.height))
+        } else {
+            lastPlaced = NSRect(x: x, y: y, width: size.width, height: size.height)
+        }
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 
@@ -69,7 +83,7 @@ final class HUDController {
         let r = MainDisplay.rectFromAppKit(panel.frame).insetBy(dx: -40, dy: -40)
         if r.contains(p) {
             atTop.toggle()
-            place()
+            place(force: true)
         }
     }
 }
@@ -175,6 +189,8 @@ struct HUDView: View {
                 PillButton(title: "Allow", primary: true, action: { actions.answer(true) })
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
     }
 
     private var finished: some View {
@@ -209,7 +225,10 @@ struct HUDView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.trailing, 6)
                     }
-                    .frame(height: min(360, 18 * CGFloat(answer.split(separator: "\n").count + 2)))
+                    .frame(height: min(360, max(54, 24 + ceil((answer as NSString).boundingRect(
+                        with: NSSize(width: HUDController.wideWidth - 64, height: .greatestFiniteMagnitude),
+                        options: [.usesLineFragmentOrigin, .usesFontLeading],
+                        attributes: [.font: NSFont.systemFont(ofSize: 12.5)]).height))))
                     HStack {
                         Spacer()
                         PillButton(title: copied ? "Copied" : "Copy", action: copy)

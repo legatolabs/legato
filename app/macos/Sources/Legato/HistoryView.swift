@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ImageIO
 
 /// One past run, read from its run.json (written by the engine as the run goes).
 struct RunRecord: Identifiable, Hashable {
@@ -50,12 +51,23 @@ final class HistoryState: ObservableObject {
     @Published var runs: [RunRecord] = []
     @Published var selected: String?
     let base: URL
+    private var revision = 0
+    private let queue = DispatchQueue(label: "legato.history", qos: .userInitiated)
 
     init(base: URL) { self.base = base }
 
     func reload(select: String? = nil) {
-        runs = RunRecord.all(in: base)
-        if let select { selected = select } else if selected == nil { selected = runs.first?.id }
+        revision += 1
+        let current = revision, directory = base
+        if let select { selected = select }
+        queue.async { [weak self] in
+            let records = RunRecord.all(in: directory)
+            DispatchQueue.main.async {
+                guard let self, self.revision == current else { return }
+                self.runs = records
+                if !records.contains(where: { $0.id == self.selected }) { self.selected = records.first?.id }
+            }
+        }
     }
 }
 
@@ -147,7 +159,7 @@ struct RunDetail: View {
                 if let first = run.first {
                     TurnRow(n: 0, text: "The screen when the task started", actions: [], image: run.dir.appendingPathComponent(first), modelS: 0)
                 }
-                ForEach(run.turns, id: \.n) { t in
+                ForEach(Array(run.turns.enumerated()), id: \.offset) { _, t in
                     TurnRow(n: t.n, text: t.text, actions: t.actions, image: t.shot.map { run.dir.appendingPathComponent($0) },
                             modelS: t.modelS)
                 }
@@ -178,15 +190,30 @@ struct TurnRow: View {
     let image: URL?
     let modelS: Double
 
+    @State private var thumbnail: NSImage?
+
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Group {
-                if let image, let ns = NSImage(contentsOf: image) {
+                if let image, let ns = thumbnail {
                     Image(nsImage: ns).resizable().aspectRatio(contentMode: .fit)
                         .onTapGesture { NSWorkspace.shared.open(image) }
                 } else {
                     Rectangle().fill(Color.secondary.opacity(0.1))
                 }
+            }
+            .task(id: image) {
+                thumbnail = nil
+                guard let image else { return }
+                let cg = await Task.detached(priority: .utility) {
+                    guard let source = CGImageSourceCreateWithURL(image as CFURL, nil) else { return nil as CGImage? }
+                    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 520
+                    ] as CFDictionary)
+                }.value
+                if !Task.isCancelled, let cg { thumbnail = NSImage(cgImage: cg, size: .zero) }
             }
             .frame(width: 260, height: 165)
             .clipShape(RoundedRectangle(cornerRadius: 6))

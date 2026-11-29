@@ -78,7 +78,8 @@ final class AppController: NSObject {
         }
         monitor.install()
         hotkey.onPress = { [weak self] in self?.toggleCommandBar() }
-        hotkey.register()
+        let hotkeyStatus = hotkey.register()
+        if hotkeyStatus != noErr { NSLog("Legato: global shortcut unavailable (%d). Use New Task in the menu.", hotkeyStatus) }
 
         engine.onMessage = { [weak self] msg in self?.handle(msg) }
         engine.onExit = { [weak self] why in self?.engineExited(why) }
@@ -334,6 +335,8 @@ final class AppController: NSObject {
         model.phase = .confirming
         model.question = question
         hud.show()
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: question, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         NSSound(named: "Tink")?.play()
         refreshMenu()
     }
@@ -358,12 +361,14 @@ final class AppController: NSObject {
     private func event(_ m: [String: Any]) {
         let name = m["event"] as? String ?? ""
         if name == "test_result" {
+            guard let id = m["test_id"] as? String, id == test.requestID else { return }
+            test.requestID = nil
             test.running = false
             test.ok = m["ok"] as? Bool ?? false
             if test.ok {
                 let sees = m["sees_images"] as? Bool ?? false
                 test.result = String(format: "Answered in %.1f s", m["seconds"] as? Double ?? 0)
-                    + (sees ? " and reads images." : ". It may not read images (it said “\(m["reply"] as? String ?? "")”).")
+                    + (sees ? " and reads images." : ". The image check was inconclusive.")
             } else {
                 test.result = m["error"] as? String ?? "failed"
             }
@@ -618,15 +623,18 @@ final class AppController: NSObject {
     }
 
     private func runTest() {
+        test.reset()
         if !engine.running { try? engine.start() }
         guard engine.running else {
             test.ok = false
             test.result = "The engine isn’t running: set Engine Python under Advanced."
             return
         }
+        let id = UUID().uuidString
+        test.requestID = id
         test.running = true
         test.result = nil
-        engine.send(["type": "test", "model": settings.model, "base_url": settings.baseURL, "api_key": settings.apiKey])
+        engine.send(["type": "test", "test_id": id, "model": settings.model, "base_url": settings.baseURL, "api_key": settings.apiKey])
     }
 
     func showHistory(select: String?) {
