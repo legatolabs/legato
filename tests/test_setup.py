@@ -176,6 +176,30 @@ def test_setup_mcp_none_adds_nothing(no_machine, monkeypatch):
     assert main(["setup", "--yes", "--no-check", "--desktop", "screen", "--mcp", "none"]) == 0
 
 
+def test_mcp_only_registers_on_a_fresh_install_without_model_setup(no_machine, monkeypatch, own_config, capsys):
+    clients = []
+    monkeypatch.setattr(setup, "add_mcp", lambda c: clients.append(c) or f"{c}: added")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "unused")
+    monkeypatch.setattr(config, "check_model", lambda *a: pytest.fail("tried a model"))
+    monkeypatch.setattr(setup, "permission_lines", lambda **kw: pytest.fail("probed desktop permissions"))
+    at_a_terminal(monkeypatch, lambda *a: pytest.fail("asked a question"))
+    assert main(["setup", "--mcp", "claude"]) == 0
+    assert clients == ["claude"] and not own_config.exists()
+    assert "claude: added" in capsys.readouterr().out
+
+
+def test_mcp_only_reports_partial_registration(no_machine, monkeypatch, own_config, capsys):
+    def add(client):
+        if client == "claude":
+            raise RuntimeError("claude was not found")
+        return f"{client}: added"
+    monkeypatch.setattr(setup, "add_mcp", add)
+    assert main(["setup", "--mcp", "claude,cursor", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["mcp_added"] == ["cursor"] and result["mcp_errors"] == {"claude": "claude was not found"}
+    assert not own_config.exists()
+
+
 def test_legato_command_from_uvx(monkeypatch):
     monkeypatch.setattr(sys, "prefix", "/Users/x/.cache/uv/archive-v0/abc")
     assert setup.legato_command() == ["uvx", "--from", "legatolabs", "legato"]

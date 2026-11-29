@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 from legato import config as C
 
@@ -146,6 +147,36 @@ def add_mcp(client: str, cmd: list[str] | None = None, run=None) -> str:
     return f"{client}: added (`{client} mcp list` shows it)"
 
 
+def _register_clients(selection: str | None, cfg: C.Config, say: Callable[[str], None], *,
+                      asking: bool, yes: bool) -> tuple[list[str], dict[str, str]]:
+    if selection == "all":
+        want = coding_agents()
+    elif selection is not None:
+        want = [] if selection == "none" else [c.strip() for c in selection.split(",") if c.strip()]
+    else:
+        want = coding_agents() if asking or yes else []
+        if asking and want and not _yes(f"3. Give your coding agents a computer too? Adds Legato to {', '.join(want)}"):
+            want = []
+    added, errors = [], {}
+    for client in want:
+        try:
+            say(f"   {add_mcp(client)}")
+            added.append(client)
+        except (RuntimeError, ValueError, OSError) as e:
+            errors[client] = str(e)
+            say(f"   {client}: {e}")
+    if added:
+        say("   Ask your coding agent to use a desktop app or check something on screen. It can drive Legato directly.")
+        if cfg.api_key_env and not cfg.api_key:
+            save = f"--add-key {cfg.provider}" if cfg.provider in C.KEYED else "--api-key -"
+            say(f"   For delegation to a separate model, your key is read from {C.env_name(cfg.api_key_env)}, "
+                f"which a coding agent may not pass on. Save the key with `legato setup {save}`.")
+    elif selection == "all" and not want:
+        errors["all"] = "No supported coding agents found."
+        say(f"   {errors['all']}")
+    return added, errors
+
+
 # ------------------------------------------------------------ the checks
 def permission_lines(request: bool = False) -> list[str]:
     """macOS: one line per permission that is off, with the fix. request=True first shows the system's own prompts
@@ -259,8 +290,8 @@ def _main(argv) -> int:
                                       "path/to/file.py:function (docs/sandboxes.md)")
     ap.add_argument("--app", help="background mode: always work in this app (default: the app the task names, else "
                                   "Safari)")
-    ap.add_argument("--mcp", help=f"add Legato to these coding agents ({', '.join(CLIENTS)}, all found, or none); "
-                                  "default: ask, or with --yes all found")
+    ap.add_argument("--mcp", help=f"add Legato to these coding agents ({', '.join(CLIENTS)}, all found, or none). "
+                                  "Use this option alone to register desktop tools without setting up a model.")
     ap.add_argument("--try", dest="try_task", nargs="?", const=FIRST_TASK, metavar="TASK",
                     help="run a first task after setup (default task: the Eiffel Tower on Wikipedia)")
     ap.add_argument("--coords", choices=["pixels", "norm1000"],
@@ -289,6 +320,14 @@ def _main(argv) -> int:
             print(*args, **kw)
     if a.add_key:
         return add_key(a, cfg, say, asking)
+    if a.mcp is not None and a.mcp != "none" and all(value is None for value in (
+            a.provider, a.model, a.base_url, a.api_key, a.api_key_env, a.coords, a.desktop, a.app, a.try_task)):
+        if not any(c.strip() for c in a.mcp.split(",")):
+            ap.error("--mcp needs at least one coding agent, all, or none")
+        added, errors = _register_clients(a.mcp, cfg, say, asking=False, yes=a.yes)
+        if a.json:
+            print(json.dumps({"mcp_added": added, "mcp_errors": errors}))
+        return int(bool(errors))
     from legato import __version__
     say(f"Legato {__version__} setup: your model, where it works, and your coding agents "
         f"(kept in {C.path()}).\n")
@@ -455,29 +494,10 @@ def _main(argv) -> int:
     say(f"\nSaved to {path}. Legato will work {where}.")
 
     # 3. coding agents
-    found = coding_agents()
-    if a.mcp is not None:
-        want = found if a.mcp == "all" else [] if a.mcp == "none" else [c.strip() for c in a.mcp.split(",") if c.strip()]
-    elif asking and found:
-        say("")
-        want = found if _yes(f"3. Give your coding agents a computer too? Adds Legato to {', '.join(found)}") else []
-    else:
-        want = found if a.yes else []
-    added = []
-    for c in want:
-        try:
-            line = add_mcp(c)
-            added.append(c)
-            say(f"   {line}")
-        except (RuntimeError, ValueError, OSError) as e:
-            say(f"   {c}: {e}")
-    if added and cfg.api_key_env and not cfg.api_key:      # only the variable's name is saved, not the key
-        save = f"--add-key {cfg.provider}" if cfg.provider in C.KEYED else "--api-key -"
-        say(f"   Your key is read from {C.env_name(cfg.api_key_env)}, which a coding agent may not pass on to Legato. "
-            f"If a task there says the key is missing, save it: legato setup {save}")
+    added, errors = _register_clients(a.mcp, cfg, say, asking=asking, yes=a.yes)
 
     if a.json:
-        print(json.dumps({**state(), "mcp_added": added}))
+        print(json.dumps({**state(), "mcp_added": added, "mcp_errors": errors}))
         return 0
     # 4. a first task
     task = a.try_task
