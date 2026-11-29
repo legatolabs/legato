@@ -318,7 +318,7 @@ class Plan:
     failed: bool = False
     cut_off: bool = False       # the reply hit the token limit before any action (a thinking model ran out of room)
     invalid: str = ""           # plan mode: why a step could not be read; it and the steps after it did not run
-    handoff: bool = False       # the model yielded the entire turn for the person to authenticate
+    handoff: bool = False       # yield to the person after the preceding steps finish
 
 
 # How a run ended (RunResult.status); docs/python.md has the table of what to do about each:
@@ -503,8 +503,8 @@ class Harness:
         wait_for and labelled clicks, and without a `bash` tool in `tools` it leaves out shell steps: plans are then
         screen actions, and done comes in a turn of its own.
         on_auth_handoff: in plan mode, a synchronous callback for a login or verification challenge the model
-        recognizes. The entire plan is discarded. Return True after the person explicitly resumes on this desktop;
-        False ends the run. The host controls how long it waits for the person."""
+        recognizes. Earlier steps run first. Return True to resume from the current screen or False to stop.
+        The host controls how long it waits for the person."""
         if on_auth_handoff is not None and (not plan or planner is not None):
             raise ValueError("on_auth_handoff requires plan=True without a separate planner")
         self.on_auth_handoff = on_auth_handoff
@@ -621,9 +621,10 @@ class Harness:
             sys_text = plans.fit_system(sys_text, *self._plan_can()).format(
                 w=w, h=h, coords=COORDS[self.coords], batch=self.plan_max)
             if self.on_auth_handoff is not None:
-                sys_text += ("\nIf the task needs a login, verification code, passkey or CAPTCHA, use the "
-                             "auth_handoff step alone. The person completes it in the app. Never ask for, read or "
-                             "enter credentials or solve the challenge. Resume work from the new screen.")
+                sys_text += ("\nUse the signed-in session when available. Continue through ordinary sign-in "
+                             "navigation, including a known account choice. When the next step needs the person "
+                             "to enter private information, approve a passkey or complete a verification challenge, "
+                             "end the plan with auth_handoff. The person completes it in the app.")
             if self.progress_note:
                 sys_text += plans.PROGRESS_NOTE
         else:
@@ -865,17 +866,19 @@ class Harness:
             if note:
                 plan.reply.append(f"Progress: {note[:300]}")
         steps = plans.plan_steps(rec) or []
-        if any(str(st.get("action", "")).strip().lower() == "auth_handoff" for st in steps):
-            # A handoff anywhere in the reply takes priority, including over shell, typing and done.
-            plan.handoff = True
-            plan.reply = ["auth_handoff"]
-            return plan
         shell = next((t for t in self.tools.values() if t.name == "bash"), None)
         labels = self._plan_can()[2]
         no_reader = ("this computer has no text reader, so {kind} can't run: click by coordinate, and look at the "
                      "screen in your next turn instead of waiting for a label")
         for st in steps[: self.plan_max]:
             kind = str(st.get("action", "")).lower().strip()
+            if kind == "auth_handoff":
+                plan.reply.append(kind)
+                if self.on_auth_handoff is None:
+                    plan.invalid = "this run has no authentication handoff"
+                else:
+                    plan.handoff = True
+                break
             plan.reply.append(json.dumps({k: v for k, v in st.items() if v is not None}, ensure_ascii=False))
             if kind in ("done", "fail"):
                 plan.done, plan.failed = kind == "done", kind == "fail"
@@ -953,12 +956,6 @@ class Harness:
             png = env.observe().screenshot
             timing["obs_s"] += time.monotonic() - t
             return png
-
-        if plan.handoff:
-            timing["plan_steps"], timing["plan_ran"] = 0, 0
-            if self.on_auth_handoff is None or self.on_auth_handoff() is not True:
-                raise NeedsYes("Authentication needs a person at the computer.")
-            return [look()], ["The person returned control. Check the current screen before continuing."]
 
         def find(label: str, near):
             t = time.monotonic()
@@ -1054,6 +1051,11 @@ class Harness:
         timing["plan_steps"], timing["plan_ran"] = n, ran
         if stop:
             timing["plan_stop"] = stop[:120]
+        elif plan.handoff and self.on_auth_handoff is not None:
+            timing["auth_handoff"] = True
+            if self.on_auth_handoff() is not True:
+                raise NeedsYes("Authentication needs a person at the computer.")
+            return [look()], results + ["The person returned control. Check the current screen before continuing."]
         last = plan.actions[ran - 1] if ran else None
         if checked_screen is not None:
             pngs.append(checked_screen)          # the screenshot on which the final wait succeeded or timed out

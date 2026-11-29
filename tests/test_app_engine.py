@@ -176,32 +176,35 @@ def test_auth_handoff_waits_without_acting_or_observing_and_replans(server, tmp_
 
     def capture():
         frames.append(len(frames))
-        return png((255, 0, 0) if len(frames) == 1 else (0, 255, 0))
+        return png((0, 255, 0) if release.is_set() else (255, 0, 0))
 
-    mixed = [{"action": "type", "text": "stale"}, {"action": "done"}, {"action": "auth_handoff"}]
+    mixed = [{"action": "key", "keys": "Tab"}, {"action": "auth_handoff"},
+             {"action": "type", "text": "stale"}, {"action": "done"}]
     server["script"] = [{"tool_calls": [{"type": "function", "function": {
         "name": "plan", "arguments": json.dumps({"steps": mixed})}}]}, {"content": '{"action": "done"}'}]
     run = Run(FakeLink(respond), {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
-              env_factory=lambda run: Env(capture, execute=env_actions.append))
+              env_factory=lambda run: Env(capture, execute=env_actions.append, fixed_wait_s=0))
     thread = threading.Thread(target=run)
     thread.start()
     try:
         assert waiting.wait(5)
-        assert len(frames) == len(server["bodies"]) == 1 and not env_actions
+        assert len(frames) == 2 and len(server["bodies"]) == 1
+        assert [a.type for a in env_actions] == ["key"]
         schema = server["bodies"][0]["tools"][0]["function"]["parameters"]
         assert "auth_handoff" in schema["properties"]["steps"]["items"]["properties"]["action"]["enum"]
     finally:
         release.set()
         thread.join(5)
     assert not thread.is_alive() and run.record["status"] == expected
-    assert not env_actions and run.record["turns"][0]["actions"] == ["authentication handoff"]
+    assert [a.type for a in env_actions] == ["key"]
+    assert run.record["turns"][0]["actions"] == [env_actions[0].describe(), "authentication handoff"]
     if expected == "done":
-        assert len(frames) == len(server["bodies"]) == 2
+        assert len(frames) == 3 and len(server["bodies"]) == 2
         turns = server["bodies"][1]["messages"]
         assert "person returned control" in str(turns[-1])
         assert turns[-1]["content"][-1]["image_url"] != turns[1]["content"][-1]["image_url"]
     else:
-        assert len(frames) == len(server["bodies"]) == 1
+        assert len(frames) == 2 and len(server["bodies"]) == 1
 
 
 def test_text_handoff_after_a_silent_turn_still_rechecks_the_new_screen(server, tmp_path):

@@ -53,14 +53,35 @@ def test_a_plan_runs_shell_a_click_by_name_a_wait_and_finishes_in_one_call(serve
     assert res.timings[0]["plan_steps"] == 3 and res.timings[0]["plan_ran"] == 3
 
 
-def test_unattended_handoff_in_text_stops_before_a_shell_step(server):
-    ran = []
-    server["script"] = [{"content": '{"steps":[{"action":"shell","command":"echo stale"},{"action":"auth_handoff"}]}'}]
-    h = legato.Harness("m", server["url"], tools=[shell(ran)], plan=True)
-    res = h.run("t", fake_env([]))
-    assert res.status == "stopped" and not res.done and not ran
-    assert res.error == "Authentication needs a person at the computer." and len(server["bodies"]) == 1
+def test_an_unavailable_handoff_lets_the_model_choose_another_step(server):
+    acts = []
+    server["script"] = [{"content": '{"steps":[{"action":"key","keys":"Tab"},{"action":"auth_handoff"}]}'},
+                        {"content": '{"action":"done"}'}]
+    res = legato.Harness("m", server["url"], plan=True).run("t", fake_env(acts))
+    assert res.done and [a.type for a in acts] == ["key"]
     assert "auth_handoff" not in json.dumps(server["bodies"][0]["tools"])
+    assert "no authentication handoff" in str(server["bodies"][1]["messages"][-1])
+
+
+def test_handoff_respects_the_step_limit_and_an_earlier_done(server):
+    handoffs, acts = [], []
+    keys = [{"action": "key", "keys": "Tab"}] * 2
+    server["script"] = [{"content": json.dumps({"steps": keys + [{"action": "auth_handoff"}]})},
+                        {"content": '{"steps":[{"action":"done"},{"action":"auth_handoff"}]}'}]
+    h = legato.Harness("m", server["url"], plan=True, plan_max_steps=2, on_auth_handoff=lambda: handoffs.append(1))
+    res = h.run("t", fake_env(acts))
+    assert res.done and not handoffs and len(acts) == 2 and res.steps == 2
+
+
+def test_a_failed_prerequisite_skips_the_handoff(server):
+    handoffs, ran = [], []
+    server["script"] = [{"content": '{"steps":[{"action":"shell","command":"open app"},{"action":"auth_handoff"}]}'},
+                        {"content": '{"action":"done"}'}]
+    h = legato.Harness("m", server["url"], plan=True, tools=[shell(ran, fail_on="open")],
+                       on_auth_handoff=lambda: handoffs.append(1))
+    res = h.run("t", fake_env([]))
+    assert res.done and not handoffs and ran == ["open app"] and "auth_handoff" not in res.timings[0]
+    assert "failed" in str(server["bodies"][1]["messages"][-1])
 
 
 def test_a_label_that_is_not_there_stops_the_plan_and_the_model_sees_why(server, monkeypatch):
