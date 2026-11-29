@@ -500,7 +500,7 @@ final class AppController: NSObject {
                 let r = await AppQuit.quit(names)
                 self.lastEngineAt = Date()
                 self.monitor.endActing()
-                self.engine.reply(id, ["quit": r.quit, "unsaved": r.unsaved])
+                self.engine.reply(id, ["quit": r.quit, "unsaved": r.unsaved, "still_open": r.stillOpen])
             }
         case "resolve_unsaved":
             let name = m["app"] as? String ?? "", discard = m["discard"] as? Bool ?? false

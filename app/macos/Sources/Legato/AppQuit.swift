@@ -14,83 +14,101 @@ enum AppQuit {
             .compactMap(\.localizedName)
     }
 
-    /// Ask each app to quit and wait for them. An app still running with a save panel up is `unsaved` as soon as
-    /// the panel shows (about a second); one slow to quit gets up to `timeout`.
-    static func quit(_ names: [String], timeout: TimeInterval = 8) async -> (quit: [String], unsaved: [String]) {
-        let apps = names.compactMap { n in AppFocus.find(name: n, bundle: nil, url: nil).map { (n, $0) } }
-        for (_, app) in apps { app.terminate() }
-        let t0 = Date()
-        var lastLook = Date.distantPast
-        while Date().timeIntervalSince(t0) < timeout {
-            let open = apps.filter { !$0.1.isTerminated }
-            if open.isEmpty { break }
-            if Date().timeIntervalSince(t0) > 0.8, Date().timeIntervalSince(lastLook) > 0.3 {
-                lastLook = Date()
-                if open.allSatisfy({ find(in: $0.1.processIdentifier, titles: discard + keep) != nil }) { break }
-            }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        return (apps.filter { $0.1.isTerminated }.map(\.0), apps.filter { !$0.1.isTerminated }.map(\.0))
+    private struct Prompt {
+        let app: NSRunningApplication
+        let panel: AXUIElement
+        let discard: AXUIElement
+        let cancel: AXUIElement
+        let title: String
     }
+    private static var pending: [String: Prompt] = [:]
 
-    /// The buttons that answer a quit's save panel, in the order to try them. macOS 26 says "Discard Changes and Quit"
-    /// or "Quit Anyway" for several documents; a single one asks "Don't Save" or "Delete".
-    static let discard = ["Discard Changes and Quit", "Quit Anyway", "Don’t Save", "Don't Save", "Delete", "Discard Changes"]
-    static let keep = ["Cancel"]
-
-    /// Press `discard` or Cancel on the app's save panels (a panel can lead to the next one), then wait for it to quit.
-    /// Stop stops discarding at the next panel.
-    /// Whether it quit, and the buttons pressed.
-    static func resolve(_ name: String, discard: Bool, timeout: TimeInterval = 3,
-                        stopped: () -> Bool = { false }) async -> (quit: Bool, pressed: [String]) {
-        guard let app = AppFocus.find(name: name, bundle: nil, url: nil) else { return (true, []) }
-        var pressed: [String] = []
-        for _ in 0..<6 where !app.isTerminated && !(discard && stopped()) {
-            guard let (button, title) = find(in: app.processIdentifier, titles: discard ? Self.discard : Self.keep) else {
-                if !discard { break }
-                try? await Task.sleep(nanoseconds: 300_000_000)
+    /// Bind a decision only to a fresh, recognizable save panel of the exact process asked to quit.
+    static func quit(_ names: [String], timeout: TimeInterval = 8) async -> (quit: [String], unsaved: [String], stillOpen: [String]) {
+        pending.removeAll()
+        var waiting: [(String, NSRunningApplication)] = []
+        var quit: [String] = [], unsaved: [String] = [], stillOpen: [String] = []
+        for name in names {
+            let matches = NSWorkspace.shared.runningApplications.filter {
+                $0.localizedName == name && $0.activationPolicy == .regular &&
+                    $0.bundleIdentifier != Bundle.main.bundleIdentifier && $0.bundleIdentifier != "com.apple.finder"
+            }
+            guard matches.count == 1, let app = matches.first,
+                  panels(app)?.isEmpty == true, app.terminate() else {
+                stillOpen.append(name)
                 continue
             }
-            AXUIElementPerformAction(button, kAXPressAction as CFString)
-            pressed.append(title)
-            if !discard { break }
-            let t0 = Date()
-            while Date().timeIntervalSince(t0) < timeout / 3, !app.isTerminated {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-            }
+            waiting.append((name, app))
         }
-        if discard {
-            let t0 = Date()
-            while Date().timeIntervalSince(t0) < timeout, !app.isTerminated {
-                try? await Task.sleep(nanoseconds: 100_000_000)
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while !waiting.isEmpty {
+            waiting.removeAll { entry in
+                let (name, app) = entry
+                if app.isTerminated { quit.append(name); return true }
+                if let prompt = savePrompt(app) {
+                    pending[name] = prompt
+                    unsaved.append(name)
+                    return true
+                }
+                return false
             }
-        } else if !app.isTerminated {
-            _ = await AppFocus.bring(name: name, bundle: nil, url: nil, timeout: 0.5)
+            if waiting.isEmpty || ProcessInfo.processInfo.systemUptime >= deadline { break }
+            try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        return (app.isTerminated, pressed)
+        return (quit, unsaved, stillOpen + waiting.map { $0.0 })
     }
 
-    /// The first button, in `titles` order, in the app's sheets and dialog windows.
-    static func find(in pid: pid_t, titles: [String]) -> (AXUIElement, String)? {
-        let root = AXUIElementCreateApplication(pid)
-        var found: [String: AXUIElement] = [:]
-        func walk(_ e: AXUIElement, depth: Int) {
+    /// Each choice applies to one visible panel and can be consumed once.
+    static func resolve(_ name: String, discard: Bool, timeout: TimeInterval = 3,
+                        stopped: () -> Bool = { false }) async -> (quit: Bool, pressed: [String]) {
+        guard let initial = pending.removeValue(forKey: name) else { return (false, []) }
+        if initial.app.isTerminated { return (true, []) }
+        guard !stopped(), let live = savePrompt(initial.app), CFEqual(initial.panel, live.panel),
+              CFEqual(initial.cancel, live.cancel), CFEqual(initial.discard, live.discard),
+              initial.title == live.title else { return (false, []) }
+        let button = discard ? live.discard : live.cancel
+        guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return (false, []) }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while discard && !initial.app.isTerminated && ProcessInfo.processInfo.systemUptime < deadline {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return (initial.app.isTerminated, [discard ? live.title : "Cancel"])
+    }
+
+    private static func savePrompt(_ app: NSRunningApplication) -> Prompt? {
+        guard let open = panels(app), open.count == 1, let panel = open.first else { return nil }
+        var buttons: [String: [AXUIElement]] = [:]
+        func walk(_ node: AXUIElement, _ depth: Int) {
             guard depth < 8 else { return }
-            if string(e, kAXRoleAttribute) == kAXButtonRole as String, let t = string(e, kAXTitleAttribute),
-               titles.contains(t), found[t] == nil {
-                found[t] = e
+            if string(node, kAXRoleAttribute) == kAXButtonRole as String, let title = string(node, kAXTitleAttribute) {
+                buttons[title, default: []].append(node)
             }
-            for c in children(e) { walk(c, depth: depth + 1) }
+            for child in children(node) { walk(child, depth + 1) }
         }
-        var windows: CFTypeRef?
-        AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &windows)
-        for w in (windows as? [AXUIElement]) ?? [] {             // only save panels: never a document's own Delete
-            let sub = string(w, kAXSubroleAttribute)
-            if sub == kAXDialogSubrole as String || sub == kAXSystemDialogSubrole as String { walk(w, depth: 0); continue }
-            for c in children(w) where string(c, kAXRoleAttribute) == kAXSheetRole as String { walk(c, depth: 0) }
+        walk(panel, 0)
+        guard let cancel = buttons["Cancel"], cancel.count == 1 else { return nil }
+        var titles = ["Discard Changes and Quit"]
+        if buttons["Save"]?.count == 1 { titles += ["Don’t Save", "Don't Save", "Discard Changes"] }
+        let choices = titles.filter { buttons[$0] != nil }
+        guard choices.count == 1, let title = choices.first, let choice = buttons[title], choice.count == 1 else { return nil }
+        return Prompt(app: app, panel: panel, discard: choice[0], cancel: cancel[0], title: title)
+    }
+
+    private static func panels(_ app: NSRunningApplication) -> [AXUIElement]? {
+        var value: CFTypeRef?
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        guard AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return nil }
+        var result: [AXUIElement] = []
+        for window in windows {
+            let subrole = string(window, kAXSubroleAttribute)
+            if subrole == kAXDialogSubrole as String || subrole == kAXSystemDialogSubrole as String {
+                result.append(window)
+            } else {
+                result += children(window).filter { string($0, kAXRoleAttribute) == kAXSheetRole as String }
+            }
         }
-        for t in titles { if let e = found[t] { return (e, t) } }
-        return nil
+        return result
     }
 
     private static func string(_ e: AXUIElement, _ attr: String) -> String? {

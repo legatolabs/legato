@@ -748,3 +748,20 @@ def test_apps_named_like_parts_of_apps_can_be_quit_without_asking():
         app = QuitApp(["Notes"])
         ae.quit_apps_tool(app.request, app.ask, task=task).handler({"apps": ["Notes"]})
         assert app.asked == ["quit Notes"], task
+
+
+def test_preserved_apps_cannot_be_quit_by_an_incorrect_tool_call():
+    from legato import app_engine as ae
+    for task in ("Keep Notes open.", "Quit Calculator but leave Notes open.", "Close everything except Notes.",
+                 "Please do not quit Notes.", "Don’t close Notes!"):
+        app = QuitApp(["Calculator", "Notes"])
+        tool = ae.quit_apps_tool(app.request, lambda question: True, task=task)
+        tool.handler({"apps": ["Notes"]})
+        assert not any(name == "quit_apps" for name, _ in app.calls), task
+
+
+def test_an_explicit_empty_selection_cannot_quit_all_apps():
+    from legato import app_engine as ae
+    app = QuitApp(["Notes", "Chess"])
+    ae.quit_apps_tool(app.request, app.ask).handler({"apps": []})
+    assert app.asked == [] and not any(name == "quit_apps" for name, _ in app.calls)

@@ -461,6 +461,13 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
         running = [a for a in (request("apps").get("apps") or []) if isinstance(a, str)]
         lower = {a.lower(): a for a in running}
         stay = {k.lower() for k in keep} | _ALWAYS_OPEN
+        for clause in re.split(r"[.;!?\n]", task.casefold().replace("’", "'")):
+            excluded = re.search(r"\b(?:keep|except(?: for)?|leave|apart from|other than|never|do not|don't)\b", clause)
+            if excluded:
+                rest = clause[excluded.end():]
+                stay.update(a for a in lower if re.search(r"(?<!\w)" + re.escape(a) + r"(?!\w)", rest))
+        if "apps" in args and not want:
+            return "nothing to quit: the selected app list is empty."
         if want:
             targets = [lower[w.lower()] for w in want if w.lower() in lower and w.lower() not in stay]
             gone = [w for w in want if w.lower() not in lower]
@@ -476,7 +483,7 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
             return "nothing to quit" + (f" ({', '.join(gone)} not running)" if gone else "") + \
                 f". Open apps: {', '.join(running) or 'none'}."
         left = [] if want else [a for a in running if a not in targets and a.lower() not in _ALWAYS_OPEN]
-        if not (want and _asked_to_quit(task, targets)) and \
+        if not (want and _asked_to_quit(task, targets, running + quit_all)) and \
                 not ask(f"quit {', '.join(targets)}" + (f" ({', '.join(left)} {'stays' if len(left) == 1 else 'stay'} open)" if left else "")):
             return "not run: the person said no to quitting these apps."
         r = request("quit_apps", apps=targets)
@@ -494,10 +501,13 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
                 kept.append(app + ": kept open with its unsaved changes, as the person chose")
             else:
                 kept.append(app + ": still open, its save panel is in front")
+        unresolved = [app for app in r.get("still_open", []) if isinstance(app, str)]
         lines = [f"quit: {', '.join(quit_) or 'none'}"]
         if kept or chosen:
             lines.append("still open: " + "; ".join(kept + [c + ": kept open earlier, as the person chose"
                                                             for c in chosen]))
+        if unresolved:
+            lines.append("still open, review in the app: " + ", ".join(unresolved))
         if gone:
             lines.append(f"not running: {', '.join(gone)}")
         if left:
@@ -506,6 +516,8 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
         still = [k.split(':')[0] for k in kept] + [c for c in chosen if c not in {k.split(':')[0] for k in kept}]
         handler.summary = (f"Quit {', '.join(quit_all)}." if quit_all else "Nothing quit.") + "".join(
             f" {k} stays open with its unsaved changes." for k in still)
+        if unresolved:
+            handler.summary += f" Review {', '.join(unresolved)} in the app."
         if any("as the person chose" in k for k in kept) or chosen:
             lines.append("That is the person's answer: don't quit those again; the task is done.")
         return "\n".join(lines)
@@ -513,19 +525,13 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
     return Tool("quit_apps", QUIT_HINT, _QUIT_ARGS, handler)
 
 
-_PART_OF_APP = re.compile(r"\b(?:tabs?|windows?|documents?|docs?|pages?|files?|chats?|notes?|messages?)\b", re.I)
-
-
-def _asked_to_quit(task: str, apps: list[str]) -> bool:
-    """The person's own words say to quit or close each of these apps by name, and not a tab, window or document
-    in one: "close the Safari tab" is still asked about."""
-    rest = task
-    for a in apps:
-        rest = re.sub(r"(?<!\w)" + re.escape(a) + r"(?!\w)", " ", rest)      # as written: "Notes" the app, not "notes"
-    if _PART_OF_APP.search(rest):
+def _asked_to_quit(task: str, targets: list[str], known: list[str]) -> bool:
+    """Skip confirmation only for a complete affirmative command listing known apps."""
+    command = re.fullmatch(r"(?:please\s+)?(?:quit|close|exit)\s+(.+?)[.!]?", task.strip(), re.I)
+    if not command:
         return False
-    return all(re.search(r"\b(?:quit|close|exit)\b[^.;!?\n]*?(?<!\w)" + re.escape(a) + r"(?!\w)", task, re.I)
-               for a in apps)
+    names = {part.strip().casefold() for part in re.split(r",\s*(?:and\s+)?|\s+(?:and|&)\s+", command[1], flags=re.I)}
+    return names <= {name.casefold() for name in known} and all(app.casefold() in names for app in targets)
 
 
 class Replan(Exception):
