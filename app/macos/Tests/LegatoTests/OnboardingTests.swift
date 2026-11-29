@@ -74,6 +74,7 @@ extension OnboardingTests {
         XCTAssertEqual(hudStatus, 0)
         XCTAssertEqual(allowed, false)
         hud.panel.orderOut(nil)
+        model.phase = .idle
         let command = CommandBarController(model: model, settings: AppSettings(), prior: { nil },
                                            submit: { _, _, _ in }, stop: {}, openSettings: {})
         command.panel.makeKeyAndOrderFront(nil)
