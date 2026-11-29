@@ -134,3 +134,7 @@ in window coordinates. Use a current point with `desktop_act`, then read again t
 These points describe the control’s reported frame. A covered control or a layout change can
 affect what a click reaches. Tasks that depend on colors, drawings or other pixel-only evidence
 need a visibly rendered frame.
+
+If macOS denies Screen Recording, the open reply includes that permission warning too.
+A screenshot may then contain only wallpaper. Grant Screen Recording to the host app
+before running a task that relies on the captured pixels.

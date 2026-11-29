@@ -177,3 +177,7 @@ of Legato Cloud, in beta ([rl.md](rl.md)).
 Use `--desktop` or `--sandbox` with the same desktop name in `legato setup`, `legato init`,
 `legato run` and `legato mcp`. For example, `legato mcp --desktop docker` uses a Docker desktop.
 For the machine running MCP, choose `--screen`. Choose one desktop per server invocation.
+
+The Linux screen desktop uses X11. A process started over SSH, in CI or in a service
+needs access to an X display for screen input. On a headless host, select Docker or a
+custom sandbox explicitly. A pure Wayland session has no X11 display to attach to.

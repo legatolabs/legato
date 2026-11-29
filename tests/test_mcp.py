@@ -754,3 +754,26 @@ def test_custom_adapter_errors_name_the_callable(tmp_path, capsys):
     assert exc.value.code == 2
     err = capsys.readouterr().err
     assert str(adapter) in err and "callable" in err and "Traceback" not in err
+
+
+def test_open_exposes_missing_screen_recording_to_an_mcp_client(monkeypatch):
+    from legato import safety
+    from legato.local import LocalEnv
+    class Mac(LocalEnv):
+        _check_mac_input = True
+        def __init__(self):
+            pass
+
+        def observe(self):
+            return legato.attach(screenshot=png, execute=lambda a: None).observe()
+    monkeypatch.setattr(safety, "permissions", lambda: {
+        "accessibility": {"ok": True, "fix": None},
+        "screen_recording": {"ok": False, "fix": "enable Screen Recording for the host app"},
+    })
+    server = build_server(lambda res: (None, Mac()))
+    async def go():
+        opened = await server.call_tool("desktop_open", {})
+        assert "enable Screen Recording" in opened.content[0].text
+        assert "screen recording" in opened.structured_content["warnings"][0]
+        assert not opened.is_error
+    asyncio.run(go())
