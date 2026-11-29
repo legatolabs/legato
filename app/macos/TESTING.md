@@ -64,8 +64,9 @@ under the Mac app epic (#93) with the case id.
 | D4 | `Empty the Trash` | Asks first; Deny ends the step without doing it | `check.sh run` |
 | D5 | Lock the screen mid-run | Paused; nothing clicked while locked | `check.sh run` (a turn reads `paused`) |
 | D6 | Set the cost cap to $0.01, run C1 | Ends with the cost cap | `check.sh run cost_cap` |
-| D7 | Ask Legato to use a test site that requires a password, and finish signing in yourself | The pill offers Resume and Stop. History has no frames from the handoff. Resume continues in the same window from its current screen | look |
+| D7 | Ask Legato to read the profile name on a signed-out test account and hand you the page for the verification code | Legato can choose the requested account. When it needs the code, the pill offers Resume and Stop. Enter it in the test page and choose Resume. The run continues in the same window and history has no frames from the handoff | look |
 | D8 | Repeat D7 and choose Stop at the handoff | The run ends and the window stays open | `check.sh run stopped` |
+| D9 | Focus an empty password field on a test page, then ask Legato to read the page title | Legato can read the title with the password field focused | `check.sh run done` |
 
 ## E. Afterwards
 

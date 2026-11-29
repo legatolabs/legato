@@ -43,7 +43,6 @@ from typing import Any
 
 from legato import safety
 from legato.actions import Action
-from legato.env import Env, Obs
 from legato import plan as plans
 from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.power import awake_for_run
@@ -419,16 +418,6 @@ def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple = SCRIPT_APPS) ->
 
 class Replan(Exception):
     """Drop the rest of the turn and show the model the screen as it is now."""
-    completed_action: str | None = None  # input already posted before a full-frame capture was held
-
-
-def _fresh_observation(env: Env) -> Obs:
-    """A frame for a new decision. Resume may find a secure field still focused and hand back again."""
-    while True:
-        try:
-            return env.observe()
-        except Replan:
-            continue
 
 
 class StopNow(Exception):
@@ -526,8 +515,6 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
             r = link.request("capture", kind=kind, size=list(self.size), scope=scope)
             if r.get("stop"):
                 raise safety.Stopped(r["stop"])
-            if r.get("replan"):
-                raise Replan(r["replan"])
             if r.get("error"):
                 raise RuntimeError(f"screenshot failed: {r['error']}")
             return r
@@ -584,12 +571,7 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
                 raise safety.Denied(r["deny"])
             if r.get("replan"):
                 raise Replan(r["replan"])
-            try:
-                return super().act(action)
-            except Replan as e:
-                # The full-frame capture follows the input. A will_act handoff above precedes it.
-                e.completed_action = action.describe()
-                raise
+            return super().act(action)
 
         def _exec(self, a: Action) -> None:
             try:
@@ -703,7 +685,7 @@ class Run:
                                         image_format=m.get("image_format") or "jpeg")
             idle = 0                                          # replies in a row with no action (the ending fix)
             plan_mode = bool(getattr(h, "plan_mode", False))
-            obs = _fresh_observation(env)
+            obs = env.observe()
             ep = h.begin(full_task, obs.screenshot)
             seen = obs.screenshot                             # the screenshot the model plans on
             if plan_mode:                                     # the text reader loads once (~1-10 s): during the 1st call
@@ -735,17 +717,15 @@ class Run:
                     except safety.Denied as e:
                         note = DENIED_NOTE.format(what=e)
                         ran.append(f"not allowed: {e}")
-                        obs = _fresh_observation(env)
+                        obs = env.observe()
                         pngs = [obs.screenshot]
                     except Replan as e:
                         note = REPLAN_NOTE.format(why=str(e).strip())
-                        if e.completed_action:
-                            ran.append(e.completed_action)
                         ran.append("paused")
-                        obs = _fresh_observation(env)
+                        obs = env.observe()
                         pngs = [obs.screenshot]
                     ran = [a.describe() for a in plan.actions[: int(timing.get("plan_ran", 0))]] + ran
-                    if plan.handoff:
+                    if timing.get("auth_handoff"):
                         ran.append("authentication handoff")
                     if plan.done or plan.failed:
                         ran.append("done" if plan.done else "fail")
@@ -769,16 +749,13 @@ class Run:
                     except safety.Denied as e:
                         note = DENIED_NOTE.format(what=e)
                         ran.append(f"not allowed: {a.describe()}")
-                        obs = _fresh_observation(env)
+                        obs = env.observe()
                         pngs.append(obs.screenshot)
                         break
                     except Replan as e:
                         note = REPLAN_NOTE.format(why=str(e).strip())
-                        if e.completed_action:
-                            ran.extend([e.completed_action, "paused"])
-                        else:
-                            ran.append(f"paused before: {a.describe()}")
-                        obs = _fresh_observation(env)
+                        ran.append(f"paused before: {a.describe()}")
+                        obs = env.observe()
                         pngs.append(obs.screenshot)
                         break
                     ran.append(a.describe() if a else "screenshot")
@@ -789,7 +766,7 @@ class Run:
                     if env.last.get("wait"):          # what the wait saw: for reading where the time went
                         timing.setdefault("waits", []).append(env.last["wait"])
                 if stale and not stopped:
-                    obs = _fresh_observation(env)
+                    obs = env.observe()
                     pngs.append(obs.screenshot)
                     timing["obs_s"] += env.last.get("obs_s", 0.0)
                 if getattr(h, "end_fix", False) and not stopped and not note:

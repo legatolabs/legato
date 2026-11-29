@@ -16,16 +16,16 @@ macOS 14 or later · signed and notarized, and it updates itself.
 ## Using it
 
 - **Ask:** hold Fn and say the task, or tap Fn (or ⌥⇧Space) and type it. Legato starts where you are: the app in
-  front, its window and any selected text go to the model with the task.
+  front, its window and selected text go to the model with the task. Legato omits selections from fields
+  macOS identifies as secure.
 - **Watch:** a pill at the bottom of the screen says what it is doing, and a cursor glides to each target and names
   it ("Click · Send").
 - **Take over:** move the mouse, click or press a key and it pauses; it looks at the screen again before it goes on.
   Esc stops it.
-- **Sign in yourself.** When the model recognizes a login, two-factor prompt or CAPTCHA, it can hand you the
-  current window. Legato also pauses before clicking a field macOS identifies as secure. With one focused, it
-  pauses before capturing a frame for the model or starting a keyboard action.
-  Finish verification in the app and choose **Resume**. While the handoff is waiting, the run takes no screenshots
-  and makes no model calls. On Resume it looks at the screen again. Custom controls can go unrecognized.
+- **Sign in yourself.** The model can use your existing session or choose the account you specified. When the
+  next step needs private input, your approval or verification, it can hand you the current window. Complete
+  that step in the app and choose **Resume**. The run takes no screenshots and makes no model calls while the
+  handoff waits. Resume gives the model a fresh view.
 - **Risky actions wait for your yes:** clicking Send, Delete, Pay or Sign out, quitting apps, deleting files, and
   shell commands that delete, send or change settings.
 - **Switch models** from the command bar (⌘1 to ⌘4, ⌘K for all).

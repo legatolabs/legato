@@ -217,18 +217,6 @@ def test_text_handoff_after_a_silent_turn_still_rechecks_the_new_screen(server, 
     assert rec["turns"][1]["actions"] == ["authentication handoff"]
 
 
-def test_secure_field_before_first_frame_waits_and_retries_without_a_model_call(tmp_path):
-    replies = iter([{"replan": "Returned control"}, {"replan": "Still focused"}, {"stop": "Stopped"}])
-    link = FakeLink(lambda method, params: next(replies))
-    run = Run(link, {"runs_dir": str(tmp_path)}, env_factory=lambda run: app_env(link, run, gui=FakeGui()),
-              harness=FakeHarness([]))
-    rec = run()
-    assert rec["status"] == "stopped" and rec["message"] == "Stopped"
-    requests = [m for m in link.sent if m.get("type") == "request"]
-    assert [m["kind"] for m in requests] == ["png", "png", "png"]
-    assert not link.events("thinking") and "first" not in rec
-
-
 def test_a_denied_action_is_reported_and_the_run_goes_on(tmp_path):
     def fx(a):
         raise safety.Denied("click Send")
@@ -306,27 +294,6 @@ def app_link(tmp_path, will_act=None, confirm=True):
 
 class _Run:
     stopping = False
-
-
-def test_capture_handoff_after_input_drops_remaining_steps_and_keeps_completed_ones(server, tmp_path):
-    gui, held = FakeGui(), []
-    link = app_link(tmp_path)
-    normal_reply = link.answer
-
-    def reply(method, params):
-        if method == "capture" and params["kind"] == "png" and len(gui.calls) == 2 and not held:
-            held.append(True)
-            return {"replan": "The person returned control after authentication."}
-        return normal_reply(method, params)
-
-    link.answer = reply
-    steps = [{"action": "key", "keys": "Tab"}, {"action": "key", "keys": "Return"}, {"action": "type", "text": "stale"}]
-    server["script"] = [{"content": json.dumps({"steps": steps})}, {"content": '{"action":"done"}'}]
-    rec = Run(link, {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
-              env_factory=lambda run: app_env(link, run, gui=gui))()
-    assert rec["status"] == "done" and len(gui.calls) == 2 and held
-    assert rec["turns"][0]["actions"] == ["key Tab", "key Return", "paused"]
-    assert "returned control after authentication" in str(server["bodies"][1]["messages"][-1])
 
 
 def test_app_env_asks_before_each_action_and_says_when_its_input_is_done(tmp_path):

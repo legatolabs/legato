@@ -148,7 +148,7 @@ extension OnboardingTests {
 }
 
 extension OnboardingTests {
-    @MainActor func testSecureFieldIsRecognizedWithoutReadingItsContents() async throws {
+    @MainActor func testTaskContextOmitsSelectedPasswordText() async throws {
         guard AXIsProcessTrusted(), ProcessInfo.processInfo.environment["LEGATO_TEST_AX_PROBE"] != nil else {
             throw XCTSkip("This test needs an interactive Mac with Accessibility access for the test process.")
         }
@@ -156,24 +156,36 @@ extension OnboardingTests {
         app.setActivationPolicy(.regular)
         app.finishLaunching()
         app.activate(ignoringOtherApps: true)
+        let frame = NSRect(x: 0, y: 0, width: 240, height: 30)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 200, width: 240, height: 30),
                               styleMask: [.titled], backing: .buffered, defer: false)
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 30))
-        field.stringValue = "synthetic test value"
-        window.contentView = field
+        window.title = "Task context test"
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
-        XCTAssertTrue(window.makeFirstResponder(field))
-        let center = MainDisplay.fromAppKit(window.convertPoint(toScreen: NSPoint(x: 120, y: 15)))
-        let recognized = await Task.detached {
+
+        func context(_ field: NSTextField, expecting selection: String) async -> Bool {
+            window.contentView = field
+            guard window.makeFirstResponder(field) else { return false }
+            field.selectText(nil)
             for _ in 0..<20 {
-                if AX.focusedIsSecure(), let target = AX.element(at: center), target.isSecure && target.label.isEmpty {
-                    return true
-                }
+                let matches = await Task.detached {
+                    let observed = AX.frontContext()
+                    return observed.window == "Task context test" && observed.selection == selection
+                }.value
+                if matches { return true }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             return false
-        }.value
-        XCTAssertTrue(recognized)
+        }
+
+        let normal = NSTextField(frame: frame)
+        normal.stringValue = "ordinary selection"
+        let included = await context(normal, expecting: normal.stringValue)
+        XCTAssertTrue(included)
+
+        let password = NSSecureTextField(frame: frame)
+        password.stringValue = "synthetic password"
+        let omitted = await context(password, expecting: "")
+        XCTAssertTrue(omitted)
     }
 }

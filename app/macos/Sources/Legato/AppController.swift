@@ -458,11 +458,6 @@ final class AppController: NSObject {
         case "capture":
             let kind = m["kind"] as? String ?? "png"
             if model.stopping { engine.reply(id, ["stop": "stopped from the Legato app"]); return }
-            // Digests are computed locally for settle. Only a full frame goes to the model and run history.
-            if kind == "png", model.active, AX.focusedIsSecure() {
-                authenticationHandoff(id)
-                return
-            }
             let s = m["size"] as? [Double] ?? []
             let size = s.count == 2 ? CGSize(width: s[0], height: s[1]) : MainDisplay.frame.size
             let front = (m["scope"] as? String) == "app" ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
@@ -538,10 +533,6 @@ final class AppController: NSObject {
         let describe = m["describe"] as? String ?? type
         let x = (a["x"] as? NSNumber)?.doubleValue, y = (a["y"] as? NSNumber)?.doubleValue
 
-        if (type == "type" || type == "key") && AX.focusedIsSecure() {
-            authenticationHandoff(id)
-            return
-        }
         var caption = Self.caption(type: type, a: a, describe: describe)
         if let x, let y {
             let p = CGPoint(x: x, y: y)
@@ -549,10 +540,6 @@ final class AppController: NSObject {
             var el: AX.Element?
             if Self.clicks.contains(type) {
                 el = elementUnder(p)
-                if el?.isSecure == true {
-                    authenticationHandoff(id)
-                    return
-                }
                 if let label = el?.label, !label.isEmpty { caption += " · \(label)" }
             }
             model.line = caption
