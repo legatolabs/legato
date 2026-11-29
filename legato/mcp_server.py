@@ -185,10 +185,10 @@ def open_result(text: str, img: Any, out: dict, env: Env) -> Any:
     app that did not start marks it as an error (isError), with the desktop's id still there. With mcp 1, the text
     and the screen only."""
     from legato.local import LocalEnv
-    problem = env.input_permission_problem() if isinstance(env, LocalEnv) else None
-    if problem:
-        out["warnings"] = [problem]
-        text += "\n" + problem
+    warnings = env.permission_warnings() if isinstance(env, LocalEnv) else []
+    if warnings:
+        out["warnings"] = warnings
+        text += "\n" + "\n".join(warnings)
     if not NEW_MCP:
         return [text, img]
     return CallToolResult.model_validate({"content": [TextContent(type="text", text=text), img.to_image_content()],

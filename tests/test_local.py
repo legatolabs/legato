@@ -425,3 +425,12 @@ def test_mac_permission_loss_prevents_input_and_regrant_recovers(monkeypatch):
     access["ok"] = True
     e.act(Action("click", x=1, y=2))
     assert e.gui.calls
+
+
+def test_linux_screen_without_x11_display_fails_before_input(monkeypatch):
+    import pytest
+    from legato.env import DesktopStartError
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    with pytest.raises(DesktopStartError, match="X11 display.*--desktop docker"):
+        LocalEnv()

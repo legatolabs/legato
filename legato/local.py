@@ -21,6 +21,7 @@ from __future__ import annotations
 import atexit
 import hashlib
 import io
+import os
 import re
 import subprocess
 import sys
@@ -124,12 +125,21 @@ class MacMouse:
 
 
 def _need(name: str):
+    linux_input = name == "pyautogui" and sys.platform.startswith("linux")
+    display_help = ("Run Legato inside a logged-in X11 session with access to its display, or select "
+                    "--desktop docker or your own sandbox on a headless host.")
+    if linux_input and not os.environ.get("DISPLAY"):
+        raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
     try:
         return __import__(name)
     except ImportError as e:
         raise ImportError(f'driving this computer needs {name}: pip install "legatolabs[local]"') from e
     except SystemExit as e:                       # pyautogui exits on import on Linux without tkinter
         raise ImportError(f"{name} could not start: {e}") from None
+    except Exception as e:
+        if linux_input and type(e).__module__.startswith("Xlib."):
+            raise DesktopStartError(f"Cannot connect to the configured X11 display: {e}. {display_help}") from e
+        raise
 
 
 def no_dock_icon() -> bool:
@@ -354,6 +364,10 @@ class LocalEnv(Env):
         return buf.getvalue()
 
     # ------------------------------------------------------------ the person's stop and yes
+    def permission_warnings(self) -> list[str]:
+        """Missing macOS permissions that affect this desktop's input or screenshots."""
+        return safety.permission_problems() if self._check_mac_input else []
+
     def input_permission_problem(self) -> str | None:
         """A known missing macOS input permission. Recheck so a running client can recover after a grant."""
         if self._check_mac_input:
