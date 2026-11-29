@@ -32,7 +32,7 @@ default.
 import legato
 
 result = legato.run("On Wikipedia, look up the Eiffel Tower and tell me how tall it is")
-if result.status == "done":   # the check for success: `failed` is only "the model called fail"
+if result.status == "done":   # the model reported completion
     print(result.answer)
 else:
     print(result.status, result.error)
@@ -51,7 +51,7 @@ but `done`, `result.error` says why.
 
 | status | what happened | what to do |
 |---|---|---|
-| `done` | the model called done | read `answer` |
+| `done` | the model called done | read `answer` and check the requested outcome |
 | `failed` | the model called fail (it judged the task impossible), or the desktop refused the same action 3 times, or 6 actions in all | `error` has the model's reason (also in `answer`) or the refusals that ended it; reword the task, or give it a desktop that can (`--screen`) |
 | `max_steps` | `max_steps` ran out first | raise `max_steps`, or split the task |
 | `timeout` | `timeout_s` ran out | raise `timeout_s`; `actions` shows how far it got |
@@ -59,6 +59,9 @@ but `done`, `result.error` says why.
 | `cancelled` | your `cancel` event was set | nothing |
 | `stopped` | the person at the computer stopped it | nothing; their choice |
 | `error` | a model call failed (`HTTP 401: ...`, a timeout) or the desktop did (`the desktop failed: ...`) | fix the key, model or desktop that `error` names, then retry; a refused key's error names where the key came from (`$OPENROUTER_API_KEY`, the one `legato setup` saved), never the key |
+
+For a task that changes data, check the result in the application before treating it as successful.
+For example, after an export, open the saved file and check the requested values.
 
 - **`timeout_s`** is a deadline for the whole call, opening the desktop included: an app's launch, a docker desktop
   (image pull included) and E2B's create request stop at the time left, and so does each model call. It is checked

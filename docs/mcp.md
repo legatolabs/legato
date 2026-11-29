@@ -122,3 +122,7 @@ If something fails, `legato doctor` (or `legato doctor --json`) says what is ins
 each. On a Mac it also takes one real window capture, as background mode does, and reports whether it works, stalled
 (macOS's capture service is busy: Legato falls back to the slower `screencapture`) or failed. With a model on your
 machine (`localhost`), it checks that the server answers.
+
+On macOS, `desktop_open` warns when the host app lacks Accessibility permission. You can still
+inspect the screen. Input returns an error until macOS grants access to the terminal, editor or
+MCP client that started Legato. Follow the System Settings instructions in the tool response.

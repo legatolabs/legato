@@ -408,3 +408,20 @@ def test_windows_scroll_dispatches_wheel_notches_on_the_requested_axis(monkeypat
                      (0x0800, 0, 0, 360, 0), (0x0800, 0, 0, -360, 0)]
     assert gui.calls == [(name, args) for _ in range(4)
                          for name, args in (("moveTo", (20, 10)), ("failSafeCheck", ()))]
+
+
+def test_mac_permission_loss_prevents_input_and_regrant_recovers(monkeypatch):
+    import pytest
+    from legato import safety
+    from legato.local import DesktopError
+    e = env()
+    e._check_mac_input = True
+    access = {"ok": False, "fix": "grant your MCP client access"}
+    monkeypatch.setattr(safety, "permissions", lambda: {"accessibility": access})
+    e.observe()
+    with pytest.raises(DesktopError, match="grant your MCP client access"):
+        e.act(Action("click", x=1, y=2))
+    assert not e.gui.calls
+    access["ok"] = True
+    e.act(Action("click", x=1, y=2))
+    assert e.gui.calls

@@ -698,3 +698,23 @@ def test_run_task_spends_one_budget_on_opening_and_running(monkeypatch, failed_o
             assert r.structured_content["seconds"] >= timeout
     asyncio.run(go())
     assert releases == ([] if failed_open else [True])
+
+
+def test_invalid_inputs_do_not_dispatch():
+    calls = []
+    env = legato.attach(screenshot=png, execute=calls.append, fixed_wait_s=0)
+    srv = build_server(lambda res: (None, env))
+    async def go():
+        result = await srv.call_tool("desktop_open", {})
+        did = result.content[0].text.split()[1]
+        for action, args, message in [
+            ("drag", {"x": 1, "y": 2}, "end_x"),
+            ("key", {}, "keys"), ("type", {}, "text"),
+            ("scroll", {"x": 1}, "both"), ("scroll", {"amount": 0}, "positive"),
+            ("scroll", {"direction": "sideways"}, "direction"),
+        ]:
+            with pytest.raises(Exception, match=message):
+                await srv.call_tool("desktop_act", {"desktop_id": did, "action": action, **args})
+        await srv.call_tool("desktop_close", {"desktop_id": did})
+    asyncio.run(go())
+    assert not calls

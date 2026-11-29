@@ -591,6 +591,7 @@ class BackgroundEnv(LocalEnv):
                 f"background mode works in Safari, not {app} yet: in {app} its keys and screenshots can reach your own "
                 f"{app} windows instead of the one it opens. Use Safari (--app Safari, or app=\"Safari\"), or the "
                 "whole screen (--screen)")
+        self._check_mac_input = mac is None
         self.mac = True                       # LocalEnv: Ctrl shortcuts are sent as Cmd
         self.mac_cmd = mac_cmd
         self.gui = None

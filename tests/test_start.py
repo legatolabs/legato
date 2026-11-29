@@ -42,7 +42,7 @@ def test_init_writes_an_agent_that_compiles(tmp_path, quiet, monkeypatch, capsys
     compile(src, str(out), "exec")
     assert 'model="qwen/qwen3.8-27b"' in src and 'base_url="https://openrouter.ai/api/v1"' in src
     assert 'os.environ.get("OPENROUTER_API_KEY", "")' in src
-    assert 'legato.local(background="Safari")' in src     # Chrome is the default browser, but background mode is Safari's
+    assert 'app="Safari"' in src     # Chrome is the default browser, but background mode is Safari's
     said = capsys.readouterr().out
     assert f'python {out} "{start.EXAMPLE_TASK}"' in said and "your task" not in said + src   # nothing to paste as a task
     assert "print(result.answer)" in src
@@ -53,24 +53,20 @@ def test_the_written_agent_runs_the_loop(tmp_path, quiet, monkeypatch):
     main(["init", "--yes", "--desktop", "local", "--out", str(out)])
     seen = {}
 
-    class FakeHarness:
-        def __init__(self, **kw):
-            seen["harness"] = kw
+    def fake_run(task, **options):
+        seen.update(options)
+        seen["task"] = task
+        options["on_step"](0, [None], {})
+        result = RunResult(task)
+        result.done = True
+        return result
 
-        def run(self, task, env, max_steps, on_step):
-            seen["run"] = (task, env, max_steps)
-            on_step(0, [None], {})
-            r = RunResult(task)
-            r.done = True
-            return r
-
-    monkeypatch.setattr(legato, "Harness", FakeHarness)
-    monkeypatch.setattr(legato, "local", lambda **kw: ("desk", kw))
+    monkeypatch.setattr(legato, "run", fake_run)
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     monkeypatch.setattr(sys, "argv", ["agent.py", "open", "the", "terminal"])
     exec(compile(out.read_text(), str(out), "exec"), {"__name__": "__main__"})
-    assert seen["harness"] == {"model": "qwen/qwen3.8-27b", "base_url": "https://openrouter.ai/api/v1", "api_key": "k"}
-    assert seen["run"] == ("open the terminal", ("desk", {}), 40)
+    assert seen["model"] == "qwen/qwen3.8-27b" and seen["api_key"] == "k"
+    assert seen["task"] == "open the terminal" and seen["desktop"] == "screen" and seen["max_steps"] == 40
 
 
 def test_init_local_model_and_docker(tmp_path, quiet):
@@ -79,14 +75,14 @@ def test_init_local_model_and_docker(tmp_path, quiet):
     src = out.read_text()
     compile(src, str(out), "exec")
     assert 'base_url="http://localhost:8000/v1"' in src and 'api_key=""' in src
-    assert "stop, desk = legato.providers.docker(1280, 800)" in src and src.rstrip().endswith("stop()")
+    assert 'desktop="docker"' in src
 
 
 def test_init_any_app_and_a_note_for_untested_ones(tmp_path, quiet, monkeypatch, capsys):
     monkeypatch.setattr(sys, "platform", "darwin")
     out = tmp_path / "a.py"
     assert main(["init", "--yes", "--app", "Notes", "--out", str(out)]) == 0
-    assert 'legato.local(background="Notes")' in out.read_text()
+    assert 'app="Notes"' in out.read_text()
     assert "tested on Safari, TextEdit" in capsys.readouterr().out
     assert main(["init", "--yes", "--app", "Firefox", "--out", str(tmp_path / "f.py")]) == 2   # refused: not written
     assert not (tmp_path / "f.py").exists() and "works in Safari, not Firefox" in capsys.readouterr().err
@@ -96,7 +92,7 @@ def test_init_background_is_mac_only(tmp_path, quiet, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     out = tmp_path / "a.py"
     assert main(["init", "--yes", "--out", str(out)]) == 0
-    assert "legato.local()" in out.read_text()                   # off a Mac the default is this screen
+    assert 'desktop="screen"' in out.read_text()                   # off a Mac the default is this screen
     assert main(["init", "--yes", "--desktop", "background", "--force", "--out", str(out)]) == 2
 
 
@@ -119,7 +115,7 @@ def test_init_asks_when_in_a_terminal(tmp_path, monkeypatch):
     assert main(["init", "--out", str(out)]) == 0
     src = out.read_text()
     assert 'model="my-model"' in src and 'base_url="https://api.example.com/v1"' in src
-    assert 'os.environ.get("EXAMPLE_KEY", "")' in src and 'background="TextEdit"' in src
+    assert 'os.environ.get("EXAMPLE_KEY", "")' in src and 'app="TextEdit"' in src
 
 
 def test_init_stopped_writes_nothing(tmp_path, monkeypatch):
@@ -227,7 +223,7 @@ def test_init_uses_the_saved_desktop_without_asking_and_no_answer_is_the_default
                               desktop="docker"))
     monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("asked a question"))
     assert main(["init", "--out", str(tmp_path / "a.py")]) == 0
-    assert "legato.providers.docker(" in (tmp_path / "a.py").read_text()
+    assert 'desktop="docker"' in (tmp_path / "a.py").read_text()
 
     def no_answer(prompt=""):
         raise EOFError
@@ -236,4 +232,41 @@ def test_init_uses_the_saved_desktop_without_asking_and_no_answer_is_the_default
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setattr(sys, "platform", "linux")
     assert main(["init", "--out", str(tmp_path / "b.py")]) == 0
-    assert "legato.local()" in (tmp_path / "b.py").read_text() and "no answer: taking the defaults" in capsys.readouterr().out
+    assert 'desktop="screen"' in (tmp_path / "b.py").read_text() and "no answer: taking the defaults" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("spec", ["e2b", "docker:registry.example/desktop:custom", "pkg.adapter:desktop", "file"])
+def test_generated_agent_runs_on_saved_desktop(tmp_path, quiet, monkeypatch, spec):
+    import runpy
+    from types import SimpleNamespace
+    from legato import config
+
+    if spec == "file":
+        adapter = tmp_path / "engineer's desktop.py"
+        adapter.touch()
+        spec = f"{adapter}:make"
+    config.save(config.Config(provider="custom", model='quoted"model', base_url="http://localhost/v1",
+                              api_key="never-write-this", desktop=spec))
+    agent = tmp_path / "agent.py"
+    assert main(["init", "--yes", "--out", str(agent)]) == 0
+    assert "never-write-this" not in agent.read_text()
+    calls = []
+    def run(task, **options):
+        calls.append((task, options))
+        return SimpleNamespace(answer="", report=lambda: "failed", done=False, status="failed")
+    monkeypatch.setattr(legato, "run", run)
+    monkeypatch.setattr(sys, "argv", [str(agent), "my", "task"])
+    with pytest.raises(SystemExit) as err:
+        runpy.run_path(str(agent))
+    assert err.value.code == 1 and len(calls) == 1
+    task, options = calls[0]
+    assert task == "my task" and options["desktop"] == spec
+    assert options["model"] == 'quoted"model' and options["api_key"] is None
+
+
+def test_bad_adapter_cannot_overwrite_agent(tmp_path, quiet, capsys):
+    agent = tmp_path / "agent.py"
+    agent.write_text("keep me")
+    assert main(["init", "--yes", "--desktop", f"{tmp_path}/missing.py:make",
+                 "--out", str(agent), "--force"]) == 2
+    assert "no file" in capsys.readouterr().err and agent.read_text() == "keep me"

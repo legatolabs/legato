@@ -36,7 +36,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable
 
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 from legato.actions import ALIASES, KINDS, Action, norm_keys
 from legato.env import Env
@@ -145,6 +145,7 @@ class OpenOutput(TypedDict):
     height: int
     started: str | None       # the url or app that was started first, if one was asked for and it started
     start_error: str | None   # why the url or app did not start; the desktop is open all the same
+    warnings: NotRequired[list[str]]       # runtime conditions that affect subsequent input
 
 
 FAILED = ("failed", "timeout", "error")       # statuses reported as a failed tool call (isError)
@@ -179,10 +180,15 @@ def run_result(text: str, img: Any, out: dict) -> Any:
                                           "isError": out["status"] in FAILED})
 
 
-def open_result(text: str, img: Any, out: dict) -> Any:
+def open_result(text: str, img: Any, out: dict, env: Env) -> Any:
     """desktop_open's reply: the id and size as text, the first screen, and `out` as structured content; a url or
     app that did not start marks it as an error (isError), with the desktop's id still there. With mcp 1, the text
     and the screen only."""
+    from legato.local import LocalEnv
+    problem = env.input_permission_problem() if isinstance(env, LocalEnv) else None
+    if problem:
+        out["warnings"] = [problem]
+        text += "\n" + problem
     if not NEW_MCP:
         return [text, img]
     return CallToolResult.model_validate({"content": [TextContent(type="text", text=text), img.to_image_content()],
@@ -333,7 +339,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 note += f" (its size is {w}x{h}, not the {width}x{height} asked for: this desktop's size is its own)"
             keep(did, "open", d["png"], state=d, width=w, height=h, url=url, app=app)
             result = open_result(f"desktop_id: {did} ({w}x{h}){note}", img,
-                               {"desktop_id": did, "width": w, "height": h, "started": started, "start_error": failed})
+                               {"desktop_id": did, "width": w, "height": h, "started": started, "start_error": failed}, env)
             desks[did] = d
             opening.pop_all()
             return result
@@ -364,7 +370,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     f"desktop_id: {did} ({w}x{h}): {what}, worked in the background; the person's other windows are left "
                     "alone. Coordinates are pixels of this window. Clicks press, focus or select what is under them; "
                     "drags and clicks on nothing pressable are not possible here, so use the keyboard for those.", img,
-                    {"desktop_id": did, "width": w, "height": h, "started": url or app, "start_error": None})
+                    {"desktop_id": did, "width": w, "height": h, "started": url or app, "start_error": None}, env)
                 desks[did] = d
                 opening.pop_all()
                 return result
@@ -385,6 +391,19 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             raise ToolError(f"unknown action {action!r}")
         if kind in ("click", "double_click", "triple_click", "right_click", "drag") and (x is None or y is None):
             raise ToolError(f"{kind} needs x and y")
+        if kind == "drag" and (end_x is None or end_y is None):
+            raise ToolError("drag needs end_x and end_y")
+        if kind == "type" and text is None:
+            raise ToolError("type needs text")
+        if kind == "key" and not (keys and keys.strip()):
+            raise ToolError("key needs keys, such as Return or ctrl+s")
+        if kind == "scroll":
+            if direction is not None and direction not in ("up", "down", "left", "right"):
+                raise ToolError("scroll direction must be up, down, left or right")
+            if amount is not None and amount <= 0:
+                raise ToolError("scroll amount must be positive")
+            if (x is None) != (y is None):
+                raise ToolError("scroll coordinates need both x and y")
         a = Action(kind, x=x, y=y, x2=end_x, y2=end_y, text=text, keys=norm_keys(keys) if keys else None,
                    direction=direction, amount=amount)
         t = time.monotonic()

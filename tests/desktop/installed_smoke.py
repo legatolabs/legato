@@ -1,0 +1,87 @@
+"""Exercise the installed SDK, CLI, generated starter and MCP stdio server without model or cloud credentials."""
+import asyncio
+import base64
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+
+import legato
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVcQAAAAASUVORK5CYII=")
+
+
+def desktop(width, height):
+    # The factory is also imported in the CLI and MCP server processes.
+    def write(action):
+        assert action.type == "type"
+        Path("received.txt").write_text(action.text, encoding="utf-8")
+    return lambda: Path("closed").touch(), legato.attach(screenshot=lambda: PNG, execute=write, fixed_wait_s=0)
+
+
+class Model(BaseHTTPRequestHandler):
+    def do_POST(self):
+        json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        action = {"action": "done"} if Path("received.txt").exists() else {"action": "type", "text": "wheel smoke"}
+        call = {"type": "function", "id": "call", "function": {"name": "computer", "arguments": json.dumps(action)}}
+        response = json.dumps({"choices": [{"message": {"content": "", "tool_calls": [call]}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+
+async def mcp():
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    params = StdioServerParameters(command=sys.executable, args=["-m", "legato", "mcp"],
+                                   env={"LEGATO_CONFIG": os.environ["LEGATO_CONFIG"]})
+    async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
+        await client.initialize()
+        opened = await client.call_tool("desktop_open", {})
+        did = opened.content[0].text.split("desktop_id: ")[1].split()[0]
+        acted = await client.call_tool("desktop_act", {"desktop_id": did, "action": "type", "text": "wheel smoke"})
+        assert any(item.type == "image" for item in acted.content)
+        await client.call_tool("desktop_close", {"desktop_id": did})
+
+
+def main():
+    from legato import config
+    spec = f"{Path(__file__).resolve()}:desktop"
+    previous = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            os.environ["LEGATO_CONFIG"] = str(Path(tmp) / "config.json")
+            with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    config.save(config.Config(provider="custom", base_url=f"http://127.0.0.1:{server.server_port}/v1",
+                                              model="smoke", desktop=spec))
+                    subprocess.run(["legato", "init", "--yes"], check=True, timeout=30)
+                    for path in ("sdk", "cli", "starter", "mcp"):
+                        if path == "sdk":
+                            assert legato.run("Type wheel smoke", max_steps=3).done
+                        elif path == "mcp":
+                            asyncio.run(mcp())
+                        else:
+                            cmd = ["legato", "run"] if path == "cli" else [sys.executable, "agent.py"]
+                            subprocess.run([*cmd, "Type wheel smoke"], check=True, timeout=45)
+                        assert Path("received.txt").read_text(encoding="utf-8") == "wheel smoke", path
+                        Path("received.txt").unlink()
+                        Path("closed").unlink()
+                        print(f"{path}: correct input and desktop closed")
+                finally:
+                    server.shutdown()
+                    thread.join()
+        finally:
+            os.chdir(previous)
+
+
+if __name__ == "__main__":
+    main()
