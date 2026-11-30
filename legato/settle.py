@@ -184,6 +184,7 @@ class Waiter:
                     moved, held, now = True, True, self.clock()   # the quiet time starts over once the app answers
                 elif held:
                     answered = True               # it has done what the action asked: a later busy spell is its own
+                    moved, now = True, self.clock()  # allow a full quiet interval after the reply completes
             if moved:
                 t_change, same = now, 1
             else:

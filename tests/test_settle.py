@@ -192,6 +192,19 @@ def test_an_idle_app_costs_the_wait_nothing():
     assert (probed.t, probed.grabs) == (plain.t, plain.grabs) and w.held == 0
 
 
+def test_a_slow_first_reply_leaves_time_for_the_dialog_to_paint():
+    scr = Dialog(fade_s=0.0, dialog_s=0.60)
+
+    def busy():
+        scr.asked.append(scr.t)
+        scr.sleep(0.10)
+        return len(scr.asked) == 1
+
+    w = waiter(scr, busy=busy)
+    assert w.settle("click") == "dialog"
+    assert len(scr.asked) == 2 and w.capped == 0
+
+
 def test_the_probe_is_not_asked_while_the_screen_is_still_changing():
     scr = Dialog(loaded_s=0.0, dialog_s=9.0)
     waiter(scr, busy=scr.busy).settle("click")
