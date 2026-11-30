@@ -42,6 +42,7 @@ Follow https://legato.computer/setup.md (the steps for coding agents). In short:
 - [Claude Code computer use on Linux, Team plans, Bedrock, CI and in parallel](https://legato.computer/docs/guides/claude-code-computer-use-anywhere.md)
 - [Test a desktop app with your coding agent](https://legato.computer/docs/guides/desktop-apps.md)
 - [Run a computer-use agent with a local model](https://legato.computer/docs/guides/local-model.md)
+- [Drive a persistent macOS VM](https://legato.computer/docs/guides/mac-vm.md)
 - [Automate spreadsheets and office apps](https://legato.computer/docs/guides/office-tasks.md)
 - [Why computer-use agents are slow](https://legato.computer/docs/guides/faster-agents.md)
 

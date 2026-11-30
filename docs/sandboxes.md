@@ -184,3 +184,10 @@ For the machine running MCP, choose `--screen`. Choose one desktop per server in
 The Linux screen desktop uses X11. A process started over SSH, in CI or in a service
 needs access to an X display for screen input. On a headless host, select Docker or a
 custom sandbox explicitly. A pure Wayland session has no X11 display to attach to.
+
+## A persistent macOS VM (experimental)
+
+Use `legato mcp --mac-vm legato-guest` with the SSH alias of a running local Apple silicon macOS guest.
+The guest handles foreground input across its apps while the host's keyboard and pointer remain available.
+Run one server per guest to give two agents a Mac each. The guest needs Legato installed and its own graphical
+login. See the [VM setup and isolation tests](guides/mac-vm.md).

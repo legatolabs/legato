@@ -27,6 +27,8 @@ The server uses the desktop saved by `legato setup`. With no saved choice, macOS
   `desktop_run_task` opens its own desktop. This server offers window actions and reading, and disables its shell.
   The list controls which apps Legato targets. A permitted app can still access its files and accounts or open a
   link in another app.
+- **A macOS VM on your Mac (experimental):** `legato mcp --mac-vm legato-guest` drives a local macOS guest over SSH.
+  The agent gets a whole Mac desktop and you keep yours ([setup](guides/mac-vm.md)).
 - **A desktop container:** needs only Docker. The agent gets its own Linux desktop with a terminal and Firefox, and
   can't touch your screen. Apps on your machine are at `http://host.docker.internal:PORT` inside it.
 - **Your own screen:** macOS, Windows, or Linux on X11. The agent moves your real mouse and keyboard; move the mouse

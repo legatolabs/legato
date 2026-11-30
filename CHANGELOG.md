@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `legato mcp --mac-vm SSH_ALIAS` drives a persistent Apple silicon macOS guest on your Mac over SSH (experimental).
+  The agent gets the guest's whole screen, keyboard and pointer, and you keep yours. Run one server per guest for
+  two agents at once. The guest needs Legato at `~/.legato-vm` and an unlocked graphical login.
+  [Setup and isolation tests](docs/guides/mac-vm.md)
 - On a Mac screen, a keyboard shortcut or pasted text no longer leaves Command or Shift held for later clicks.
   A click after a paste could arrive as a Command-click.
 - On a Mac screen, an action that makes the front app load a dialog waits for the app to answer before returning
