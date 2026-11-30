@@ -25,6 +25,61 @@ from legato.env import DesktopStartError, Env
 # answer back; a done without one then gets one more turn when the task's words ask (asks_for_information)
 from legato.harness import ANSWER_NOTE, Harness, RunResult, _Limits, asks_for_information  # noqa: F401
 
+# Named setups: what a measured run used, as one name. "planner": GPT-6.1 Terra plans and keeps notes, UI-TARS-1.5-7B
+# points, with a shell beside the screen (PowerShell on Windows), both models on OpenRouter. Every published
+# Legato-vs-Devin run on Windows used it (docs/benchmarks.md). Elsewhere it is less measured: on 150 held-out OSWorld
+# Linux tasks it scored 77.9 against GPT-6.1 Terra alone's 83.9, at 0.94x the time.
+PRESETS = ("planner",)
+PLANNER_MODEL = "openai/gpt-6.1-terra"
+POINTER_MODEL = "bytedance/ui-tars-1.5-7b"
+
+
+def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s: float = 60.0,
+                  max_chars: int = 6000) -> Any:
+    """legato.tools.bash in `env` (None: this computer; bash, or PowerShell on Windows), with the typed-command
+    guard: a command that deletes, erases a disk, shuts down, runs a downloaded script or overwrites a file
+    (legato.safety.text_risk, which reads bash and PowerShell) waits for `ask`'s yes. ask=None runs everything."""
+    from legato import tools
+    if env is not None and not callable(getattr(env, "shell", None)):
+        raise ValueError("the planner preset needs a shell on the selected desktop")
+    inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars)
+
+    def handler(args: dict) -> str:
+        cmd = args.get("command")
+        why = safety.text_risk(cmd) if isinstance(cmd, str) else None
+        if why and ask is not None and not ask(f"run this command, which {why}: {cmd}"):
+            return "not run: the person said no to this command. Respect that decision across tools."
+        return inner.handler(args)
+    return tools.Tool(inner.name, inner.description, inner.parameters, handler, runs=inner.runs)
+
+
+def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config, *, api_key: str | None = None,
+                   api_key_env: str | None = None, confirm: Any = "auto") -> Harness:
+    """The Harness for a named setup (PRESETS). Both models run on OpenRouter with your OpenRouter key (`legato
+    setup --add-key openrouter`, or OPENROUTER_API_KEY). ValueError for an unknown name, a background desktop, or no
+    key."""
+    if preset not in PRESETS:
+        raise ValueError(f"unknown preset {preset!r}: one of {', '.join(PRESETS)}")
+    if desktop_kind(env) == "mac-background":
+        raise ValueError('the "planner" preset needs the whole screen or a sandbox, not background mode '
+                         "(it was measured on a whole screen)")
+    from legato.delegate import Planner
+    choice = cfgmod.resolve(PLANNER_MODEL, provider="openrouter", api_key_env=api_key_env, cfg=cfg)
+    if api_key is None and choice.missing():
+        raise ValueError(f'the "planner" preset runs on OpenRouter: {choice.missing()}')
+    key = choice.key if api_key is None else api_key
+    if not key:
+        raise ValueError('the "planner" preset runs on OpenRouter and needs an API key')
+    low = {"reasoning": {"effort": "low"}}
+    ask = getattr(env, "confirm", "auto") if confirm == "auto" else confirm
+    if ask == "auto":
+        ask = safety.default_confirm(unattended=safety.deny)
+    return Harness(POINTER_MODEL, choice.base_url, key, coords="pixels", native_tools=False,
+                   progress_note=True, tools=[guarded_shell(env, ask)],
+                   planner=Planner(PLANNER_MODEL, choice.base_url, key, style="point", extra_body=low,
+                                   notes=True))
+
+
 # What legato.run says for a desktop name that is none of these (the CLI says it with --sandbox's words).
 DESKTOPS = ('"background", "screen", "docker", "docker:IMAGE", "e2b", "path/to/file.py:function" or '
             '"module:function", or a desktop you opened (legato.local(...), legato.attach(...))')
@@ -32,7 +87,7 @@ DESKTOPS = ('"background", "screen", "docker", "docker:IMAGE", "e2b", "path/to/f
 
 def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str | None = None,
               api_key: str | None = None, provider: str | None = None, api_key_env: str | None = None,
-              cfg: cfgmod.Config | None = None, **options: Any) -> Harness:
+              cfg: cfgmod.Config | None = None, preset: str | None = None, **options: Any) -> Harness:
     """A Harness for `env` with the saved model (or the one given). On a Mac's whole screen: the Mac app's setup
     (one plan per turn, a shell and checked AppleScript beside the screen, 4 screenshots kept, the ending fix). In
     one app's window in the background: one action at a time, with no shell, so nothing it runs takes the screen
@@ -43,8 +98,18 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
     A model named without a provider or server runs where its name says (legato.config.resolve): claude-... on
     Anthropic's API with your Anthropic key, gpt-... on OpenAI's, a vendor/model name on OpenRouter; `provider`
     ("anthropic", "openai", "openrouter", ...) names it instead. Without api_key, the key is that provider's: saved
-    by `legato setup --add-key`, or in its usual environment variable (or in api_key_env)."""
+    by `legato setup --add-key`, or in its usual environment variable (or in api_key_env).
+
+    preset: a named setup instead (PRESETS): "planner" is the one every published Legato-vs-Devin run used; it takes
+    no model (its two are fixed) and runs on OpenRouter."""
     cfg = cfg or cfgmod.load()
+    if preset:
+        if model or base_url or provider:
+            raise ValueError(f'preset {preset!r} sets its own models: leave out model, base_url and provider')
+        confirm = options.pop("confirm", "auto")
+        if options:
+            raise ValueError(f"unsupported options for preset {preset!r}: {', '.join(sorted(options))}")
+        return preset_harness(preset, env, cfg, api_key=api_key, api_key_env=api_key_env, confirm=confirm)
     choice = cfgmod.resolve(model, provider=provider, base_url=base_url, api_key_env=api_key_env, cfg=cfg)
     model, base_url = choice.model, choice.base_url
     source = "the api_key you passed"
@@ -183,6 +248,8 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
         if limits.hit(initial):                  # a custom desktop can finish opening after the run has stopped
             initial.wall_s = time.monotonic() - t0
             return initial
+        if options.get("preset"):
+            options["confirm"] = getattr(env, "confirm", confirm) if isinstance(desktop, Env) else confirm
         agent = agent_for(env, model=model, base_url=base_url, api_key=api_key, provider=provider, **options)
         res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, timeout_s=limits.remaining(),
                         cancel=cancel, raise_desktop_errors=False, max_cost_usd=max_cost_usd, max_requests=max_requests,

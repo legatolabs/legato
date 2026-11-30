@@ -133,7 +133,9 @@ does.
   Linux and every sandbox: a plain `legato.Harness()` (one action or a short batch per turn, no shell unless you
   pass `tools=`).
 - **Two models:** a strong model plans each action and a small one finds it on the screen. It is how our Windows
-  runs work (GPT-6.1 Terra with UI-TARS-1.5-7B):
+  runs work (GPT-6.1 Terra with UI-TARS-1.5-7B). The quickest way in is the preset: `legato.run(task,
+  preset="planner")` or `legato run --preset planner` (both models on OpenRouter, notes, and a shell beside the screen
+  that asks before a command that can't be undone). By hand:
   `legato.Harness("bytedance/ui-tars-1.5-7b", url, key, coords="pixels", native_tools=False,
   planner=legato.Planner("openai/gpt-6.1-terra", url, key, style="point"))`,
   where `url` and `key` are the provider's, such as `"https://openrouter.ai/api/v1"` and

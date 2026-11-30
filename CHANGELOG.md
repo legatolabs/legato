@@ -11,6 +11,17 @@
 - On a Mac screen, an action that makes the front app load a dialog waits for the app to answer before returning
   the screenshot, up to the usual 2 s cap. The returned screenshot could show the screen from before the dialog.
 
+- **`legato run --preset planner`** (and `legato.run(..., preset="planner")`, `agent_for(env, preset="planner")`) runs
+  the setup behind the published Windows runs against Devin: GPT-6.1 Terra plans and keeps notes, UI-TARS-1.5-7B
+  points, and a shell sits beside the screen (PowerShell on Windows), all on OpenRouter. The preset's shell asks
+  before a command that deletes, erases, shuts down, overwrites or runs a downloaded script.
+- **AppleScript works in any scriptable app** on a Mac's screen and in the Mac app, not only Calendar, Reminders,
+  Notes, Finder and System Events. Guards that hold for any app replace the list: a script that sends, deletes,
+  quits, spends or types for you waits for a yes; one that reads through every item of the person's data is refused;
+  after two failed scripts for one app, that app is done on the screen.
+- **An AppleScript `set` no longer asks for a yes.** The check for commands that print the environment read
+  AppleScript's `set x to y` as the shell's bare `set`, so most scripts asked "reads private data" before running.
+
 ## 0.3.4
 
 - Ask Claude or another MCP client to operate an app. Legato advertises whole-task delegation as the first call

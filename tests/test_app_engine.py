@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import threading
 from queue import Queue
 
@@ -566,15 +567,30 @@ def test_applescript_is_kept_to_the_apps_and_steps_where_it_has_worked(monkeypat
             ran.append(args["script"])
             return "ran (exit 0). Result:\nok"
     monkeypatch.setattr(ae, "applescript", lambda timeout_s=30.0: Inner())
-    t = ae.applescript_tool(lambda q: True)
-    assert "Calendar" in t.description and "Messages" in t.description
+    asked = []
+    t = ae.applescript_tool(lambda q: asked.append(q) or False)
+    assert "any app with a scripting dictionary" in t.description
     for script in ['tell application "Messages" to get name of every chat',
-                   'tell application "Contacts" to get value of phones of person "Sam"',
-                   'tell application "Music" to play']:
-        assert t.handler({"script": script}).startswith("not run: AppleScript here is only for")
-    out = t.handler({"script": 'tell application "Notes" to get name of every note'})
-    assert out.startswith("not run: this script reads through every item")
+                   'tell application "Notes" to get name of every note']:
+        assert t.handler({"script": script}).startswith("not run: this script reads through every item")
     assert ran == []
+    # any scriptable app runs: no list of allowed apps (until 28 Nov only Calendar, Reminders, Notes, Finder, System Events)
+    for script in ['tell application "Contacts" to get value of phones of person "Sam"',
+                   'tell application "Music" to play',
+                   'tell application "Microsoft Excel" to set value of range "B2" of active sheet to 42']:
+        assert t.handler({"script": script}).startswith("ran")
+    # what can't be undone still waits for a yes, in any app
+    out = t.handler({"script": 'tell application "Messages" to send "hi" to buddy "Sam"'})
+    assert out.startswith("not run: the person said no") and "sends a message" in asked[-1]
+    # the old limit, for callers who ask for it
+    limited = ae.applescript_tool(lambda q: True, apps=ae.SCRIPT_APPS)
+    assert limited.handler({"script": 'tell application "Music" to play'}).startswith("not run: AppleScript here is only for")
+    read = 'tell application "Notes" to get name of first note'
+    assert limited.handler({"script": read, "check": 'tell application "Music" to get name'}).startswith("not run")
+    assert ae.applescript_tool(lambda q: True, apps=()).handler({"script": read}).startswith("not run")
+    assert t.handler({"script": read, "check": 'tell application "Messages" to get name of every chat'}).startswith("not run")
+    ran.clear()
+    t = ae.applescript_tool(lambda q: True)
     for script in ['tell application "Reminders" to set completed of every reminder of list "Chores" to true',
                    'tell application "Notes" to get body of every note whose name is "Groceries"',
                    'tell application "Calendar"\n make new calendar with properties {name:"Training"}\nend tell',
@@ -646,7 +662,7 @@ def test_the_app_runs_plans_one_call_carries_the_steps(tmp_path, monkeypatch, se
     acts = []
     rec = Run(FakeLink(), {"id": "p1", "task": "text Sam goodnight", "model": "m", "base_url": "http://x/v1",
                            "shell": True, "runs_dir": str(tmp_path)}, env_factory=lambda run: OkEnv(acts.append))()
-    assert made["plan"] is True and "Messages, Contacts, Mail" in made["system"] and "Only words" in made["system"]
+    assert made["plan"] is True and "any app with a scripting dictionary" in made["system"] and "Only words" in made["system"]
     assert rec["status"] == "done" and rec["steps"] == 1
     assert [a.type for a in acts] == ["click", "type"] and (acts[0].x, acts[0].y) == (40, 60)
     t = rec["turns"][0]
@@ -755,3 +771,16 @@ def test_model_connection_requires_a_visible_color_answer(monkeypatch):
     for content, expected in [("Red.", True), ("", False), ("infrared", False), ("not red", False)]:
         result = app_engine.test_connection({"model": "m", "base_url": "http://localhost/v1"})
         assert result["ok"] and result["sees_images"] == expected
+
+
+def test_printing_the_environment_asks_but_applescript_set_does_not():
+    # the environment holds keys, and a command's output goes to the model's provider; AppleScript's `set x to y`
+    # is an assignment, and asked for a yes on every script until 28 Nov
+    from legato.app_engine import command_risk
+    for cmd in ["printenv", "printenv OPENAI_API_KEY", "set", "ls; set", "env", "export -p", "echo $OPENAI_API_KEY",
+                "bash -c 'set'"]:
+        assert command_risk(cmd) == "reads private data, which would go to the model's provider", cmd
+    for script in ['tell application "Microsoft Excel" to set value of range "B2" of active sheet to 42',
+                   'tell application "Numbers"\n set x to 1\nend tell']:
+        assert command_risk(f"osascript -e {shlex.quote(script)}") is None, script
+    assert command_risk("set -e; ls") is None

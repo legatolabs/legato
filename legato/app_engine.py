@@ -128,7 +128,9 @@ _INLINE = re.compile(r"(?:^|[\s;&|(`'\"])(?:python3?|perl|ruby|node|php)\s+(?:-\
 _INLINE_RISK = re.compile(r"remove|unlink|rmtree|rmdir|truncate|subprocess|\bsystem\s*\(|popen|\bexec|\beval|spawn|"
                           r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.", re.I)
 # the environment's secrets, which a command's output would carry to the model's provider
-_SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:printenv|export\s+-p|set)\s*(?:$|[;&|)`'\"]|\s\w)|(?:^|[\s;&|(])env\s*(?:$|[;&|)])"
+# bare `set` prints the environment; `set x to ...` is AppleScript's everyday assignment (and `set -e` a shell option)
+_SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:(?:printenv|export\s+-p)\s*(?:$|[;&|)`'\"]|\s\w)|set\s*(?:$|[;&|)`]))"
+                         r"|(?:^|[\s;&|(])env\s*(?:$|[;&|)])"
                          r"|\$\{?\w*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\w*\}?", re.I)
 _EXECUTABLE = re.compile(r"\.(?:command|sh|tool|pkg|mpkg|workflow|terminal|scpt|scptd)$|\.app/?$", re.I)
 _SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "$(", "`"}
@@ -334,40 +336,40 @@ def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) 
                 handler)
 
 
-# Where a script has worked for Qwen3.8-27B (164 scripts): creating or changing
-# named items in Calendar and Reminders (calendar-week 6 of 8 passed scripted, 2 of 10 on the screen), named notes,
-# Finder's Trash and System Events settings. Contacts failed first try in 13 of 16 episodes (`phone numbers` for
-# `phones`), and on a real Mac the app's runs spent their time reading through Notes and every Messages chat to work
-# out what a vague request ("my favorite song", "text my partner") meant: those are for the screen.
+# AppleScript is for any app with a scripting dictionary. Until 28 Nov it was limited to Calendar, Reminders, Notes,
+# Finder and System Events, where scripts had worked for Qwen3.8-27B (164 scripts; calendar-week 6 of 8 scripted
+# against 2 of 10 on the screen). The limit is replaced by guards that hold for any app: a script that sends,
+# deletes, quits, spends or types for you waits for a yes (command_risk), a script that reads through every item of
+# the person's data is refused (_TROLL: on a real Mac, runs read every Messages chat to work out "text my partner"),
+# and after two failed scripts for one app the tool refuses that app, so the model uses the screen (Contacts failed
+# first try in 13 of 16 episodes). SCRIPT_APPS is kept for callers that want the old limit: applescript_tool(apps=...).
 SCRIPT_APPS = ("Calendar", "Reminders", "Notes", "Finder", "System Events")
 # reading every item of the person's data, with no `whose` to name one: searching, not doing
 _TROLL = re.compile(r"\bevery\s+(?:notes?|chats?|messages?|persons?|people|accounts?|buddy|buddies|participants?)\b"
                     r"(?![^\n]*\bwhose\b)", re.I)
 APPLESCRIPT_APP_HINT = (
     "Run AppleScript, compiled against the app's dictionary before it runs, for one step that creates or changes "
-    "something the task names: in Calendar (a calendar, events), Reminders (a list, reminders, completing them), Notes "
-    "(make, add to or delete a named note), Finder (move a known file to the Trash) or System Events (a setting such as "
-    "dark mode). One script for the whole step, with `check`: a read-only script that reads back that item. Build "
-    "dates from parts (set year, month, day and hours of (current date)); a Reminders list is a `list`, an item takes "
-    "`name:`. Not for other apps (Messages, Contacts, Mail, Spotify: use the screen or the shell), not to search or "
-    "list the person's notes, chats, contacts or events to work out what the task means (look at the screen: pinned "
-    "and recent chats, recently played), and not for what one or two clicks on the screen would do. On an error you "
-    "get the app's real terms; after two failed scripts for an app, use the screen for it.")
+    "something the task names, in any app with a scripting dictionary (for example Calendar, Reminders, Notes, Finder, "
+    "System Events, Numbers, Keynote, Excel or PowerPoint). One script for the whole step, with `check`: a read-only "
+    "script that reads back what changed. Build dates from parts (set year, month, day and hours of (current date)). "
+    "Not to search or list the person's notes, chats, contacts or events to work out what the task means (look at the "
+    "screen), and not for what one or two clicks on the screen would do. A script that sends, deletes, quits an app, "
+    "spends money or types for you waits for the person's yes. On an error you get the app's real terms; after two "
+    "failed scripts for an app, use the screen for it.")
 
 
 def _app_plan_system() -> str:
-    """The plans prompt (legato/plan.py) with the app's limits on AppleScript (SCRIPT_APPS)."""
+    """The plans prompt (legato/plan.py) with the app's guards on AppleScript (see APPLESCRIPT_APP_HINT)."""
     s = plans.PLAN_SYSTEM
     i, j = s.index("- applescript (script; check):"), s.index("- wait_for (text;")
     return s[:i] + (
-        "- applescript (script; check): one script that creates or changes something the task names in Calendar (a "
-        "calendar, events), Reminders (a list, reminders, completing them), Notes (a named note), Finder (a known file "
-        "to the Trash) or System Events (a setting such as dark mode). Not other apps (Messages, Contacts, Mail, "
-        "Spotify: use the screen or shell), and never to search or list the person's notes, chats or contacts to work "
-        "out what the task means: look at the screen (pinned and recent chats, recently played). The script is "
-        "compiled against the app's dictionary first; an error comes back with the app's real terms. check is a "
-        "read-only script that reads back what you changed. Build dates from parts (set year, month, day, hours of "
-        "(current date)).\n") + s[j:].replace(
+        "- applescript (script; check): one script that creates or changes something the task names, in any app "
+        "with a scripting dictionary. Never to search or list the person's notes, chats or contacts to work out what "
+        "the task means: look at the screen. A script that sends, deletes, quits an app or types for you waits for "
+        "the person's yes. The script is compiled against the app's dictionary first; an error comes back with the "
+        "app's real terms, and after two failed scripts for an app, use the screen for it. check is a read-only "
+        "script that reads back what you changed. Build dates from parts (set year, month, day, hours of (current "
+        "date)).\n") + s[j:].replace(
         "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen.",
         "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen. Only words can be "
         "read: an icon (play, pause, a heart) cannot be waited for; wait for a word that appears instead.", 1)
@@ -388,28 +390,33 @@ def _unescape(script: str) -> str:
     return script
 
 
-def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple = SCRIPT_APPS) -> Tool:
+def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple | None = None) -> Tool:
     """The checked `applescript` tool (legato.tools.applescript: compiled first, the app's dictionary with any error, a
     read-back, two failures per app then the screen) behind the same guard as the shell: a script that deletes,
     sends, quits an app or presses keys in other apps waits for the person's yes (command_risk reads it as osascript).
-    Only for `apps`, and not for reading through the person's data (see SCRIPT_APPS). Measured:
-    app-data tasks 164 -> 89 s, passes held."""
+    Any scriptable app, unless `apps` names the only ones allowed (SCRIPT_APPS was the old limit); never for reading
+    through the person's data. Measured with the old limit: app-data tasks 164 -> 89 s, passes held."""
     inner = applescript(timeout_s=timeout_s)
-    allowed = {a.lower() for a in apps}
+    allowed = {a.lower() for a in apps} if apps is not None else None
 
     def handler(args: dict) -> str:
-        script = args.get("script")
-        if isinstance(script, str) and script.strip():
+        args = dict(args)
+        for field in ("script", "check"):
+            script = args.get(field)
+            if not isinstance(script, str) or not script.strip():
+                continue
             script = _unescape(script)
-            args = {**args, "script": script}
-            other = [a for a in _script_apps(script) if a.lower() not in allowed]
+            args[field] = script
+            other = [a for a in _script_apps(script) if a.lower() not in allowed] if allowed is not None else []
             if other:
-                return (f"not run: AppleScript here is only for {', '.join(apps)}. Do this in {other[0]} on the "
+                return (f"not run: AppleScript here is only for {', '.join(apps or ())}. Do this in {other[0]} on the "
                         "screen, or with the shell (open -a, an app's link).")
             if _TROLL.search(script):
                 return ("not run: this script reads through every item of the person's data. Scripts here only "
                         "create or change an item the task names. To find something, look at the screen.")
             why = command_risk(f"osascript -e {shlex.quote(script)}")
+            if why and field == "check":
+                return f"not run: the read-back check {why}. Use a read-only check."
             if why and not ask(f"run this AppleScript, which {why}: {script}"):
                 return "not run: the person said no to this script. Respect that decision across tools. Continue only with independent steps, or call fail."
         return inner.handler(args)
