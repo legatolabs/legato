@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Background mode on macOS 26 no longer works blind while the screen is recorded.** Once anything records the
+  screen, macOS's window capture can return an all-black image instead of failing. A black capture is now checked once
+  with `screencapture`: if that shows the window, Legato uses `screencapture` for the next 5 minutes, as after a
+  stalled capture. A window that really is black (a dark video, a game's black screen) keeps the faster capture.
+
 ## 0.3.5
 
 - `legato mcp --mac-vm SSH_ALIAS` drives a persistent Apple silicon macOS guest on your Mac over SSH (experimental).
