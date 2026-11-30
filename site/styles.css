@@ -186,6 +186,7 @@ footer a:hover { color: var(--fg); }
 .doc h1 { font: 400 clamp(40px, 5.4vw, 60px)/1.02 var(--serif); letter-spacing: -0.015em; color: var(--fg); margin: 8px 0 28px; }
 .doc h2 { font: 400 32px/1.15 var(--serif); color: var(--fg); margin: 52px 0 14px; }
 .doc h3 { font: 500 17px/1.3 var(--sans); color: var(--fg); margin: 32px 0 10px; }
+.doc video { width: 100%; height: auto; aspect-ratio: 16 / 9; display: block; margin: 8px 0 12px; border: 1px solid var(--line-2); background: var(--bg-2); }
 .doc strong { color: var(--fg); font-weight: 600; }
 .doc a { color: var(--fg); }
 .doc li { margin: 4px 0; }
