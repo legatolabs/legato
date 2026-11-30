@@ -24,6 +24,7 @@ Tools:
 """
 from __future__ import annotations
 
+import argparse
 import inspect
 import logging
 import re
@@ -747,18 +748,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     return srv
 
 
-def main(argv=None) -> int:
-    import argparse
-
-    from legato import config, providers
-    ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
-    where = ap.add_mutually_exclusive_group()
-    where.add_argument("--sandbox", "--desktop", default=None,
-                    help="docker (a desktop container), e2b (a cloud desktop), local (this screen), or your own: "
-                         "path/to/file.py:function or module:function returning a legato Env (docs/sandboxes.md). "
-                         "Default: the desktop legato setup saved; with none saved, the background on a Mac and this "
-                         "screen elsewhere")
-    where.add_argument("--local", "--screen", action="store_true", help="the same as --sandbox local (moves your real mouse)")
+def add_screen_options(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--record", metavar="DIR", help="save every screenshot the agent gets, with a log of its actions, "
                                                    "under DIR/<desktop_id>/")
     ap.add_argument("--max-requests-per-task", type=int, metavar="N",
@@ -775,6 +765,21 @@ def main(argv=None) -> int:
                     help="on this computer: run risky actions (Cmd+Q, a typed rm or sudo: legato.safety's list) "
                          "without asking. By default they are refused, since nobody is at the server's terminal to "
                          "say yes, and a client's approval of a tool call is not approval of each action in it")
+
+
+def main(argv=None) -> int:
+    from legato import config, providers
+    ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
+    where = ap.add_mutually_exclusive_group()
+    where.add_argument("--sandbox", "--desktop", default=None,
+                    help="docker (a desktop container), e2b (a cloud desktop), local (this screen), or your own: "
+                         "path/to/file.py:function or module:function returning a legato Env (docs/sandboxes.md). "
+                         "Default: the desktop legato setup saved; with none saved, the background on a Mac and this "
+                         "screen elsewhere")
+    where.add_argument("--local", "--screen", action="store_true", help="the same as --sandbox local (moves your real mouse)")
+    where.add_argument("--mac-vm", metavar="SSH_ALIAS", help="control a persistent Apple silicon macOS VM over SSH "
+                       "(experimental); --record writes inside the guest")
+    add_screen_options(ap)
     where.add_argument("--background", action="store_true",
                     help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
                          "the screen, so you can keep using the Mac (docs/sandboxes.md)")
@@ -784,6 +789,15 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.max_requests_per_task is not None and a.max_requests_per_task < 0:
         ap.error("--max-requests-per-task must be a nonnegative integer")
+    if a.mac_vm is not None:
+        if a.allow_app:
+            ap.error("--allow-app requires a macOS background desktop")
+        from legato.mac_vm import connect
+        try:
+            connect(a)
+        except (ValueError, OSError) as e:
+            ap.error(str(e))
+        return 0
     desktop = "background" if a.background else "screen" if a.local else a.sandbox
     try:
         selected = config.desktop_spec(desktop or config.load().desktop or config.default_desktop())
