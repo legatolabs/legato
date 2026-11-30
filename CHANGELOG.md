@@ -4,6 +4,8 @@
 
 - On a Mac screen, a keyboard shortcut or pasted text no longer leaves Command or Shift held for later clicks.
   A click after a paste could arrive as a Command-click.
+- On a Mac screen, an action that makes the front app load a dialog waits for the app to answer before returning
+  the screenshot, up to the usual 2 s cap. The returned screenshot could show the screen from before the dialog.
 
 ## 0.3.4
 

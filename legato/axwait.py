@@ -29,6 +29,38 @@ def front_pid(quartz: Any) -> int | None:
                  if w.get("kCGWindowLayer") == 0 and w.get("kCGWindowAlpha", 1) > 0), None)
 
 
+def busy_probe(timeout_s: float = 0.1, clock: Callable[[], float] = time.monotonic, AS: Any = None,
+               quartz: Any = None) -> Callable[[], bool] | None:
+    """`busy() -> bool` for `legato.settle.Waiter`: is the front app still working on what it was just asked to do.
+
+    An app answers Accessibility requests on its main thread, so one that does not answer a trivial request within
+    `timeout_s` is busy: loading a dialog, opening a file. An idle app answers in under a millisecond, so asking
+    costs an idle app's wait nothing. An app that refuses the request, or this process lacking Accessibility
+    access, is an immediate error and reads as not busy. None when the frameworks are missing."""
+    try:
+        if AS is None:
+            import ApplicationServices as AS
+        if quartz is None:
+            import Quartz as quartz
+    except ImportError:
+        return None
+
+    def busy() -> bool:
+        try:
+            pid = front_pid(quartz)
+            if pid is None:
+                return False
+            app = AS.AXUIElementCreateApplication(pid)
+            AS.AXUIElementSetMessagingTimeout(app, timeout_s)
+            t = clock()
+            err, _ = AS.AXUIElementCopyAttributeValue(app, "AXRole", None)
+            # no answer for the whole timeout; the same error returned at once means the app has no Accessibility
+            return err == AS.kAXErrorCannotComplete and clock() - t >= 0.8 * timeout_s
+        except Exception:  # noqa: BLE001 - the pixels still decide
+            return False
+    return busy
+
+
 class AXWaiter:
     """The Waiter interface (`prime`, `settle`, `report`, `last`) over Accessibility events."""
 

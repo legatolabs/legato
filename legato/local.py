@@ -268,6 +268,9 @@ class LocalEnv(Env):
             self.waiter = AXWaiter(LOCAL_RULES, pixels=cells, pixels_always=wait != "ax|cells")
         else:
             self.waiter = cells or Waiter(self._digest, rules=LOCAL_RULES)
+            if self.mac and gui is None:          # a click that opens a dialog: wait while the app is loading it
+                from legato.axwait import busy_probe
+                self.waiter.busy = busy_probe()
 
         # Acquire the screen last. Release anything we opened if even the monitor lookup fails.
         with ExitStack() as opening:
