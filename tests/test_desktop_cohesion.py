@@ -180,4 +180,9 @@ def test_planner_uses_the_selected_desktop_and_requested_key(monkeypatch):
     assert h.tools["bash"].handler({"command": "pwd"}) == "ok"
     assert h.tools["bash"].handler({"command": "shutdown /s /t 0"}).startswith("not run")
     assert commands == ["pwd"]
+    remote.confirm = None
+    # A provider's own default must not override the calling CLI's policy for the planner tool.
+    guarded = agent_for(remote, preset="planner", api_key="explicit", confirm=safety.deny)
+    assert guarded.tools["bash"].handler({"command": "shutdown /s /t 0"}).endswith("Respect that decision across tools.")
+    assert commands == ["pwd"]
     assert agent_for(remote, preset="planner", api_key="explicit").planner.api_key == "explicit"

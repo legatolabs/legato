@@ -48,7 +48,7 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
         cmd = args.get("command")
         why = safety.text_risk(cmd) if isinstance(cmd, str) else None
         if why and ask is not None and not ask(f"run this command, which {why}: {cmd}"):
-            return "not run: the person said no to this command. Do it another way, or call fail."
+            return "not run: the person said no to this command. Respect that decision across tools."
         return inner.handler(args)
     return tools.Tool(inner.name, inner.description, inner.parameters, handler, runs=inner.runs)
 
@@ -71,7 +71,7 @@ def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config, *, api_key:
     if not key:
         raise ValueError('the "planner" preset runs on OpenRouter and needs an API key')
     low = {"reasoning": {"effort": "low"}}
-    ask = getattr(env, "confirm", confirm)
+    ask = getattr(env, "confirm", "auto") if confirm == "auto" else confirm
     if ask == "auto":
         ask = safety.default_confirm(unattended=safety.deny)
     return Harness(POINTER_MODEL, choice.base_url, key, coords="pixels", native_tools=False,
@@ -249,7 +249,7 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
             initial.wall_s = time.monotonic() - t0
             return initial
         if options.get("preset"):
-            options["confirm"] = confirm
+            options["confirm"] = getattr(env, "confirm", confirm) if isinstance(desktop, Env) else confirm
         agent = agent_for(env, model=model, base_url=base_url, api_key=api_key, provider=provider, **options)
         res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, timeout_s=limits.remaining(),
                         cancel=cancel, raise_desktop_errors=False, max_cost_usd=max_cost_usd, max_requests=max_requests,
