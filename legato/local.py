@@ -92,13 +92,20 @@ class MacKeys:
                 keys.append(n)
         if not keys or any(self.map.get(k) is None for k in keys):
             return False
+        used = [n for n in names if n in self.MODS]
         for k in keys:
             extra = self.q.kCGEventFlagMaskShift if len(k) == 1 and (k.isupper() or k in '~!@#$%^&*()_+{}|:"<>?') else 0
+            if extra and "shift" not in used:
+                used.append("shift")
             for down in (True, False):
                 ev = self.q.CGEventCreateKeyboardEvent(None, self.map[k], down)
                 self.q.CGEventSetFlags(ev, flags | extra)
                 self.q.CGEventPost(self.q.kCGHIDEventTap, ev)
                 time.sleep(0.01)
+        if used:
+            # The key-up above still carries the flags, and the system keeps them for every later mouse event:
+            # after cmd+v (how text is typed) the next click was a cmd+click. Release the modifiers themselves.
+            self.hold(used, False)
         return True
 
 

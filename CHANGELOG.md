@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- On a Mac screen, a keyboard shortcut or pasted text no longer leaves Command or Shift held for later clicks.
+  A click after a paste could arrive as a Command-click.
+
 ## 0.3.4
 
 - Ask Claude or another MCP client to operate an app. Legato advertises whole-task delegation as the first call
