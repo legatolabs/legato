@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.5
 
 - `legato mcp --mac-vm SSH_ALIAS` drives a persistent Apple silicon macOS guest on your Mac over SSH (experimental).
   The agent gets the guest's whole screen, keyboard and pointer, and you keep yours. Run one server per guest for
