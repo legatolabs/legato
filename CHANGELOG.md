@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.5
+
+- `legato mcp --mac-vm SSH_ALIAS` drives a persistent Apple silicon macOS guest on your Mac over SSH (experimental).
+  The agent gets the guest's whole screen, keyboard and pointer, and you keep yours. Run one server per guest for
+  two agents at once. The guest needs Legato at `~/.legato-vm` and an unlocked graphical login.
+  [Setup and isolation tests](docs/guides/mac-vm.md)
+- On a Mac screen, a keyboard shortcut or pasted text no longer leaves Command or Shift held for later clicks.
+  A click after a paste could arrive as a Command-click.
+- On a Mac screen, an action that makes the front app load a dialog waits for the app to answer before returning
+  the screenshot, up to the usual 2 s cap. The returned screenshot could show the screen from before the dialog.
 
 - **`legato run --preset planner`** (and `legato.run(..., preset="planner")`, `agent_for(env, preset="planner")`) runs
   the setup behind the published Windows runs against Devin: GPT-6.1 Terra plans and keeps notes, UI-TARS-1.5-7B
@@ -12,6 +21,22 @@
   after two failed scripts for one app, that app is done on the screen.
 - **An AppleScript `set` no longer asks for a yes.** The check for commands that print the environment read
   AppleScript's `set x to y` as the shell's bare `set`, so most scripts asked "reads private data" before running.
+
+## 0.3.4
+
+- Ask Claude or another MCP client to operate an app. Legato advertises whole-task delegation as the first call
+  when its model is configured. On a fresh install the client can drive the same desktop with its own model.
+- When a delegated task opens a sandbox and succeeds, the result includes its `desktop_id`. Use it to retrieve
+  an export or continue working, then call `desktop_close` to release the sandbox and its resources.
+- In the Mac app, the model can hand you the current window for sign-in or verification. Choose **Resume** after
+  entering private information. Press **Stop** during an action and history keeps the input that already ran.
+- On macOS, `legato mcp --background --allow-app Safari` restricts computer use to the named app. Repeat
+  `--allow-app` for additional apps. This mode disables the shell.
+- Local Mac and Windows agent runs ask the system to stay awake for the task. Set `LEGATO_KEEP_AWAKE=0` to opt out.
+- Bound model HTTP attempts, including retries, with `--max-requests` on the CLI or `--max-requests-per-task`
+  on the MCP server. Charges per request still depend on the provider and model.
+- MCP clients can request `observation="text"` after an action. Legato returns readable controls where available,
+  with a screenshot fallback. Screen-based actions can reuse the frame captured when the display settled.
 
 ## 0.3.3
 

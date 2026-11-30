@@ -40,8 +40,9 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
     guard: a command that deletes, erases a disk, shuts down, runs a downloaded script or overwrites a file
     (legato.safety.text_risk, which reads bash and PowerShell) waits for `ask`'s yes. ask=None runs everything."""
     from legato import tools
-    inner = tools.bash(env if env is not None and callable(getattr(env, "shell", None)) else None,
-                       timeout_s=timeout_s, max_chars=max_chars)
+    if env is not None and not callable(getattr(env, "shell", None)):
+        raise ValueError("the planner preset needs a shell on the selected desktop")
+    inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars)
 
     def handler(args: dict) -> str:
         cmd = args.get("command")
@@ -52,7 +53,8 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
     return tools.Tool(inner.name, inner.description, inner.parameters, handler, runs=inner.runs)
 
 
-def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config) -> Harness:
+def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config, *, api_key: str | None = None,
+                   api_key_env: str | None = None, confirm: Any = "auto") -> Harness:
     """The Harness for a named setup (PRESETS). Both models run on OpenRouter with your OpenRouter key (`legato
     setup --add-key openrouter`, or OPENROUTER_API_KEY). ValueError for an unknown name, a background desktop, or no
     key."""
@@ -62,14 +64,19 @@ def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config) -> Harness:
         raise ValueError('the "planner" preset needs the whole screen or a sandbox, not background mode '
                          "(it was measured on a whole screen)")
     from legato.delegate import Planner
-    choice = cfgmod.resolve(PLANNER_MODEL, provider="openrouter", cfg=cfg)
-    if choice.missing():
+    choice = cfgmod.resolve(PLANNER_MODEL, provider="openrouter", api_key_env=api_key_env, cfg=cfg)
+    if api_key is None and choice.missing():
         raise ValueError(f'the "planner" preset runs on OpenRouter: {choice.missing()}')
+    key = choice.key if api_key is None else api_key
+    if not key:
+        raise ValueError('the "planner" preset runs on OpenRouter and needs an API key')
     low = {"reasoning": {"effort": "low"}}
-    ask = getattr(env, "confirm", None) if env is not None else None
-    return Harness(POINTER_MODEL, choice.base_url, choice.key, coords="pixels", native_tools=False,
+    ask = getattr(env, "confirm", confirm)
+    if ask == "auto":
+        ask = safety.default_confirm(unattended=safety.deny)
+    return Harness(POINTER_MODEL, choice.base_url, key, coords="pixels", native_tools=False,
                    progress_note=True, tools=[guarded_shell(env, ask)],
-                   planner=Planner(PLANNER_MODEL, choice.base_url, choice.key, style="point", extra_body=low,
+                   planner=Planner(PLANNER_MODEL, choice.base_url, key, style="point", extra_body=low,
                                    notes=True))
 
 
@@ -99,7 +106,10 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
     if preset:
         if model or base_url or provider:
             raise ValueError(f'preset {preset!r} sets its own models: leave out model, base_url and provider')
-        return preset_harness(preset, env, cfg)
+        confirm = options.pop("confirm", "auto")
+        if options:
+            raise ValueError(f"unsupported options for preset {preset!r}: {', '.join(sorted(options))}")
+        return preset_harness(preset, env, cfg, api_key=api_key, api_key_env=api_key_env, confirm=confirm)
     choice = cfgmod.resolve(model, provider=provider, base_url=base_url, api_key_env=api_key_env, cfg=cfg)
     model, base_url = choice.model, choice.base_url
     source = "the api_key you passed"
@@ -181,7 +191,7 @@ def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None 
 def run(task: str, desktop: str | Env | None = None, *, model: str | None = None, base_url: str | None = None,
         api_key: str | None = None, provider: str | None = None, app: str | None = None, max_steps: int = 40, on_step: Callable | None = None,
         confirm: Any = "auto", timeout_s: float | None = None, cancel: threading.Event | None = None,
-        max_cost_usd: float | None = None, record_dir: str | os.PathLike | None = None,
+        max_cost_usd: float | None = None, max_requests: int | None = None, record_dir: str | os.PathLike | None = None,
         **options: Any) -> RunResult:
     """Run one task with your saved model on your saved desktop (`legato setup`), or the ones given. `desktop` is a
     name ("background", "screen", "docker", "e2b"), a --sandbox spec, or an Env you opened yourself. The result has
@@ -197,6 +207,7 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
     --sandbox function and the first screenshot are not. cancel: a threading.Event that ends the run before its next
     model call once set (status "cancelled"). max_cost_usd: ends the run (status "max_cost") once the cost its model
     calls report reaches it, checked between turns; only providers that report cost count (OpenRouter does).
+    max_requests: a hard limit on model HTTP attempts, including the planner and retries (status "max_requests").
     record_dir: a folder for the screen after each turn (start.png, turn-001.png, ...); result.trace names them.
 
     model: a model's name picks where it runs when provider and base_url are not given: claude-... on Anthropic's
@@ -211,7 +222,7 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
     confirm(description) -> bool decides each one: False skips the action and the model is told to find another
     way. None never asks and runs them all; legato.safety.deny refuses them all, even at a terminal."""
     t0 = time.monotonic()
-    limits = _Limits(timeout_s, cancel, max_cost_usd)
+    limits = _Limits(timeout_s, cancel, max_cost_usd, max_requests=max_requests)
     initial = RunResult(task)
     if limits.hit(initial):
         initial.wall_s = time.monotonic() - t0
@@ -237,9 +248,12 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
         if limits.hit(initial):                  # a custom desktop can finish opening after the run has stopped
             initial.wall_s = time.monotonic() - t0
             return initial
+        if options.get("preset"):
+            options["confirm"] = confirm
         agent = agent_for(env, model=model, base_url=base_url, api_key=api_key, provider=provider, **options)
         res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, timeout_s=limits.remaining(),
-                        cancel=cancel, raise_desktop_errors=False, max_cost_usd=max_cost_usd, record_dir=record_dir)
+                        cancel=cancel, raise_desktop_errors=False, max_cost_usd=max_cost_usd, max_requests=max_requests,
+                        record_dir=record_dir)
         if res.status == "timeout" and timeout_s is not None:   # report the original budget
             res.error = f"the run's time limit ({timeout_s:g} s) ran out"
         res.task = task

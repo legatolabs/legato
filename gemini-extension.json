@@ -1,6 +1,6 @@
 {
   "name": "legato",
-  "version": "0.3.3",
+  "version": "0.3.5",
   "description": "Give Gemini CLI a computer it can see and use, through Legato's MCP server: one app's window on your Mac in the background, your whole screen, a desktop container or your own sandbox.",
   "mcpServers": {
     "legato": {

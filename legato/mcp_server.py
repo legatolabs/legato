@@ -24,6 +24,8 @@ Tools:
 """
 from __future__ import annotations
 
+import argparse
+import inspect
 import logging
 import re
 import shlex
@@ -34,7 +36,7 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from typing_extensions import NotRequired, TypedDict
 
@@ -130,12 +132,13 @@ def wait_for_launch(screenshot, before: str, appear_s: float = 10.0) -> None:
 
 class RunTaskOutput(TypedDict):
     """desktop_run_task's structured result, for a client to branch on."""
-    status: str               # done, failed, max_steps, timeout, cancelled, stopped or error
+    status: str               # done, failed, max_steps, max_requests, timeout, cancelled, stopped or error
     answer: str               # what the agent said at the end ("" if nothing)
     seconds: float            # how long the run took
     steps: int                # model turns
     error: str | None         # why it failed, for error and timeout
     cost_usd: float | None    # what the model calls cost, where the provider reports it (OpenRouter does)
+    desktop_id: NotRequired[str]  # a new sandbox to collect results from and close
 
 
 class OpenOutput(TypedDict):
@@ -160,12 +163,15 @@ else:                                         # mcp 1: text and the screenshot, 
     RUN_RETURN = OPEN_RETURN = list
 
 
-def _task_result(res: RunResult, img: Any) -> Any:
+def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any:
     answer = f"answer: {res.answer}\n" if res.answer else ""
-    text = (f"status: {res.status}\n" + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:]))
+    desktop = f"desktop_id: {desktop_id}\nCall desktop_close after collecting your results.\n" if desktop_id else ""
+    text = f"status: {res.status}\n" + desktop + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:])
     cost = (getattr(res, "usage", None) or {}).get("cost_usd")
     out = {"status": res.status, "answer": res.answer, "seconds": round(res.wall_s, 2), "steps": res.steps,
            "error": res.error, "cost_usd": round(cost, 6) if cost else None}
+    if desktop_id:
+        out["desktop_id"] = desktop_id
     return run_result(text, img, out)
 
 
@@ -200,15 +206,16 @@ def no_key(choice: Any = None) -> str:
     environment, often without the shell's keys, so "run legato setup" alone misleads. With the model that was
     chosen (a legato.config.Choice): the key it needs, and the providers this server has a key for, by name."""
     from legato import config
+    direct = "To use this desktop with your own model, call desktop_open (or reuse its desktop_id) and desktop_act."
     if choice is None or not choice.key_env:
-        return ("no model for desktop_run_task: no model key in this server's environment: add it (OPENROUTER_API_KEY, "
+        return (f"{direct} No model for desktop_run_task: no model key in this server's environment: add it (OPENROUTER_API_KEY, "
                 "ANTHROPIC_API_KEY, OPENAI_API_KEY or another provider's) to your MCP client's `env` for this server, "
                 "or run `legato setup` to save one")
     name = config.provider_name(choice.provider) or choice.base_url
     save = (f"legato setup --add-key {choice.provider}" if choice.provider in config.KEYED and choice.cfg.model
             else "legato setup")
     has = [p for p in choice.cfg.keys_found() if p != choice.provider]
-    return (f"no model for desktop_run_task: no key for {name} ({choice.model}) in this server's environment: add "
+    return (f"{direct} No model for desktop_run_task: no key for {name} ({choice.model}) in this server's environment: add "
             f"{choice.key_env} to your MCP client's `env` for this server, or run `{save}` to save one"
             + (f". It has a key for: {', '.join(has)}" if has else ""))
 
@@ -241,21 +248,60 @@ def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85) -> Image
 
 def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory, about: str = "",
                  record: str | None = None, image_format: str = "jpeg",
-                 background: Callable[[str], Env] | None = None) -> _Server:
+                 background: Callable[[str], Env] | None = None, allowed_apps: tuple[str, ...] | None = None,
+                 max_requests_per_task: int | None = None) -> _Server:
     """The MCP server. `factory(resolution)` returns (sandbox, env); the default starts an E2B desktop. `about` tells
     the agent what kind of desktop it gets. With `record`, every screenshot the agent gets is saved under
     record/<desktop_id>/, with a log.jsonl of the actions. `image_format`: "jpeg" (default) or "png" for the
     screenshots the agent gets; recordings stay PNG. With `background(app) -> Env`, desktop_open works in one app's
-    window in the background (macOS, `legato.background`) and needs `app`."""
+    window in the background (macOS, `legato.background`). allowed_apps accepts app names or bundle IDs.
+    The first becomes the default and desktop_shell is unavailable. max_requests_per_task sets the server owner's
+    ceiling on model HTTP attempts for each desktop_run_task invocation."""
+    if max_requests_per_task is not None and (type(max_requests_per_task) is not int or max_requests_per_task < 0):
+        raise ValueError("max_requests_per_task must be a nonnegative integer")
     if image_format not in ("jpeg", "png"):
         raise ValueError("image_format must be 'jpeg' or 'png'")
-    from legato import providers
+    from legato import config, providers
+    try:
+        delegate = max_requests_per_task != 0 and config.resolve().missing() is None
+    except ValueError:  # a fresh install can drive the desktop directly
+        delegate = False
+    if delegate:
+        first_call = ("Start a GUI task with desktop_run_task(task=...) using the user's goal. "
+                      "Pass an existing desktop_id when continuing there.")
+        if background is not None:
+            first_call += " For a specific Mac app, open it with desktop_open(app=...) and delegate on that ID."
+    else:
+        first_call = ("Start a GUI task with desktop_open, passing the requested app or URL when known. "
+                      "Use desktop_act on that desktop_id.")
+    shell_hint = ("desktop_shell runs a command on the desktop's computer: use it to start apps, read and write "
+                  "files and check results, which is faster than the screen. A window started that way takes a "
+                  "moment: desktop_wait waits for it.")
+    if allowed_apps is not None:
+        from legato.background import BUNDLE_ID, bundle_id_for_name
+        if background is None:
+            raise ValueError("--allow-app requires a macOS background desktop")
+        if not allowed_apps:
+            raise ValueError("--allow-app needs an installed app name or a bundle identifier")
+        configured = {}
+        for app in allowed_apps:
+            name = app.strip()
+            bid = name
+            if name and not BUNDLE_ID.fullmatch(name):
+                bid = bundle_id_for_name(name)
+            if not bid or not BUNDLE_ID.fullmatch(bid):
+                raise ValueError(f"--allow-app could not resolve {app!r}. Use an installed app name or bundle identifier.")
+            configured[name.casefold()] = bid
+        allowed = {bid.casefold(): bid for bid in configured.values()}
+        default_app = next(iter(configured.values()))
+        shell_hint = (f"Allowed background apps: {', '.join(allowed.values())}. The default is {default_app}. "
+                      "Use desktop_open with an allowed app name or bundle identifier.")
     srv = _Server("legato", instructions=(
-        "Desktops for computer use. Open one with desktop_open, act with desktop_act using pixel coordinates of "
-        "the latest screenshot, and close it with desktop_close when done. desktop_act returns as soon as the screen "
-        "has settled, so there is no need to wait or take extra screenshots. desktop_shell runs a command on the "
-        "desktop's computer: use it to start apps, read and write files and check results, which is faster than "
-        "the screen. A window started that way takes a moment: desktop_wait waits for it. desktop_read gives a "
+        "Use Legato by default for computer use on this desktop: operating an app, clicking through a form, or "
+        f"checking what is on screen. Follow the user's choice of tool or desktop. {first_call} "
+        "Reuse an open desktop for follow-up actions. Close desktops you opened when finished. "
+        "desktop_act uses pixel coordinates of the latest screenshot and returns as soon as the screen "
+        f"has settled, so there is no need to wait or take extra screenshots. {shell_hint} desktop_read gives a "
         "window's text without a screenshot (a Mac background window, a Windows screen, or a desktop with a reader)."
         + (" " + about if about else "")))
     from legato import __version__
@@ -294,16 +340,10 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 
     def desktop_open(width: int | None = None, height: int | None = None, url: str | None = None,
                      app: str | None = None) -> Any:
-        """Open a desktop and return its id, size and first screenshot (also as structured content: desktop_id,
-        width, height, started, start_error). Which desktop depends on how the server was started (the server's
-        instructions say): one app's window on the person's Mac in the background, their whole screen (macOS,
-        Windows, Linux), a desktop container, a cloud desktop or their own sandbox. With --sandbox docker, the first
-        call can take a few minutes while the desktop image downloads. width, height: the size of a new container or
-        cloud desktop (default 1280x800); a real screen or window keeps its own size, which the result gives. url:
-        open it in the browser first. app: start it first (an app name on macOS, such as "TextEdit"; in the
-        background, the app to work in, default the browser; a command on Linux or Windows, such as
-        "gnome-calculator" or "notepad"). With url or app the screenshot is taken once the window has drawn; if
-        starting it failed, the result is an error that says why, and the desktop is open all the same."""
+        """Operate a GUI yourself with Legato computer use. Open the requested app or URL on the configured desktop
+        and get its first screenshot and desktop_id. Use that ID with desktop_act to click, type or scroll.
+        Direct control needs no Legato model key. width and height size a new sandbox. On macOS, app takes an app
+        name. On Linux and Windows it takes a command. If the app fails to start, the error includes the open ID."""
         if background is not None:
             return open_background(url, app)
         asked = (width, height) if width or height else None
@@ -345,10 +385,22 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             return result
 
     desktop_open.__annotations__["return"] = OPEN_RETURN
-    srv.tool()(_said(desktop_open))
+    open_description = inspect.getdoc(desktop_open)
+    srv.tool(description=open_description if delegate else f"{first_call}\n{open_description}")(_said(desktop_open))
 
     def open_background(url: str | None, app: str | None) -> Any:
-        if not app:
+        if allowed_apps is not None:
+            target = app or default_app
+            # Use the identity approved at startup even if the name resolves differently later.
+            bid = configured.get(target.casefold(), target)
+            if not BUNDLE_ID.fullmatch(bid):
+                bid = bundle_id_for_name(target)
+            if not bid or bid.casefold() not in allowed:
+                raise ToolError(f"Background app {target!r} is not allowed. Allowed apps: {', '.join(allowed.values())}")
+            app = allowed[bid.casefold()]
+            if url and url.startswith("-"):
+                raise ToolError("Expected a URL, received an option")
+        elif not app:
             from legato import config
             app = config.pick_app("")                       # the saved app, else the browser
         try:
@@ -382,10 +434,13 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     @_said
     def desktop_act(desktop_id: str, action: str, x: int | None = None, y: int | None = None, text: str | None = None,
                     keys: str | None = None, direction: str | None = None, amount: int | None = None,
-                    end_x: int | None = None, end_y: int | None = None) -> list:
+                    end_x: int | None = None, end_y: int | None = None,
+                    observation: Literal["screenshot", "text"] = "screenshot") -> list:
         """Act on the desktop and return the settled screen. action: click, double_click, triple_click, right_click
         (x, y); type (text); key (keys, e.g. "ctrl+s", "Return"); scroll (direction up/down/left/right, amount,
-        optional x, y); drag (x, y to end_x, end_y); wait. Coordinates are pixels of the latest screenshot."""
+        optional x, y); drag (x, y to end_x, end_y); wait. Coordinates are pixels of the latest screenshot.
+        Request observation="text" to read the resulting window in the same call. If the reader is unavailable,
+        the reply includes the settled screenshot. Use the default screenshot for canvases, drags and layout."""
         d = get(desktop_id)
         kind = ALIASES.get(action.strip().lower(), action.strip().lower())
         if kind not in KINDS or kind in ("done", "fail"):
@@ -427,6 +482,22 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         note = (f"{a.describe()}: done in {time.monotonic() - t:.2f} s "
                 f"(waited {last.get('settle_s', 0.0):.2f} s for the screen)")
         keep(desktop_id, kind, obs.screenshot, action=a.describe(), settle_s=round(last.get("settle_s", 0.0), 3))
+        if observation == "text":
+            # Input already ran. A reader failure must never invite the client to retry the action.
+            try:
+                # An optional Windows UI Automation read should not hold up the available image.
+                outline = read_text(d, 8000, timeout_s=5.0)
+                if outline.strip() and not outline.endswith("tree is empty; use a screenshot)"):
+                    return [note + "\n" + outline[:8000]]
+            except Stopped:
+                return [note + "\nThe person stopped the agent during the read. Wait for them to resume."]
+            except Unavailable:
+                pass
+            except Denied:
+                return [note + "\nThe person declined the observation."]
+            except Exception:
+                logging.getLogger(__name__).debug("Could not read window after action", exc_info=True)
+            note += "\nNo window text available. Showing the settled screenshot."
         return [note, to_image(obs.screenshot, image_format)]
 
     @srv.tool()
@@ -526,7 +597,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         return [f"the screen changed and held still after {took:.1f} s" if changed else
                 f"the screen did not change in {took:.0f} s: it is as in your last screenshot", img]
 
-    @srv.tool()
     @_said
     def desktop_shell(desktop_id: str, command: str, timeout_s: float = 30.0) -> str:
         """Run a shell command on the desktop's computer and return its output (stdout and stderr) and exit code.
@@ -547,25 +617,26 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         keep(desktop_id, "shell", None, command=command, seconds=round(time.monotonic() - t, 3))
         return out
 
+    if allowed_apps is None:
+        srv.tool()(desktop_shell)
+
     def desktop_run_task(task: str, desktop_id: str | None = None, model: str | None = None,
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
-                         max_steps: int = 40, timeout_s: float | None = None) -> Any:
-        """Hand a whole task to Legato's own agent and get back what it found, its report and the final screen (also
-        as structured content: status, answer, seconds, steps, error, cost_usd). desktop_id: the desktop to work on;
-        without one, a desktop is opened for the run and closed after it. Good for long GUI chores while you keep
-        working. It uses the model saved by `legato setup` unless you name one. model: its name says where it runs:
-        claude-... on Anthropic's API, gpt-... and o3... on OpenAI's, gemini-... on Google's, grok-... on xAI's,
-        vendor/model (anthropic/claude-sonnet-5.5) on OpenRouter, each with that provider's key (saved with `legato
-        setup --add-key PROVIDER`, or ANTHROPIC_API_KEY, OPENAI_API_KEY, ... in this server's environment). provider:
-        name it instead (openrouter, anthropic, openai, gemini, xai, together, fireworks, groq, cerebras). base_url:
-        any other OpenAI-compatible server, with its key in the environment variable api_key_env.
-        The reply starts with `status:`, how the run ended: done, failed, max_steps, timeout, cancelled, stopped or
-        error; only done means the agent says it finished, so check the result before relying on it. timeout_s: a
-        deadline for the run in seconds, including opening a desktop. A synchronous desktop open or screen capture
-        can finish after the deadline (status timeout, with what was done so far)."""
-        from legato import config
+                         max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None) -> Any:
+        """Delegate a computer-use task to Legato's agent to operate an app, fill a form or verify a GUI workflow.
+        Pass the task in plain language and an existing desktop_id to continue there. Without one, a successful
+        sandbox run returns a new desktop_id. Use it to collect files or continue working, then call desktop_close.
+        Local desktops opened for the task close automatically. The reply includes status, answer, report and final screen.
+        Uses the configured model by default. To name one, claude-... uses Anthropic, gpt-... uses OpenAI and
+        vendor/model uses OpenRouter. provider, base_url and api_key_env override the connection.
+        timeout_s includes desktop startup. max_requests limits model HTTP attempts including retries."""
         start = time.monotonic()
-        limits = _Limits(timeout_s)
+        if max_requests_per_task is not None:
+            max_requests = max_requests_per_task if max_requests is None else min(max_requests, max_requests_per_task)
+        try:
+            limits = _Limits(timeout_s, max_requests=max_requests)
+        except ValueError as e:
+            raise ToolError(str(e)) from None
         initial = RunResult(task)
         if desktop_id:
             get(desktop_id)
@@ -579,8 +650,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if limits.hit(initial):
             initial.wall_s = time.monotonic() - start
             return _task_result(initial, None)
-        own = not desktop_id
-        if own:                                 # a desktop for this run only, once there is a model to run it
+        close_after = not desktop_id
+        if close_after:
             try:
                 first = desktop_open()
             except (OSError, RuntimeError, subprocess.SubprocessError, ToolError):
@@ -593,17 +664,27 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             if limits.hit(initial):
                 initial.wall_s = time.monotonic() - start
                 return _task_result(initial, to_image(get(desktop_id)["png"], image_format))
-            return run_task(desktop_id, task, choice, max_steps, limits, start)
+            from legato.local import LocalEnv
+            new_sandbox = close_after and background is None and not isinstance(get(desktop_id)["env"], LocalEnv)
+            res, img = run_task(desktop_id, task, choice, max_steps, limits, start)
+            if new_sandbox and res.status == "done":
+                result = _task_result(res, img, desktop_id)
+                close_after = False             # the client now has the ID it needs to retrieve files and close
+                return result
+            return _task_result(res, img)
         finally:
-            if own:
+            if close_after:
                 desktop_close(desktop_id)
 
-    def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits, start: float) -> Any:
+    def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits,
+                 start: float) -> tuple[RunResult, Image | None]:
         from legato.agent import agent_for
         d = get(desktop_id)
+        # A restricted server delegates with the same window actions as its MCP client.
+        options = {"tools": []} if allowed_apps is not None else {}
         try:
             agent = agent_for(d["env"], model=choice.model, base_url=choice.base_url, api_key=choice.key,
-                              cfg=choice.cfg)
+                              cfg=choice.cfg, **options)
         except ValueError as e:
             raise ToolError(f"no model for desktop_run_task: {e}") from None
         if choice.key_source and hasattr(agent.client, "key_source"):  # named if the server refuses the key
@@ -621,7 +702,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                          actions=[a.describe() if a else "screenshot" for a in actions],
                          seconds={k: round(v, 3) for k, v in timing.items() if isinstance(v, float)})
             res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, raise_desktop_errors=False,
-                            timeout_s=limits.remaining(), record_dir=record_dir)
+                            timeout_s=limits.remaining(), record_dir=record_dir,
+                            max_requests=limits.budget.maximum if limits.budget is not None else None)
         res.wall_s = time.monotonic() - start
         if res.status == "timeout" and limits.timeout_s is not None:
             res.error = f"the run's time limit ({limits.timeout_s:g} s) ran out"
@@ -633,10 +715,10 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             img = None                          # report() leads with the error
         keep(desktop_id, "run_task", d.get("png") if img is not None else None, task=task, model=agent.model,
              status=res.status, done=res.done, actions=res.actions[-50:])
-        return _task_result(res, img)
+        return res, img
 
     desktop_run_task.__annotations__["return"] = RUN_RETURN
-    srv.tool()(_said(desktop_run_task))
+    srv.tool(description=f"{first_call}\n{inspect.getdoc(desktop_run_task)}")(_said(desktop_run_task))
 
     @srv.tool()
     @_said
@@ -666,20 +748,11 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     return srv
 
 
-def main(argv=None) -> int:
-    import argparse
-
-    from legato import config, providers
-    ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
-    where = ap.add_mutually_exclusive_group()
-    where.add_argument("--sandbox", "--desktop", default=None,
-                    help="docker (a desktop container), e2b (a cloud desktop), local (this screen), or your own: "
-                         "path/to/file.py:function or module:function returning a legato Env (docs/sandboxes.md). "
-                         "Default: the desktop legato setup saved; with none saved, the background on a Mac and this "
-                         "screen elsewhere")
-    where.add_argument("--local", "--screen", action="store_true", help="the same as --sandbox local (moves your real mouse)")
+def add_screen_options(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--record", metavar="DIR", help="save every screenshot the agent gets, with a log of its actions, "
                                                    "under DIR/<desktop_id>/")
+    ap.add_argument("--max-requests-per-task", type=int, metavar="N",
+                    help="send at most N model HTTP requests per desktop_run_task invocation, including retries")
     ap.add_argument("--image-format", choices=("jpeg", "png"), default="jpeg",
                     help="screenshots the agent gets: jpeg (default, about a fifth of the bytes) or png (lossless)")
     ap.add_argument("--fixed-wait", type=float, metavar="S",
@@ -692,16 +765,47 @@ def main(argv=None) -> int:
                     help="on this computer: run risky actions (Cmd+Q, a typed rm or sudo: legato.safety's list) "
                          "without asking. By default they are refused, since nobody is at the server's terminal to "
                          "say yes, and a client's approval of a tool call is not approval of each action in it")
+
+
+def main(argv=None) -> int:
+    from legato import config, providers
+    ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
+    where = ap.add_mutually_exclusive_group()
+    where.add_argument("--sandbox", "--desktop", default=None,
+                    help="docker (a desktop container), e2b (a cloud desktop), local (this screen), or your own: "
+                         "path/to/file.py:function or module:function returning a legato Env (docs/sandboxes.md). "
+                         "Default: the desktop legato setup saved; with none saved, the background on a Mac and this "
+                         "screen elsewhere")
+    where.add_argument("--local", "--screen", action="store_true", help="the same as --sandbox local (moves your real mouse)")
+    where.add_argument("--mac-vm", metavar="SSH_ALIAS", help="control a persistent Apple silicon macOS VM over SSH "
+                       "(experimental); --record writes inside the guest")
+    add_screen_options(ap)
     where.add_argument("--background", action="store_true",
                     help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
                          "the screen, so you can keep using the Mac (docs/sandboxes.md)")
+    ap.add_argument("--allow-app", metavar="APP", action="append",
+                    help="macOS background mode: allow an installed app by name or bundle identifier and disable "
+                         "desktop_shell. Repeat for more apps; the first is the default for new desktops.")
     a = ap.parse_args(argv)
+    if a.max_requests_per_task is not None and a.max_requests_per_task < 0:
+        ap.error("--max-requests-per-task must be a nonnegative integer")
+    if a.mac_vm is not None:
+        if a.allow_app:
+            ap.error("--allow-app requires a macOS background desktop")
+        from legato.mac_vm import connect
+        try:
+            connect(a)
+        except (ValueError, OSError) as e:
+            ap.error(str(e))
+        return 0
     desktop = "background" if a.background else "screen" if a.local else a.sandbox
     try:
         selected = config.desktop_spec(desktop or config.load().desktop or config.default_desktop())
     except ValueError as e:
         ap.error(str(e))
     a.background = selected == "background"
+    if a.allow_app and not a.background:
+        ap.error("--allow-app requires a macOS background desktop")
     if a.background and sys.platform != "darwin":
         ap.error("background mode requires macOS; use --local for the foreground screen or --sandbox docker")
     spec = "local" if selected in ("background", "screen") else selected
@@ -731,6 +835,11 @@ def main(argv=None) -> int:
         def bg(app: str) -> Env:
             from legato.background import background
             return background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
-    build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
-                 image_format=a.image_format, background=bg).run()
+    try:
+        server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
+                              image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
+                              allowed_apps=tuple(a.allow_app) if a.allow_app else None)
+    except ValueError as e:
+        ap.error(str(e))
+    server.run()
     return 0

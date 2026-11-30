@@ -8,6 +8,8 @@ Two places it can run:
 The stop test is `quiet_enough`, checked as written with Z3 symbolic execution over IEEE doubles (the proof
 harness is not published yet). It stops exactly when the floor, the quiet time and the repeat count are all met. The loop returns
 within cap + one poll + one grab (k-induction). Quiet time counts from the first grab that observed the frame.
+A `Waiter` given a `busy` probe also asks it at most once per poll while the screen holds still, so there the
+bound is cap + one poll + one grab + one probe.
 """
 from __future__ import annotations
 
@@ -81,13 +83,22 @@ class Waiter:
     still has to match exactly. A cell moves on its own when it changed in at least a third of the frames watched and
     was still changing at the end: an animation changes every frame or two, a page drawing in changes in a burst. They
     are read just before the first action (`prime`), then at the end of every wait. If more than `max_moving` of the
-    screen moves that way (a video), nothing is left out. `last` holds the latest wait's details."""
+    screen moves that way (a video), nothing is left out. `last` holds the latest wait's details.
+
+    `busy() -> bool` says whether the app is still working on the action (`legato.axwait.busy_probe`). A busy app
+    counts as a moving screen: an app that is loading a dialog draws nothing for longer than the quiet time, and
+    without this the wait returned the frame from before the dialog. It is asked only while the screen holds still,
+    and only until the app first answers after being busy: an app that is busy on and off for reasons of its own
+    (indexing, a slow main thread) then costs one busy spell, not the cap on every action. The cap still ends the
+    wait for an app that never answers. `held` counts the waits a busy app kept going."""
 
     def __init__(self, screenshot: Callable[[], Any], rules: dict | None = None, replaced_sleep_s: float = 2.0,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-                 background: bool = False, max_moving: float = 0.15, prime_s: float = 0.4):
+                 background: bool = False, max_moving: float = 0.15, prime_s: float = 0.4,
+                 busy: Callable[[], bool] | None = None):
         self.screenshot, self.rules = screenshot, {**REMOTE_RULES, **(rules or {})}
         self.replaced, self.clock, self.sleep = replaced_sleep_s, clock, sleep
+        self.busy, self.held = busy, 0
         self.n, self.waited, self.baseline, self.grabs, self.capped = 0, 0.0, 0.0, 0, 0
         self.background, self.max_moving, self.prime_s = background, max_moving, prime_s
         self.moving: frozenset | None = None      # cells moving on their own; None until read
@@ -144,7 +155,7 @@ class Waiter:
         skip = (self.moving or frozenset()) if cells is not None else frozenset()
         counts: dict = {}
         last_at: dict = {}
-        pairs, outside, capped = 0, set(), False
+        pairs, outside, capped, held, answered = 0, set(), False, False, False
         self.grabs += 1
         t_change, same = self.clock(), 1
         while self.clock() - t0 < cap:
@@ -168,6 +179,12 @@ class Waiter:
             else:
                 d = digest(shot)
                 moved, last = d != last, d
+            if not moved and self.busy is not None and not answered:
+                if self.busy():
+                    moved, held, now = True, True, self.clock()   # the quiet time starts over once the app answers
+                elif held:
+                    answered = True               # it has done what the action asked: a later busy spell is its own
+                    moved, now = True, self.clock()  # allow a full quiet interval after the reply completes
             if moved:
                 t_change, same = now, 1
             else:
@@ -178,6 +195,7 @@ class Waiter:
             self.capped += 1
             capped = True
         w = self.clock() - t0
+        self.held += held
         if cells is not None:
             self.left_out += bool(skip)
             now = self.clock()
@@ -193,6 +211,7 @@ class Waiter:
                 "saved_s": round(self.baseline - self.waited, 1),
                 "saved_pct": round(100 * (1 - self.waited / self.baseline), 1) if self.baseline else 0.0,
                 "hit_cap": self.capped, "screenshots": self.grabs,
+                **({"held_by_busy_app": self.held} if self.busy is not None else {}),
                 **({"left_out_moving": self.left_out} if self.background else {})}
 
 

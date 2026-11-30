@@ -577,6 +577,64 @@ def test_mcp_background_desktop_defaults_to_the_browser_and_reports_the_window(m
         asyncio.run(call("desktop_act", desktop_id=did, action="drag", x=1, y=1, end_x=9, end_y=9))
 
 
+def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, monkeypatch):  # noqa: F811
+    import asyncio
+    from legato import background as bg, config
+    from legato.mcp_server import build_server
+
+    allowed = ("com.apple.TextEdit", "com.apple.Safari")
+    opened = []
+    def open_window(app):
+        opened.append(app)
+        return BackgroundEnv(app, mac=FakeMac(), confirm=None)
+    looked_up = []
+    def resolve(name):
+        looked_up.append(name)
+        return {"TextEdit": allowed[0], "Safari": allowed[1], "Mail": "com.apple.mail"}.get(name)
+    monkeypatch.setattr(bg, "bundle_id_for_name", resolve)
+    monkeypatch.setattr(config, "pick_app", lambda task: pytest.fail("used the unrestricted app default"))
+    srv = build_server(lambda res: pytest.fail("opened the foreground"), background=open_window,
+                       allowed_apps=("TextEdit", allowed[1]))
+    assert looked_up == ["TextEdit"] and not opened
+    async def go():
+        assert "desktop_shell" not in {tool.name for tool in await srv.list_tools()}
+        with pytest.raises(Exception, match="desktop_shell"):
+            await srv.call_tool("desktop_shell", {"desktop_id": "unused", "command": "pwd"})
+        for target in ("Mail", "com.apple.mail", "Unknown"):
+            with pytest.raises(Exception, match="not allowed"):
+                await srv.call_tool("desktop_open", {"app": target})
+        with pytest.raises(Exception, match="Expected a URL"):
+            await srv.call_tool("desktop_open", {"url": "--args"})
+        assert not opened
+        for target in ("Safari", "textedit", "COM.APPLE.TEXTEDIT"):
+            result = await srv.call_tool("desktop_open", {"app": target})
+            did = result.content[0].text.split()[1]
+            await srv.call_tool("desktop_close", {"desktop_id": did})
+        result = await srv.call_tool("desktop_run_task", {"task": "Finish", "model": "m", "base_url": server["url"]})
+        assert "status: done" in result.content[0].text
+    asyncio.run(go())
+    assert opened == [allowed[1], allowed[0], allowed[0], allowed[0]]
+    assert looked_up == ["TextEdit", "Mail", "Unknown", "Safari"]
+    assert [t["function"]["name"] for t in server["bodies"][0]["tools"]] == ["computer"]
+
+
+def test_bundle_identifier_never_selects_a_matching_display_name(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from legato.background import MacApp
+    def running(name, bundle, pid):
+        return SimpleNamespace(localizedName=lambda: name, bundleIdentifier=lambda: bundle,
+                               processIdentifier=lambda: pid)
+    app = MacApp.__new__(MacApp)
+    app.name, app.flag = "com.apple.TextEdit", "-b"
+    running_apps = [running(app.name, "com.example.Other", 12), running("TextEdit", app.name, 34)]
+    app.ws = SimpleNamespace(runningApplications=lambda: running_apps)
+    lookup = lambda bid: [a for a in running_apps if a.bundleIdentifier() == bid]
+    monkeypatch.setitem(sys.modules, "AppKit", SimpleNamespace(NSRunningApplication=SimpleNamespace(
+        runningApplicationsWithBundleIdentifier_=lookup)))
+    assert app._find() == 34
+
+
 def test_local_with_background_returns_the_background_desktop(monkeypatch):
     import legato.background as bg
     made = []
@@ -859,6 +917,16 @@ def test_read_outlines_an_apps_window_and_nests_what_says_something():
     assert '- textarea' not in out and '- textbox: "passport\\nphone charger"' in out
     assert '- list "Recent"' in out and '  - row "note.txt" [selected]' in out
     assert '- textbox "Search": "" [placeholder "Search notes"]' in out
+
+
+@pytest.mark.parametrize("by_subrole", [False, True])
+def test_read_omits_password_values_and_children(by_subrole):
+    e, m = env()
+    win, _ = _window_with_buttons(m)
+    field = El("AXTextField" if by_subrole else "AXSecureTextField", win, title="Password", value="private value")
+    field.extra = {"AXFocused": True, "AXSubrole": "AXSecureTextField" if by_subrole else ""}
+    El("AXStaticText", field, value="private descendant")
+    assert e.read().splitlines()[1:] == ['- password "Password" [focused]']
 
 
 def test_read_is_cut_at_max_chars_and_says_so():

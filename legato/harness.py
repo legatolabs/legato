@@ -37,7 +37,8 @@ from typing import TYPE_CHECKING, Callable, Literal, TypedDict
 
 from legato.actions import Action, parse
 from legato.env import Env, png_size
-from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
+from legato.power import awake_for_run
+from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError, RequestBudget
 from legato.safety import Denied, Stopped, Unavailable, NeedsYes
 from legato.tools import Tool, ToolCall
 from legato import plan as plans
@@ -317,6 +318,7 @@ class Plan:
     failed: bool = False
     cut_off: bool = False       # the reply hit the token limit before any action (a thinking model ran out of room)
     invalid: str = ""           # plan mode: why a step could not be read; it and the steps after it did not run
+    handoff: bool = False       # yield to the person after the preceding steps finish
 
 
 # How a run ended (RunResult.status); docs/python.md has the table of what to do about each:
@@ -325,7 +327,7 @@ class Plan:
 #   cancelled  run(cancel=) was set                      stopped    the person stopped it (legato.safety.Stopped)
 #   max_cost   run(max_cost_usd=) was passed             error      the model call or the desktop failed: `error`
 #                                                                   says which and why
-RunStatus = Literal["done", "failed", "max_steps", "timeout", "max_cost", "cancelled", "stopped", "error"]
+RunStatus = Literal["done", "failed", "max_steps", "timeout", "max_cost", "max_requests", "cancelled", "stopped", "error"]
 
 
 class Usage(TypedDict):
@@ -357,7 +359,7 @@ def _book(usage: Usage, rec: dict | None = None, error: Exception | None = None)
 @dataclass
 class RunResult:
     """How a run went. error: why, for every status but done (for failed, the model's reason, which is also in
-    answer). status: how it ended (done, failed, max_steps, timeout, max_cost, cancelled, stopped, error);
+    answer). status: how it ended (done, failed, max_steps, timeout, max_cost, max_requests, cancelled, stopped, error);
     done and failed: the model called done or fail (failed also when the desktop refused the same action 3 times, or
     6 in all); answer: the text the model ended with (a question's answer); error: why, when it ended any other way,
     or the refusals that ended it; steps: model calls (with a planner: the planner's and the other model's); actions:
@@ -408,7 +410,8 @@ class _Limits:
     screenshots are kept (record_dir)."""
 
     def __init__(self, timeout_s: float | None = None, cancel: threading.Event | None = None,
-                 max_cost_usd: float | None = None, record_dir: str | None = None):
+                 max_cost_usd: float | None = None, record_dir: str | None = None, *, max_requests: int | None = None):
+        self.budget = None if max_requests is None else RequestBudget(max_requests)
         self.timeout_s, self.cancel, self.max_cost_usd = timeout_s, cancel, max_cost_usd
         self.deadline = None if timeout_s is None else time.monotonic() + max(0.0, float(timeout_s))
         self.record_dir, self.shots = (str(record_dir) if record_dir else None), 0
@@ -441,6 +444,9 @@ class _Limits:
             res.status, res.error = "cancelled", "cancelled"
         elif self.deadline is not None and time.monotonic() >= self.deadline:
             res.status, res.error = "timeout", f"the run's time limit ({self.timeout_s:g} s) ran out"
+        elif self.budget is not None and (self.budget.maximum == 0 or self.budget.refused):
+            res.status = "max_requests"
+            res.error = f"the run's model request limit ({self.budget.maximum}) was reached"
         elif self.max_cost_usd is not None and res.usage["cost_usd"] >= self.max_cost_usd:
             res.status = "max_cost"
             res.error = (f"the run's cost limit (${self.max_cost_usd:g}) was reached: "
@@ -473,7 +479,8 @@ class Harness:
                  plan_trust_first_click: bool = False, ocr_cache: bool = False,
                  ocr_near: bool = False, strict_done: bool = False, image_format: str = "jpeg", jpeg_quality: int = 85,
                  change_log_lines: int = 15, change_log_turns: int | None = None, progress_note: bool = False,
-                 history_scale: float | None = None, planner: "Planner | None" = None, ask_answer: bool | None = None):
+                 history_scale: float | None = None, planner: "Planner | None" = None, ask_answer: bool | None = None,
+                 on_auth_handoff: Callable[[], bool] | None = None):
         """plan: one `plan` tool whose steps (screen actions, click_text, shell through the `bash` tool in `tools`,
         wait_for, done) run in order until one cannot go on (legato/plan.py). end_fix: a reply with no action gets
         a note to call done if the task is complete, and a second such reply in a row ends the task as done. coords: "norm1000" or "pixels" (default: pixels for Claude, norm1000 otherwise). image_max: screenshots kept
@@ -494,7 +501,13 @@ class Harness:
         planner, the planner gives the answer and is asked once more the same way.
         plan: on a computer with no text reader (not macOS, no rapidocr-onnxruntime) the prompt leaves out click_text,
         wait_for and labelled clicks, and without a `bash` tool in `tools` it leaves out shell steps: plans are then
-        screen actions, and done comes in a turn of its own."""
+        screen actions, and done comes in a turn of its own.
+        on_auth_handoff: in plan mode, a synchronous callback for a login or verification challenge the model
+        recognizes. Earlier steps run first. Return True to resume from the current screen or False to stop.
+        The host controls how long it waits for the person."""
+        if on_auth_handoff is not None and (not plan or planner is not None):
+            raise ValueError("on_auth_handoff requires plan=True without a separate planner")
+        self.on_auth_handoff = on_auth_handoff
         key_source = "" if api_key is None else "the api_key passed to legato.Harness"
         if model is None or base_url is None or api_key is None:     # what `legato setup` saved
             from legato import config
@@ -607,6 +620,11 @@ class Harness:
                 sys_text = plans.strict_system(sys_text)
             sys_text = plans.fit_system(sys_text, *self._plan_can()).format(
                 w=w, h=h, coords=COORDS[self.coords], batch=self.plan_max)
+            if self.on_auth_handoff is not None:
+                sys_text += ("\nUse the signed-in session when available. Continue through ordinary sign-in "
+                             "navigation, including a known account choice. When the next step needs the person "
+                             "to enter private information, approve a passkey or complete a verification challenge, "
+                             "end the plan with auth_handoff. The person completes it in the app.")
             if self.progress_note:
                 sys_text += plans.PROGRESS_NOTE
         else:
@@ -755,8 +773,11 @@ class Harness:
         msgs = self._messages(ep.task, ep.mw, ep.mh, ep.turns)
         names = CLAUDE_STYLE_ACTIONS + (["screenshot"] if self.screenshot_action else [])
         if self.plan_mode:
-            tools = [plans.plan_tool(self.plan_max, progress=self.progress_note,
-                                     actions=plans.step_actions(*self._plan_can()))] if self.native_tools else None
+            actions = plans.step_actions(*self._plan_can())
+            if self.on_auth_handoff is not None:
+                actions.append("auth_handoff")
+            tools = ([plans.plan_tool(self.plan_max, progress=self.progress_note, actions=actions)]
+                     if self.native_tools else None)
         else:
             tools = [computer_tool(names)] + [t.spec() for t in self.tools.values()] if self.native_tools else None
         # Claude caches only where asked: OpenRouter's automatic caching (one top-level marker that follows the end of
@@ -808,7 +829,8 @@ class Harness:
 
     def _chat(self, *a, **kw) -> dict:
         """client.chat, sent again if it has not answered within hedge_after_s; the first reply wins."""
-        if not self.hedge_after_s:
+        if (not self.hedge_after_s or
+                (isinstance(self.client, PolicyClient) and self.client.request_budget.get() is not None)):
             return self.client.chat(*a, **kw)
         import concurrent.futures as cf
         t0 = time.monotonic()
@@ -850,6 +872,13 @@ class Harness:
                      "screen in your next turn instead of waiting for a label")
         for st in steps[: self.plan_max]:
             kind = str(st.get("action", "")).lower().strip()
+            if kind == "auth_handoff":
+                plan.reply.append(kind)
+                if self.on_auth_handoff is None:
+                    plan.invalid = "this run has no authentication handoff"
+                else:
+                    plan.handoff = True
+                break
             plan.reply.append(json.dumps({k: v for k, v in st.items() if v is not None}, ensure_ascii=False))
             if kind in ("done", "fail"):
                 plan.done, plan.failed = kind == "done", kind == "fail"
@@ -1003,6 +1032,7 @@ class Harness:
                 stop = f"step {i}: {e}"
                 break
             ran = i
+            timing["plan_ran"] = ran    # preserve completed steps when a later handoff interrupts the loop
         if stop:
             notes.append(f"The plan ran {ran} of {n} steps and stopped: {stop}. Nothing after it ran.")
         elif plan.invalid:                      # the model is told, or it sends the same step again
@@ -1021,6 +1051,11 @@ class Harness:
         timing["plan_steps"], timing["plan_ran"] = n, ran
         if stop:
             timing["plan_stop"] = stop[:120]
+        elif plan.handoff and self.on_auth_handoff is not None:
+            timing["auth_handoff"] = True
+            if self.on_auth_handoff() is not True:
+                raise NeedsYes("Authentication needs a person at the computer.")
+            return [look()], results + ["The person returned control. Check the current screen before continuing."]
         last = plan.actions[ran - 1] if ran else None
         if checked_screen is not None:
             pngs.append(checked_screen)          # the screenshot on which the final wait succeeded or timed out
@@ -1061,12 +1096,15 @@ class Harness:
 
     def run(self, task: str, env: Env, max_steps: int = 40, on_step: Callable | None = None, *,
             timeout_s: float | None = None, cancel: threading.Event | None = None,
-            raise_desktop_errors: bool = True, max_cost_usd: float | None = None,
+            raise_desktop_errors: bool = True, max_cost_usd: float | None = None, max_requests: int | None = None,
             record_dir: str | os.PathLike | None = None) -> RunResult:
         """Run `task` on an attached desktop. on_step(turn, actions, timing) is called after each model turn: actions
         are the Action and ToolCall objects it ran, and timing its seconds, with timing["usage"] the run's usage so
         far (legato.Usage: tokens and cost) and timing["screenshot"] the saved screen's path with record_dir.
         result.status says how it ended (RunStatus); result.trace has one dict per turn.
+
+        max_requests: maximum HTTP attempts to the built-in model clients, including planner calls and retries.
+        A capped run skips speculative duplicate requests. Zero skips the run (status "max_requests").
 
         max_cost_usd: the run ends with status "max_cost" once the cost its model calls report reaches this. It is
         checked between model turns, so the run can pass it by one turn, and it counts only what the provider reports
@@ -1081,8 +1119,15 @@ class Harness:
         run(), as it always has; False returns it as a result with status "error" (what legato.run and `legato run`
         do). An exception raised by on_step is always raised."""
         res, t0 = RunResult(task), time.monotonic()
-        lim = _Limits(timeout_s, cancel, max_cost_usd, os.fspath(record_dir) if record_dir else None)
-        clients = [c for c in (self.client, getattr(self.planner, "client", None)) if isinstance(c, PolicyClient)]
+        lim = _Limits(timeout_s, cancel, max_cost_usd, os.fspath(record_dir) if record_dir else None,
+                      max_requests=max_requests)
+        clients = [self.client]
+        if self.planner is not None:
+            clients.append(getattr(self.planner, "client", None))
+        if max_requests is not None and any(not isinstance(c, PolicyClient) for c in clients):
+            raise ValueError("max_requests requires the built-in model client for both the agent and any planner")
+        clients = [c for c in clients if isinstance(c, PolicyClient)]
+        tokens = [(c, c.request_budget.set(lim.budget)) for c in clients]
         for c in clients:
             c.deadline = lim.deadline
         mine: list = []                             # on_step raised: the caller's own exception, never a result
@@ -1095,22 +1140,24 @@ class Harness:
                 raise
         step = guarded if on_step is not None and not raise_desktop_errors else on_step
         try:
-            if lim.hit(res):                        # cancelled or out of time before it started
-                pass
-            elif self.planner is not None and self.planner.style == "point":
-                from legato.point import run_pointed
-                run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
-            elif self.planner is not None:
-                from legato.delegate import run_delegated
-                run_delegated(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
-            else:
-                self._loop(task, env, max_steps, step, res, lim)
+            with awake_for_run(env):
+                if lim.hit(res):                        # cancelled or out of time before it started
+                    pass
+                elif self.planner is not None and self.planner.style == "point":
+                    from legato.point import run_pointed
+                    run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
+                elif self.planner is not None:
+                    from legato.delegate import run_delegated
+                    run_delegated(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
+                else:
+                    self._loop(task, env, max_steps, step, res, lim)
         except Exception as e:  # noqa: BLE001 - the desktop failed: returned with what was done so far, if asked
             if raise_desktop_errors or mine:
                 raise
             res.status, res.error = "error", _desktop_error(e)
         finally:
-            for c in clients:
+            for c, token in reversed(tokens):
+                c.request_budget.reset(token)
                 c.deadline = None
             res.wall_s = time.monotonic() - t0
         if not res.error:                           # every run that is not done says why in `error`

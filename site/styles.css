@@ -200,7 +200,7 @@ footer a:hover { color: var(--fg); }
 .doc .edit { margin-top: 56px; font: 12.5px var(--mono); color: var(--fg-4); }
 .doc .edit a { color: var(--fg-3); }
 @media (max-width: 860px) {
-  .docs { grid-template-columns: 1fr; gap: 16px; }
+  .docs { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .docs .side { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px 16px; }
   .docs .side .g { width: 100%; margin: 12px 0 2px; }
 }

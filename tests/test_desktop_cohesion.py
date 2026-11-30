@@ -163,3 +163,21 @@ def test_the_presets_shell_asks_before_what_cant_be_undone(monkeypatch):
         assert sh.handler({"command": cmd}).startswith("not run: the person said no")
     assert ran == ["ls ~/Desktop"] and len(asked) == 3
     assert ag.guarded_shell(None, None).handler({"command": "rm -rf /tmp/x"}).startswith("ok")   # ask=None: runs all
+
+
+def test_planner_uses_the_selected_desktop_and_requested_key(monkeypatch):
+    from types import SimpleNamespace
+    from legato import safety
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("LEGATO_TEST_PLANNER_KEY", "fixture")
+    with pytest.raises(ValueError, match="shell on the selected desktop"):
+        agent_for(Env(lambda: b"", lambda action: None), preset="planner", api_key="fixture")
+    commands = []
+    remote = SimpleNamespace(shell=lambda cmd, timeout: commands.append(cmd) or "ok")
+    monkeypatch.setattr(safety, "default_confirm", lambda unattended: unattended)
+    h = agent_for(remote, preset="planner", api_key_env="LEGATO_TEST_PLANNER_KEY")
+    assert h.planner.api_key == "fixture"
+    assert h.tools["bash"].handler({"command": "pwd"}) == "ok"
+    assert h.tools["bash"].handler({"command": "shutdown /s /t 0"}).startswith("not run")
+    assert commands == ["pwd"]
+    assert agent_for(remote, preset="planner", api_key="explicit").planner.api_key == "explicit"

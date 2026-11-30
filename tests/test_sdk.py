@@ -101,6 +101,52 @@ def test_e2b_adapter_uses_one_call_per_action():
     assert env.last["settle_s"] == 0.2 and obs.width == 800      # the frame came back in the same call
 
 
+@pytest.mark.parametrize("adapter", ["callbacks", "e2b_fallback"])
+@pytest.mark.parametrize("changing", [False, True], ids=["settled", "hit_cap"])
+def test_client_side_wait_returns_its_last_full_frame(adapter, changing):
+    captured = []
+
+    def shot():
+        frame = png(64, 48, (len(captured) if changing else 0, 0, 0))
+        captured.append(frame)
+        return frame
+
+    if adapter == "callbacks":
+        env = legato.attach(screenshot=shot, execute=lambda action: None)
+    else:
+        sb = FakeSandbox()
+        sb.screenshot = shot
+        sb.files = None       # no helper installation, so the SDK supplies the screenshots
+        env = legato.attach(sb)
+        assert not env.helper
+    now = [0.0]
+    env.waiter.clock = lambda: now[0]
+    env.waiter.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+    obs = env.act(legato.Action("click", x=10, y=10))
+    assert (obs.width, obs.height) == (64, 48) and obs.screenshot == captured[-1]
+    assert len(captured) == env.waiter.grabs and env.waiter.capped == int(changing)
+    assert env.last["obs_s"] == 0.0
+    env.observe()
+    assert len(captured) == env.waiter.grabs + 1
+
+
+def test_digest_only_wait_still_captures_the_observation():
+    frame = png(64, 48)
+    env = legato.attach(screenshot=lambda: frame, execute=lambda action: None)
+    env.waiter = legato.settle.Waiter(lambda: b"comparison key", replaced_sleep_s=0)
+    assert env.act(legato.Action("key", keys="Return")).screenshot == frame
+
+
+def test_custom_observation_can_redact_the_frame_after_settle():
+    class Redacted(E.Env):
+        def observe(self):
+            return E.Obs(png(1, 1), 1, 1)
+
+    env = Redacted(lambda: png(64, 48), lambda action: None)
+    env.waiter.replaced = 0
+    assert env.act(legato.Action("key", keys="Return")).screenshot == png(1, 1)
+
+
 @pytest.mark.skipif(not (shutil.which("Xvfb") and shutil.which("xdotool")), reason="needs Xvfb and xdotool")
 def test_helper_script_on_a_real_display(tmp_path):
     disp = ":97"

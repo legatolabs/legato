@@ -2,8 +2,8 @@
   "manifest_version": "0.4",
   "name": "legato",
   "display_name": "Legato",
-  "version": "0.3.3",
-  "description": "Give Claude a computer: a desktop container, this computer's screen, or a cloud desktop, that it can see and click.",
+  "version": "0.3.5",
+  "description": "Use Legato for computer use in Claude. Ask Claude to operate an app, fill a form or check a screen on the configured desktop.",
   "long_description": "Legato opens a desktop and lets Claude click, type and read the screen. Each action returns the new screenshot as soon as the screen has stopped changing. Choose where the desktop runs: a Linux container on this machine (needs Docker; Claude cannot touch your own screen), this computer's own screen (macOS and Windows: give Claude Desktop Screen Recording and Accessibility permission), or an E2B cloud desktop (needs an E2B API key). Open source, Apache-2.0: https://github.com/legatolabs/legato",
   "author": {
     "name": "Legato Labs",
@@ -41,7 +41,7 @@
   "tools": [
     {
       "name": "desktop_open",
-      "description": "Open a desktop, optionally starting a URL or app, and return its first screenshot"
+      "description": "Start computer use with Claude's own model. Open an app or URL and return its desktop ID and screenshot for desktop_act."
     },
     {
       "name": "desktop_act",
@@ -53,7 +53,11 @@
     },
     {
       "name": "desktop_read",
-      "description": "In the background on a Mac: the window's text from its Accessibility tree, as an outline"
+      "description": "Read accessible window text on a Mac background window, a Windows screen or a desktop with a reader"
+    },
+    {
+      "name": "desktop_wait",
+      "description": "Wait for text to appear in the window or for the screen to change and settle"
     },
     {
       "name": "desktop_shell",
@@ -61,7 +65,7 @@
     },
     {
       "name": "desktop_run_task",
-      "description": "Hand a whole task to Legato's own agent, with any model: Claude, GPT, Gemini or an open model, with your key"
+      "description": "Delegate a GUI task in plain language to Legato's configured model. It opens a desktop for the task or continues on an existing desktop ID."
     },
     {
       "name": "desktop_close",

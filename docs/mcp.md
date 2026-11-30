@@ -1,39 +1,54 @@
-# Coding agents: give Claude Code, Codex or Cursor a computer
+# Computer use in Claude Code, Codex and Cursor
 
-With Legato's MCP server, your coding agent gets a computer to look at and click: it can open your app, see the bug,
-fix it and check the fix, or do the GUI part of a task (a web form, an admin console, a spreadsheet). Each action
-comes back with a screenshot as soon as the screen stops changing, so your agent never waits longer than it has to.
+Legato gives your coding agent a desktop. Ask it to operate an app, fill a form, or check what a window shows.
+
+## Try a first task in Claude Code
 
 ```bash
 pip install legatolabs
-legato setup            # adds Legato to the coding agents it finds (Claude Code, Codex, Cursor, Claude Desktop)
+legato setup --mcp claude
 ```
 
-Or tell your agent *"Set up Legato for me: https://legato.computer/setup"*. Then start a new session and ask it to use
-its Legato desktop. This path works everywhere, Windows included: it needs only Python, and `legato setup --mcp cursor`
-(or `claude`, `codex`, `claude-desktop`) adds the server to one client.
+Start a new session, check that `/mcp` lists **legato**, then ask *“Open example.com in a browser window and tell me the main heading you see on screen.”* Look for a Legato tool call and the answer **Example Domain**.
 
-By hand, the server is `legato mcp`, with the desktop `legato setup` saved (on a Mac, one app's window in the
-background; elsewhere the whole screen), or one you name:
+The server recommends `desktop_run_task` first when its configured model is available. Claude passes the goal in one call and gets the answer and final screen. Without a Legato model, Claude uses `desktop_open` and `desktop_act` with its own model. Registering the server works either way. To turn on delegation, run `legato setup` and reconnect Claude. For a particular Mac background app, the client can open that app first and delegate on its ID.
 
-```bash
-claude mcp add legato -s user -- legato mcp                          # the saved desktop
-claude mcp add legato -- legato mcp --sandbox docker                 # a desktop container: needs only Docker
-claude mcp add legato -- legato mcp --local                          # your whole screen
-claude mcp add legato -- legato mcp --sandbox my_desktop.py:desktop  # your sandbox: SSH, Daytona, a VM
-codex mcp add legato -- legato mcp                                   # Codex: the same arguments
-```
+## Choose a desktop
+
+The server uses the desktop saved by `legato setup`. With no saved choice, macOS uses a background window and Windows or Linux uses your real screen.
 
 - **In the background on your Mac:** your agent works in one app's window (`desktop_open(app="Safari", url=...)`,
-  default your browser) without moving your pointer or taking the screen, so you keep working
+  default Safari) without moving your pointer or taking the screen, so you keep working
   ([what it can and can't do](sandboxes.md#in-the-background-while-you-keep-working-macos)).
+- **Limit background access to specific apps.** Start the server with
+  `legato mcp --background --allow-app TextEdit --allow-app Safari`.
+  Each entry takes an installed app name or a bundle identifier such as `com.apple.Safari`. The server resolves
+  configured names at startup. Opening a desktop without an app uses the first entry, including when
+  `desktop_run_task` opens its own desktop. This server offers window actions and reading, and disables its shell.
+  The list controls which apps Legato targets. A permitted app can still access its files and accounts or open a
+  link in another app.
+- **A macOS VM on your Mac (experimental):** `legato mcp --mac-vm legato-guest` drives a local macOS guest over SSH.
+  The agent gets a whole Mac desktop and you keep yours ([setup](guides/mac-vm.md)).
 - **A desktop container:** needs only Docker. The agent gets its own Linux desktop with a terminal and Firefox, and
   can't touch your screen. Apps on your machine are at `http://host.docker.internal:PORT` inside it.
 - **Your own screen:** macOS, Windows, or Linux on X11. The agent moves your real mouse and keyboard; move the mouse
   into a corner of the screen to stop it.
 - **Your sandbox:** a few lines of Python that start it and run a command in it ([how](sandboxes.md)).
-- **Claude Desktop:** `legato setup --mcp claude-desktop`, or download
-  [legato.mcpb](https://github.com/legatolabs/legato/releases/latest/download/legato.mcpb) and open it.
+- **Headless or cloud:** use Docker, E2B, or a custom sandbox. A local Linux screen needs an X11 session.
+
+To save a Docker desktop for Claude Code, start Docker and run `legato setup --yes --desktop docker --mcp claude`. Reconnect the client for the new desktop to take effect. To configure the server by hand, register just the command you want:
+
+```bash
+claude mcp add legato -s user -- legato mcp                          # saved desktop
+claude mcp add legato -s user -- legato mcp --sandbox docker         # separate Linux desktop
+claude mcp add legato -s user -- legato mcp --local                  # whole screen
+claude mcp add legato -s user -- legato mcp --sandbox my_desktop.py:desktop
+```
+
+## Connect another client
+
+- **Codex or Cursor:** run `legato setup --mcp codex` or `legato setup --mcp cursor`. Codex also accepts `codex mcp add legato -- legato mcp`.
+- **Claude Desktop:** `legato setup --mcp claude-desktop` uses the saved desktop or the OS default. If you install the [Claude Desktop extension](https://github.com/legatolabs/legato/releases/latest/download/legato.mcpb) instead, its own desktop setting defaults to Docker. Start Docker, or choose `local` for your whole screen or `e2b` for a cloud desktop.
 - **Claude Code plugin:** `/plugin install legato --marketplace legatolabs/legato` adds the server, with the desktop `legato setup` saved as above, and two skills.
 - **One click:** [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=legato&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsZWdhdG9sYWJzW21jcF0iLCJsZWdhdG8iLCJtY3AiXX0%3D) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Legato-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522legato%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522--from%2522%252C%2522legatolabs%255Bmcp%255D%2522%252C%2522legato%2522%252C%2522mcp%2522%255D%257D) [![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=legato&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22legatolabs%5Bmcp%5D%22%2C%22legato%22%2C%22mcp%22%5D%2C%22disabled%22%3Afalse%2C%22autoApprove%22%3A%5B%5D%7D)
   These run `legato mcp` with `uvx`, so they need [uv](https://docs.astral.sh/uv/), and use the desktop `legato setup`
@@ -51,19 +66,40 @@ codex mcp add legato -- legato mcp                                   # Codex: th
   above. `env` is for `desktop_run_task`'s model keys when `legato setup` saved none: many clients start the server
   without your shell's environment ([Any model, your keys](#any-model-your-keys)).
 
+## Retrieve a sandbox export
+
+After a successful `desktop_run_task` that opened its own sandbox, the reply includes a `desktop_id` in the text report and, for clients that support it, in structured content. Use that ID on the same MCP server to continue the task or retrieve a file before closing the desktop.
+
+For example, if the task saved a small text export at `/tmp/report.txt`, the client can call these tools with the returned ID:
+
+```text
+desktop_shell(desktop_id=ID, command="cat /tmp/report.txt")
+desktop_close(desktop_id=ID)
+```
+
+The shell reply contains the text. For a large or binary export, write to a [mounted Docker directory](guides/desktop-apps.md) or the sandbox provider’s persistent storage. Shell output is limited. A retained cloud desktop may still incur provider charges until you close it or it expires. A normal MCP server exit releases remaining desktops.
+
+When the tool opens its own **local screen or background window**, it releases it after the task. It also cleans up an implicitly opened sandbox on any incomplete run. To inspect a failure or continue a local session, call `desktop_open` first and pass its ID to `desktop_run_task`. A caller-opened desktop stays open across results until the caller closes it or the session ends.
+
+## Tool reference
+
 | tool | what it does |
 |---|---|
-| `desktop_open(width, height, url=None, app=None)` | opens a desktop (your screen with `--local`, else a fresh sandbox); returns its id, size and first screenshot, and `{desktop_id, width, height, started, start_error}` as structured content. `width` and `height` size a new container or cloud desktop (default 1280x800); a real screen keeps its own size, which the result gives. With `url` or `app` it starts that first and returns once the window has drawn (`app` is an app name on macOS, a command on Linux and Windows); one that did not start is marked as a tool error (`isError`) with the reason in `start_error`, and the desktop is open all the same |
-| `desktop_act(desktop_id, action, x, y, text, keys, direction, amount, end_x, end_y)` | click, double_click, triple_click, right_click, type, key, scroll, drag or wait, in pixels of the latest screenshot; returns the settled screenshot and how long the screen took |
+| `desktop_open(width, height, url=None, app=None)` | opens a desktop (the configured local window, screen or sandbox); returns its id, size and first screenshot, and `{desktop_id, width, height, started, start_error}` as structured content. `width` and `height` size a new container or cloud desktop (default 1280x800); a real screen keeps its own size, which the result gives. With `url` or `app` it starts that first and returns once the window has drawn (`app` is an app name on macOS, a command on Linux and Windows); one that did not start is marked as a tool error (`isError`) with the reason in `start_error`, and the desktop is open all the same |
+| `desktop_act(desktop_id, action, x, y, text, keys, direction, amount, end_x, end_y, observation="screenshot")` | click, double_click, triple_click, right_click, type, key, scroll, drag or wait, in pixels of the latest screenshot; returns the settled screenshot and how long the screen took |
 | `desktop_screenshot(desktop_id)` | the current screen |
 | `desktop_read(desktop_id, max_chars=8000)` | the window's text without a screenshot, as an outline (`- heading "Counter"`, `- text "Count: 1"`, `- button "+1"`) of at most `max_chars` characters; in a browser, the page with its title and address. In the background on a Mac (the desktop's window, from its Accessibility tree) and on a Windows screen (the foreground window, from UI Automation). A custom desktop can implement `env.read(*, max_chars)` to return the text of its own target. Text waits use that reader too. An optional `env.wait_for_text_change(seconds)` can return early on a target-window notification and must return by the supplied timeout. Legato rereads the text after every wake |
 | `desktop_wait(desktop_id, text=None, timeout_s=10)` | with `text`: waits until the window's text contains it (where `desktop_read` works) and returns the lines that have it; without: waits until the screen differs from the last screenshot and holds still, on any desktop, and returns it. Text that never came is a tool error that says what the window read |
 | `desktop_shell(desktop_id, command, timeout_s=30)` | runs a shell command on the desktop's computer (the container, the sandbox, or yours with `--local` or `--background`, where it is not sandboxed); returns its output and exit code |
-| `desktop_run_task(task, desktop_id=None, model, provider, base_url, api_key_env, max_steps, timeout_s)` | hands a whole task to Legato's own agent, with the model `legato setup` saved unless you name one (see [Any model, your keys](#any-model-your-keys)), on a desktop from `desktop_open` or, with no `desktop_id`, on one it opens for the run and closes after; returns the run report and the final screen, and `{status, answer, seconds, steps, error, cost_usd}` as structured content to branch on (`cost_usd` where the provider reports it, as OpenRouter does, else null). A run that failed, timed out or errored is marked as a tool error (`isError`). `timeout_s` includes desktop startup. Opening a desktop or taking a screenshot can finish after the deadline |
+| `desktop_run_task(task, desktop_id=None, model=None, provider=None, base_url=None, api_key_env=None, max_steps=40, timeout_s=None, max_requests=None)` | delegates a GUI task to the configured model or [one you name](#any-model-your-keys). Returns the report, final screen when available, and structured `status`, `answer`, `seconds`, `steps`, `error` and `cost_usd` (where reported). An implicitly opened sandbox that completed the task also returns a [desktop ID for follow-up](#retrieve-a-sandbox-export). Failed, timed-out or errored runs set `isError` in clients with structured results. `timeout_s` includes startup. Opening a desktop or taking a screenshot can finish after the deadline. |
 | `desktop_close(desktop_id)` | stops the desktop (a container or sandbox is deleted; in the background, the browser window the desktop opened is closed, a new document stays open, and the app stays open). A normal server exit releases any desktops it still owns |
 
 - **`desktop_act` lets your agent drive.** Use it when your agent's own model (for example Claude in Claude Code) does
-  the computer use.
+  the computer use. Request `observation="text"` when you need to verify a field value or a message. The action
+  still waits for the screen to settle. A successful read returns the window outline in the same reply, omitting the image.
+  On Windows this action allows five seconds for its PowerShell read. If the reader is unavailable or returns
+  no text, the reply includes the settled screenshot. Choose
+  `observation="screenshot"` for canvases, drag targets and layout. Recordings retain the action's screenshot.
 - **Screenshots are JPEG** (quality 85), the same pixels in about a fifth of the bytes, as the harness sends them.
   `legato mcp --image-format png` sends lossless PNG.
 - **On your own Mac, with other apps open:** `legato mcp --local --wait-scope app` waits on the front app's windows
@@ -87,8 +123,7 @@ codex mcp add legato -- legato mcp                                   # Codex: th
 - **See what the agent did:** `legato mcp --record DIR` saves every screenshot the agent got, with a `log.jsonl` of its
   actions, under `DIR/<desktop_id>/`, including each step of a `desktop_run_task`.
 - **`desktop_shell` skips the screen** for what a command does faster: starting apps, reading files, checking results.
-- **`desktop_run_task` delegates.** Use it to offload a whole GUI task to a cheaper open model while your agent keeps
-  working.
+- **Limit delegated model calls.** Start the server with `legato mcp --max-requests-per-task N` to bound model HTTP attempts, including retries, per task. A caller can lower the ceiling with `max_requests`. Each invocation starts a new allowance. A server ceiling of zero advertises direct tools first. A request limit controls the number of attempts. The cost of each attempt depends on the model and tokens used.
 
 ## Any model, your keys
 
@@ -117,6 +152,8 @@ claude mcp add legato -e ANTHROPIC_API_KEY=sk-ant-... -- legato mcp   # or in th
 A key goes only to its own provider. With no key for the model it was asked for, the tool says which key is missing,
 how to add it, and which providers it does have a key for. The Claude Desktop extension asks for OpenRouter, Anthropic
 and OpenAI keys in its settings, all optional.
+
+## Troubleshooting
 
 If something fails, `legato doctor` (or `legato doctor --json`) says what is installed and set up, with the fix for
 each. On a Mac it also takes one real window capture, as background mode does, and reports whether it works, stalled

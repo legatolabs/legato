@@ -35,7 +35,7 @@ def desktop(width, height):
 
 `legato run "..." --sandbox my_desktop.py:desktop` or `legato mcp --sandbox my_desktop.py:desktop`. A plain function
 works as the handle too: Legato calls it if it has none of those methods. `legato setup --desktop my_desktop.py:desktop`
-makes it the default for `legato run`, `legato mcp` and `legato.run()`; each task gets a fresh one.
+makes it the default for `legato run`, `legato mcp` and `legato.run()`. Over MCP, you can reuse an open desktop by ID, including a sandbox returned by a completed delegated task. Close it after retrieving your files. [Retrieve a sandbox export](mcp.md#retrieve-a-sandbox-export).
 
 ## This computer
 
@@ -43,6 +43,9 @@ makes it the default for `legato run`, `legato mcp` and `legato.run()`; each tas
 with a model on your own GPU ([models](models.md#on-your-own-gpu)) and nothing leaves your machine.
 
 - **It is your real mouse and keyboard.** Use a spare account or a VM for anything you would not hand to a person.
+- While a task runs on a Mac or Windows desktop, Legato asks the OS to keep the computer and display awake.
+  This includes Mac background tasks. The request ends when the run ends. Manual sleep, screen locks and
+  administrator policies still apply. Set `LEGATO_KEEP_AWAKE=off` to use the usual idle timers during runs.
 - **Stop it** by moving the mouse into a corner of the screen, or on macOS by holding Escape. It is checked before
   each action (not during a model call), and the run ends with `result.stopped` set.
 - **It asks first** before an action on a short list (`legato/safety.py`), in the terminal, and a no is reported to
@@ -181,3 +184,10 @@ For the machine running MCP, choose `--screen`. Choose one desktop per server in
 The Linux screen desktop uses X11. A process started over SSH, in CI or in a service
 needs access to an X display for screen input. On a headless host, select Docker or a
 custom sandbox explicitly. A pure Wayland session has no X11 display to attach to.
+
+## A persistent macOS VM (experimental)
+
+Use `legato mcp --mac-vm legato-guest` with the SSH alias of a running local Apple silicon macOS guest.
+The guest handles foreground input across its apps while the host's keyboard and pointer remain available.
+Run one server per guest to give two agents a Mac each. The guest needs Legato installed and its own graphical
+login. See the [VM setup and isolation tests](guides/mac-vm.md).
