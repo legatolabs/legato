@@ -358,7 +358,7 @@ APPLESCRIPT_APP_HINT = (
     "failed scripts for an app, use the screen for it.")
 
 
-def _app_plan_system() -> str:
+def _app_plan_system(quit_apps: bool = True) -> str:
     """The plans prompt (legato/plan.py) with the app's guards on AppleScript (see APPLESCRIPT_APP_HINT)."""
     s = plans.PLAN_SYSTEM
     i, j = s.index("- applescript (script; check):"), s.index("- wait_for (text;")
@@ -369,9 +369,10 @@ def _app_plan_system() -> str:
         "person's yes. The script is compiled against the app's dictionary first; an error comes back with the "
         "app's real terms, and after two failed scripts for an app, use the screen for it. check is a read-only "
         "script that reads back what you changed. Build dates from parts (set year, month, day, hours of (current "
-        "date)).\n- quit_apps (keep; apps): quits apps: keep is a list of apps to leave open, apps the apps to "
+        "date)).\n" + ("- quit_apps (keep; apps): quits apps: keep is a list of apps to leave open, apps the apps to "
         "quit (leave it out for every app but keep). The person is asked once; an app with unsaved changes asks "
-        "them too. Use it to quit or close apps, never applescript, cmd+q or killall.\n") + s[j:].replace(
+        "them too. Use it to quit or close apps, never applescript, cmd+q or killall.\n" if quit_apps else "")
+    ) + s[j:].replace(
         "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen.",
         "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen. Only words can be "
         "read: an icon (play, pause, a heart) cannot be waited for; wait for a word that appears instead.", 1)
@@ -415,7 +416,7 @@ def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple | None = None,
             if other:
                 return (f"not run: AppleScript here is only for {', '.join(apps or ())}. Do this in {other[0]} on the "
                         "screen, or with the shell (open -a, an app's link).")
-            if quits and _SCRIPT_QUIT.search(script):
+            if quits and _SCRIPT_QUIT.search(_STRING.sub('""', script)):
                 return ("not run: quit apps with the quit_apps tool. It asks the person once and never waits on a "
                         "save panel.")
             if _TROLL.search(script):
@@ -441,6 +442,7 @@ _QUIT_ARGS = {"type": "object", "properties": {
     "apps": {"type": "array", "items": {"type": "string"}, "description": "quit_apps: apps to quit (default: all but keep)"}}}
 _ALWAYS_OPEN = {"finder", "legato", "legato test"}
 _SCRIPT_QUIT = re.compile(r"\bquit\b", re.I)
+_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 
 
 def _app_names(v: Any) -> list[str]:
@@ -535,6 +537,8 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
             handler.summary += f" Review {', '.join(unresolved)} in the app."
         if any("as the person chose" in k for k in kept) or chosen:
             lines.append("That is the person's answer: don't quit those again; the task is done.")
+        if unresolved or any("save panel is in front" in k for k in kept):
+            return "error: not every app quit.\n" + "\n".join(lines)
         return "\n".join(lines)
     handler.summary = ""
     return Tool("quit_apps", QUIT_HINT, _QUIT_ARGS, handler)
@@ -702,6 +706,8 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
             """A yes from the person. "Allow for this task" counts for the rest of the run for the same kind of
             question (what comes before ":", e.g. "run this command, which deletes files")."""
             kind = question.split(":", 1)[0].strip()
+            if '"' in kind:     # typed text before the ":" (LocalEnv._risk): only this exact question
+                kind = question
             if kind in self.allowed:
                 return True
             r = self._request("confirm", question=question)
@@ -974,8 +980,8 @@ class Run:
                     break
                 if not note and (plan.done or plan.failed):
                     # the done step's own words, not the whole reply (which can carry the step's JSON too)
-                    status, message = ("done" if plan.done else "failed"), _answer(plan.rec, plan.actions) or text \
-                        or (getattr(quitter.handler, "summary", "") if quitter and plan.done else "")
+                    status, message = ("done" if plan.done else "failed"), _answer(plan.rec, plan.actions) \
+                        or (getattr(quitter.handler, "summary", "") if quitter and plan.done else "") or text
                     break
                 cap = float(m.get("max_cost_usd") or 0)
                 if cap > 0 and self.record["usage"]["cost_usd"] >= cap:

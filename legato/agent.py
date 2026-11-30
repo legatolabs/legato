@@ -120,7 +120,7 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
     if kind == "mac-screen":
         from legato import app_engine
         ask = getattr(env, "confirm", None) or (lambda question: True)
-        setup = dict(plan=True, system=app_engine._app_plan_system(), end_fix=True, image_max=4,
+        setup = dict(plan=True, system=app_engine._app_plan_system(quit_apps=False), end_fix=True, image_max=4,
                      tools=[app_engine.shell_tool(ask), app_engine.applescript_tool(ask)])
     elif kind == "mac-background":
         # the loop background mode is tested with (tests/test_background_live.py), with the Mac's ending fix and 4

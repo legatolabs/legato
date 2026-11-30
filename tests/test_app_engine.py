@@ -996,3 +996,14 @@ def test_printing_the_environment_asks_but_applescript_set_does_not():
                    'tell application "Numbers"\n set x to 1\nend tell']:
         assert command_risk(f"osascript -e {shlex.quote(script)}") is None, script
     assert command_risk("set -e; ls") is None
+
+
+def test_review_fixes_quit_and_approvals():
+    import legato.app_engine as app_engine
+    # a quit inside a string is not a quit
+    note = 'make new note with properties {name:"Quit Smoking"}'
+    assert app_engine._SCRIPT_QUIT.search(app_engine._STRING.sub('""', note)) is None
+    assert app_engine._SCRIPT_QUIT.search(app_engine._STRING.sub('""', 'tell application "TextEdit" to quit'))
+    # only the app engine has quit_apps
+    assert "quit_apps" in app_engine._app_plan_system()
+    assert "quit_apps" not in app_engine._app_plan_system(quit_apps=False)

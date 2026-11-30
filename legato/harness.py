@@ -1317,6 +1317,7 @@ def _answer(rec: dict, actions: list) -> str:
         return said[-1].strip()[:2000]
     text = rec.get("content") if isinstance(rec.get("content"), str) else ""
     text = re.sub(r"<tool_call>.*?(</tool_call>|$)|<function.*?(</function>|$)", "", text, flags=re.S)
+    tools = {a.name for a in actions if isinstance(a, ToolCall)}
 
     def strip_call(match: re.Match) -> str:
         raw = match.group("fenced") if match.group("fenced") is not None else match.group("line")
@@ -1325,7 +1326,7 @@ def _answer(rec: dict, actions: list) -> str:
         except ValueError:
             return match.group()
         steps = plans.plan_steps({"content": raw}) if isinstance(obj, dict) else None
-        if steps and all(step.get("action") in plans.STEP_ACTIONS for step in steps):
+        if steps and all(step.get("action") in plans.STEP_ACTIONS or step.get("action") in tools for step in steps):
             return ""
         return match.group()
 
