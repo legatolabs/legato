@@ -15,6 +15,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Union
 
@@ -75,26 +76,85 @@ def wrap_command(cmd: str, timeout_s: float) -> str:
             'echo "[exit $?]"')
 
 
-def local_shell(cmd: str, timeout_s: float = 30.0) -> str:
-    """Run `cmd` on this computer. On timeout the whole process group is killed, background children included."""
-    unix = sys.platform != "win32"
-    if unix:
-        p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             start_new_session=True, executable="/bin/bash" if os.path.exists("/bin/bash") else None)
-    else:       # Windows: PowerShell (what its files, settings and apps are scripted in), with no console window
-        p = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+_APP_DIRS: list[str] | None = None
+
+
+def app_path_dirs(keys: Callable[[], Any] | None = None) -> list[str]:
+    """The folders of the programs Windows has registered by name (the App Paths registry keys: msedge.exe,
+    chrome.exe, winword.exe...). `Start-Process msedge` finds a program that way, but only after PowerShell has
+    spent about 12 s looking elsewhere; with its folder on PATH it starts at once. `keys`: for tests, something that
+    yields each entry's (default value, Path value)."""
+    global _APP_DIRS
+    if keys is None and _APP_DIRS is not None:
+        return _APP_DIRS
+    import ntpath                    # Windows paths, whatever this is tested on
+    found: list[str] = []
+
+    def registered():
+        import winreg
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                root = winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths")
+            except OSError:
+                continue
+            with root:
+                for i in range(winreg.QueryInfoKey(root)[0]):
+                    try:
+                        with winreg.OpenKey(root, winreg.EnumKey(root, i)) as k:
+                            def value(name):
+                                try:
+                                    return winreg.QueryValueEx(k, name)[0]
+                                except OSError:
+                                    return None
+                            yield value(""), value("Path")
+                    except OSError:
+                        continue
     try:
-        out, _ = p.communicate(timeout=timeout_s)
-        code: Any = p.returncode
-    except subprocess.TimeoutExpired:
+        for exe, folder in (keys or registered)():
+            for d in (ntpath.dirname(os.path.expandvars(str(exe)).strip('"')) if exe else "",
+                      *[x for x in os.path.expandvars(str(folder or "")).split(";")]):
+                d = d.strip().strip('"').rstrip("\\")
+                if d and d not in found:
+                    found.append(d)
+    except Exception:  # noqa: BLE001 - a registry that cannot be read leaves PATH as it is
+        pass
+    if keys is None:
+        _APP_DIRS = found
+    return found
+
+
+def local_shell(cmd: str, timeout_s: float = 30.0) -> str:
+    """Run `cmd` on this computer and return its output once the command itself has ended. A program the command
+    only started (`Start-Process msedge ...`, `open -a ...`, `server &`) keeps running and is not waited for: the
+    output goes to a file, not a pipe that every program started from the command would hold open. On timeout the
+    whole process group is killed, background children included."""
+    import tempfile
+    unix = sys.platform != "win32"
+    with tempfile.TemporaryFile() as log:
         if unix:
-            os.killpg(p.pid, signal.SIGKILL)
-        else:
-            p.kill()
-        out, _ = p.communicate()
-        code = f"timeout after {timeout_s:g} s"
+            p = subprocess.Popen(cmd, shell=True, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 start_new_session=True, executable="/bin/bash" if os.path.exists("/bin/bash") else None)
+        else:   # Windows: PowerShell (what its files, settings and apps are scripted in), with no console window
+            env = dict(os.environ)      # programs registered by name start at once (see app_path_dirs)
+            have = {x.rstrip("\\").lower() for x in env.get("PATH", "").split(";")}
+            extra = [d for d in app_path_dirs() if d.lower() not in have]
+            if extra:
+                env["PATH"] = ";".join([env.get("PATH", "")] + extra)
+            p = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], stdout=log,
+                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            p.wait(timeout=timeout_s)
+            code: Any = p.returncode
+        except subprocess.TimeoutExpired:
+            if unix:
+                os.killpg(p.pid, signal.SIGKILL)
+            else:
+                p.kill()
+            p.wait()
+            code = f"timeout after {timeout_s:g} s"
+        log.seek(0)
+        out = log.read()
     return f"{(out or b'').decode(errors='replace')}[exit {code}]"
 
 
@@ -186,11 +246,9 @@ def applescript(target: Union["Env", Callable[[str], Any], None] = None, *, time
         raise TypeError("applescript(env) or applescript() for this computer (macOS)")
     failures: dict[str, int] = {}
     summaries: dict[str, str] = {}
-    n = [0]
 
-    def write(script: str, tag: str) -> str:
-        n[0] += 1
-        path = f"/tmp/legato-as-{os.getpid()}-{n[0]}-{tag}.applescript"
+    def write(script: str, directory: str, tag: str) -> tuple[str, str]:
+        path = f"{directory}/legato-{tag}.applescript"
         # as base64, which no shell reads anything into: in a heredoc, a script with the closing word on a line of
         # its own ended the heredoc there and ran the lines after it as shell commands
         data = base64.b64encode(script.encode("utf-8")).decode("ascii")
@@ -219,20 +277,27 @@ def applescript(target: Union["Env", Callable[[str], Any], None] = None, *, time
         if out_of:
             return (f"not run: AppleScript for {out_of[0]} already failed {max_failures} times in this task. "
                     "Use the screen for that app.")
-        path, cmd = write(script, "main")
-        out, code = _exit_of(run(cmd + f"osacompile -o {shlex.quote(path + '.scpt')} {shlex.quote(path)}", timeout_s))
+        directory = f"/tmp/legato-as-{uuid.uuid4().hex}"
+        _, code = _exit_of(run(f"mkdir -m 700 {directory}", timeout_s))
         if code != "0":
-            return failed(apps, f"did not compile, so nothing ran:\n{out}")
-        out, code = _exit_of(run(f"osascript {shlex.quote(path + '.scpt')}", timeout_s))
-        if code != "0":
-            return failed(apps, f"compiled, then failed when it ran (exit {code}):\n{out}")
-        text = f"ran (exit 0). Result:\n{out or '(nothing)'}"
-        check = args.get("check")
-        if isinstance(check, str) and check.strip():
-            cpath, ccmd = write(check, "check")
-            cout, ccode = _exit_of(run(ccmd + f"osascript {shlex.quote(cpath)}", timeout_s))
-            text += f"\n\ncheck (exit {ccode}):\n{cout or '(nothing)'}"
-        return clip(text, max_chars)
+            return "error: could not create a private AppleScript directory"
+        try:
+            path, cmd = write(script, directory, "main")
+            out, code = _exit_of(run(cmd + f"osacompile -o {shlex.quote(path + '.scpt')} {shlex.quote(path)}", timeout_s))
+            if code != "0":
+                return failed(apps, f"did not compile, so nothing ran:\n{out}")
+            out, code = _exit_of(run(f"osascript {shlex.quote(path + '.scpt')}", timeout_s))
+            if code != "0":
+                return failed(apps, f"compiled, then failed when it ran (exit {code}):\n{out}")
+            text = f"ran (exit 0). Result:\n{out or '(nothing)'}"
+            check = args.get("check")
+            if isinstance(check, str) and check.strip():
+                cpath, ccmd = write(check, directory, "check")
+                cout, ccode = _exit_of(run(ccmd + f"osascript {shlex.quote(cpath)}", timeout_s))
+                text += f"\n\ncheck (exit {ccode}):\n{cout or '(nothing)'}"
+            return clip(text, max_chars)
+        finally:
+            run(f"rm -rf {directory}", timeout_s)
 
     return Tool(name, APPLESCRIPT_HINT, {"type": "object", "required": ["script"], "properties": {
         "script": {"type": "string", "description": "The AppleScript to run"},

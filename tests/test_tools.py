@@ -83,3 +83,57 @@ def test_a_desktop_without_a_shell_is_refused():
     assert env.shell is None
     with pytest.raises(TypeError):
         legato.tools.bash(env)
+
+
+def test_the_shell_returns_when_its_command_ends_not_when_a_program_it_started_does():
+    """A command that only starts something (a browser, a server) used to hold the tool until that program closed
+    its output: `Start-Process msedge <url>` took 12 s or more."""
+    import sys
+    import time
+
+    from legato.tools import local_shell
+    if sys.platform == "win32":
+        cmd = "Start-Process powershell -ArgumentList '-Command', 'Start-Sleep 6' -NoNewWindow; 'started'"
+    else:
+        cmd = "(sleep 6 &) ; echo started"
+    t = time.monotonic()
+    out = local_shell(cmd, timeout_s=20)
+    assert "started" in out and out.rstrip().endswith("[exit 0]") and time.monotonic() - t < 4
+    t = time.monotonic()
+    out = local_shell("sleep 30" if sys.platform != "win32" else "Start-Sleep 30", timeout_s=0.5)
+    assert "timeout after 0.5 s" in out and time.monotonic() - t < 5
+
+
+def test_on_windows_the_shell_finds_programs_registered_by_name():
+    """`Start-Process msedge` takes about 12 s when Edge's folder is not on PATH; the tool adds the folders of the
+    programs Windows has registered by name (App Paths)."""
+    from legato.tools import app_path_dirs
+    entries = [(r'"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"', None),
+               (r"C:\Program Files\Office\WINWORD.EXE", r"C:\Program Files\Office\;C:\Program Files\Common\Office"),
+               (None, None), (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge_proxy.exe", None)]
+    assert app_path_dirs(lambda: iter(entries)) == [r"C:\Program Files (x86)\Microsoft\Edge\Application",
+                                                    r"C:\Program Files\Office", r"C:\Program Files\Common\Office"]
+
+    def broken():
+        raise OSError("no registry")
+        yield
+    assert app_path_dirs(broken) == []
+
+
+def test_the_windows_shell_runs_with_those_folders_at_the_end_of_path(monkeypatch):
+    import subprocess
+
+    import legato.tools as tools
+    ran = {}
+
+    class Done:
+        returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+    monkeypatch.setattr(tools.sys, "platform", "win32")
+    monkeypatch.setattr(tools, "_APP_DIRS", [r"C:\Edge\Application", r"C:\Windows"])
+    monkeypatch.setenv("PATH", r"C:\Windows;C:\Tools")
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: (ran.update(kw=kw), Done())[1])
+    tools.local_shell("Start-Process msedge")
+    assert ran["kw"]["env"]["PATH"] == r"C:\Windows;C:\Tools;C:\Edge\Application"       # added once, after what was there

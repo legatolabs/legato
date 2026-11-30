@@ -86,7 +86,7 @@ FILE_ITEMS = re.compile(r"(save|duplicate|export|print|revert|rename|move to)\b"
 WINDOW_BUTTONS = {"AXCloseButton": "close", "AXMinimizeButton": "minimize", "AXZoomButton": "zoom",
                   "AXFullScreenButton": "full screen"}
 # read(): the attributes of each element, short role names, and containers that get no line of their own
-READ_ATTRS = ["AXRole", "AXTitle", "AXValue", "AXDescription", "AXPlaceholderValue", "AXEnabled", "AXFocused",
+READ_ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXValue", "AXDescription", "AXPlaceholderValue", "AXEnabled", "AXFocused",
               "AXSelected", "AXChildren"]
 ROLE_NAMES = {"AXStaticText": "text", "AXTextField": "textbox", "AXTextArea": "textbox",
               "AXSecureTextField": "password", "AXWebArea": "page", "AXPopUpButton": "popup", "AXCheckBox": "checkbox",
@@ -332,6 +332,18 @@ def _pump(seconds: float) -> None:
     NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(seconds))
 
 
+BUNDLE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9-]+)+")
+
+
+def bundle_id_for_name(name: str) -> str | None:
+    """Resolve an installed application name without launching it."""
+    from AppKit import NSWorkspace
+    from Foundation import NSBundle
+    path = NSWorkspace.sharedWorkspace().fullPathForApplication_(name)
+    bundle = NSBundle.bundleWithPath_(path) if path else None
+    return bundle.bundleIdentifier() if bundle else None
+
+
 class MacApp:
     """The few macOS calls background mode needs, for one app. Tests swap in a fake with the same methods.
 
@@ -355,9 +367,10 @@ class MacApp:
 
     # ------------------------------------------------------------ the app and its window
     def _find(self) -> int | None:
-        for a in self.ws.runningApplications():
-            if self.name in (a.localizedName(), a.bundleIdentifier()):
-                return int(a.processIdentifier())
+        if self.flag == "-a":
+            for a in self.ws.runningApplications():
+                if self.name in (a.localizedName(), a.bundleIdentifier()):
+                    return int(a.processIdentifier())
         # NSWorkspace's list is refreshed only by the main run loop, so in a long-lived process (the MCP server runs
         # tools on worker threads) it can miss an app opened after the first look. Asking by bundle id is always fresh.
         if bid := self._bundle_id():
@@ -370,10 +383,7 @@ class MacApp:
         if self.flag == "-b":
             return self.name
         if not hasattr(self, "_bid"):
-            from Foundation import NSBundle
-            path = self.ws.fullPathForApplication_(self.name)
-            bundle = NSBundle.bundleWithPath_(path) if path else None
-            self._bid = bundle.bundleIdentifier() if bundle is not None else None
+            self._bid = bundle_id_for_name(self.name)
         return self._bid
 
     def _launch(self, wait_s: float) -> int:
@@ -485,7 +495,9 @@ class MacApp:
     def open_url(self, url: str) -> None:
         """Open `url` in this app (a browser) without asking for the front. Some browsers (Chrome) take it anyway:
         BackgroundEnv gives it back."""
-        subprocess.run(["open", "-g", self.flag, self.name, url], capture_output=True, timeout=30)
+        result = subprocess.run(["open", "-g", self.flag, self.name, url], capture_output=True, timeout=30)
+        if result.returncode:
+            raise DesktopError(f"macOS could not open the URL in {self.name} (open exited {result.returncode})")
 
     def pointer(self) -> tuple[float, float]:
         p = self.Q.CGEventGetLocation(self.Q.CGEventCreate(None))
@@ -589,6 +601,7 @@ class BackgroundEnv(LocalEnv):
                 f"background mode works in Safari, not {app} yet: in {app} its keys and screenshots can reach your own "
                 f"{app} windows instead of the one it opens. Use Safari (--app Safari, or app=\"Safari\"), or the "
                 "whole screen (--screen)")
+        self._check_mac_input = mac is None
         self.mac = True                       # LocalEnv: Ctrl shortcuts are sent as Cmd
         self.mac_cmd = mac_cmd
         self.gui = None
@@ -857,12 +870,12 @@ class BackgroundEnv(LocalEnv):
         h.update(repr((w["id"], w["x"], w["y"], w["w"], w["h"])).encode())
         return _ScreenSample(png, h.hexdigest())
 
-    def read(self, max_chars: int = 8000) -> str:
+    def read(self, max_chars: int = 8000, *, include_points: bool = False) -> str:
         """The window's text from its Accessibility tree: one line per element that says something, indented under
         what holds it, such as `- button "+1"` or `- text "Count: 1"`, with states in brackets ([focused],
         [disabled], [checked], [selected]). In a browser, the page only (its title and address first, the browser's
         own toolbar left out). At most `max_chars` characters, the note saying it was cut included."""
-        self.window()
+        window = self.window()
         win = self._ax_window()
         if win is None:
             raise DesktopError(f"{self.app}'s window has no Accessibility tree to read")
@@ -873,7 +886,7 @@ class BackgroundEnv(LocalEnv):
         head = f"{'page' if page is not None else 'window'} {_quote(title)}"
         if page is not None and (url := _url(a.get("AXURL"))):
             head += f" {url}"
-        return self._outline(root, head, max(1, int(max_chars)))
+        return self._outline(root, head, max(1, int(max_chars)), window=window if include_points else None)
 
     def _attrs(self, el: Any, names: list[str]) -> dict:
         if hasattr(self.m, "attrs"):
@@ -892,7 +905,8 @@ class BackgroundEnv(LocalEnv):
             todo.extend(a.get("AXChildren") or [])
         return None
 
-    def _outline(self, root: Any, head: str, max_chars: int, max_nodes: int = 6000, max_s: float = 8.0) -> str:
+    def _outline(self, root: Any, head: str, max_chars: int, max_nodes: int = 6000, max_s: float = 8.0,
+                 *, window: dict | None = None) -> str:
         lines, size, seen, cut, last = [head], len(head), 0, "", ""
         note = f"[cut at {max_chars} characters: ask for more with max_chars]"
         if len(note) * 3 > max_chars:
@@ -913,7 +927,9 @@ class BackgroundEnv(LocalEnv):
             kids = list(a.get("AXChildren") or [])
             label = _str(a.get("AXTitle")) or _str(a.get("AXDescription"))
             value = a.get("AXValue")
-            if role == "AXStaticText":
+            if role == "AXSecureTextField" or a.get("AXSubrole") == "AXSecureTextField":
+                role, value, kids = "AXSecureTextField", None, []
+            elif role == "AXStaticText":
                 label, value = _str(value) or label, None
                 if not label or label in (above, last):
                     continue                      # empty, or the text of what holds it or of the line before
@@ -931,6 +947,14 @@ class BackgroundEnv(LocalEnv):
             if line is None:                      # an element that says nothing: its children take its place
                 todo.extend((k, depth, above) for k in reversed(kids))
                 continue
+            if window and role in ("AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
+                                   "AXTextField", "AXTextArea") and a.get("AXEnabled") is not False:
+                frame = self.m.frame(node)
+                if frame and frame[2] > 0 and frame[3] > 0:
+                    x = round(frame[0] + frame[2] / 2 - window["x"])
+                    y = round(frame[1] + frame[3] / 2 - window["y"])
+                    if 0 <= x < window["w"] and 0 <= y < window["h"]:
+                        line += f" [center x={x}, y={y}]"
             line = "  " * depth + line
             if size + len(line) + 1 + len(note) + 1 > max_chars:
                 cut = note
@@ -955,7 +979,9 @@ class BackgroundEnv(LocalEnv):
         name = ROLE_NAMES.get(role) or (role[2:].lower() if role.startswith("AX") else role.lower()) or "element"
         out = f"- {name}" + (f" {_quote(label)}" if label else "")
         states = []
-        if role in TEXT_ROLES:
+        if role == "AXSecureTextField":
+            pass                                  # a password contributes only its label and state
+        elif role in TEXT_ROLES:
             out += f": {_quote(_str(value))}"
             if not _str(value) and _str(a.get("AXPlaceholderValue")):
                 states.append(f"placeholder {_quote(_str(a.get('AXPlaceholderValue')))}")
@@ -973,7 +999,7 @@ class BackgroundEnv(LocalEnv):
             states.append("disabled")
         if a.get("AXSelected") is True:
             states.append("selected")
-        if not kids and not states and out == f"- {name}":
+        if role != "AXSecureTextField" and not kids and not states and out == f"- {name}":
             return None
         return out + (f" [{', '.join(states)}]" if states else "")
 
@@ -1015,23 +1041,28 @@ class BackgroundEnv(LocalEnv):
                 keys.append(n.lower())
         return SYSTEM_KEYS.get((flags, keys[0])) if len(keys) == 1 else None
 
-    def _focus_own(self) -> bool | None:
+    def _focus_own(self, target: Any = None) -> bool | None:
         """Make its window the app's main window, so keys posted to the app (and menu items) reach it rather than
         another window of the app (the person's, or another desktop's): checked on Safari with two windows. False
         when another window still has the keyboard after that (something else made it main), None when it can't be
         told."""
-        try:
-            self.window()
-            el = self._ax_window()
-        except DesktopError:
-            return None
+        el = target
+        if el is None:
+            try:
+                self.window()
+                el = self._ax_window()
+            except DesktopError:
+                return None
         if el is None:
             return None
         for _ in range(3):
             if self.m.attr(el, "AXMain") is not True:
                 self.m.set(el, "AXMain", True)
             focused = self.m.attr(self.m.app, "AXFocusedWindow")
-            if focused is None or focused == el or self._sheet_on(focused, el):
+            if focused is None:
+                if target is None or self.m.attr(el, "AXMain") is True:
+                    return True
+            elif focused == el or (target is None and self._sheet_on(focused, el)):
                 return True
             time.sleep(0.05)
         return False
@@ -1051,7 +1082,7 @@ class BackgroundEnv(LocalEnv):
         comes from the browser's New Window menu item and the page from its address field, both through
         Accessibility (no Apple Events permission), so the person's tabs stay as they were and out of sight, and a
         query string is kept. `close()` closes the window. If that fails, the URL goes to its window as a tab
-        (`open -g`)."""
+        (`open -g`). An owned window that never shows the page raises DesktopError."""
         before = self.m.front_pid()
         try:
             win, self.fresh = self.fresh, None
@@ -1063,10 +1094,23 @@ class BackgroundEnv(LocalEnv):
                     if win is not None:
                         self.opened.append(win)
                         self.kind = "window"
-            if win is not None and self._load(win, url, wait_s):
+            deadline = time.monotonic() + wait_s
+            previous = ""
+            if win is not None:
+                page = self._find_role(win, "AXWebArea", limit=500)
+                if page is not None:
+                    previous = _url(self.m.attr(page, "AXURL"))
+            if win is not None and self._load(win, url, previous, deadline):
                 return
-            self._focus_own()                     # its own window takes the tab, not the person's
+            if self._focus_own(win) is False:
+                raise DesktopError(f"Could not open the URL: another {self.app} window has the keyboard")
+            if win is not None and time.monotonic() >= deadline:
+                raise DesktopError(f"{self.app} did not show the requested page in the window Legato opened")
             self.m.open_url(url)
+            if win is not None:
+                if not self._wait_page(win, url, previous, deadline):
+                    raise DesktopError(f"{self.app} did not show the requested page in the window Legato opened")
+                return
             for _ in range(20):                   # a browser that takes the front does so within a second or two
                 time.sleep(0.1)
                 if self.m.front_pid() == self.m.pid:
@@ -1074,7 +1118,7 @@ class BackgroundEnv(LocalEnv):
         finally:
             self.give_back_front(before)
 
-    def _load(self, win: Any, url: str, wait_s: float) -> bool:
+    def _load(self, win: Any, url: str, previous: str, deadline: float) -> bool:
         """Type `url` into `win`'s address field and confirm it; True once its page has loaded and has the focus (so
         clicks and keys reach the page at once, not the address field)."""
         field = self._find_role(win, "AXTextField", limit=500)
@@ -1083,19 +1127,26 @@ class BackgroundEnv(LocalEnv):
         self.m.set(field, "AXFocused", True)
         if not (self.m.set(field, "AXValue", url) and self.m.perform(field, "AXConfirm")):
             return False
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < wait_s:
+        return self._wait_page(win, url, previous, deadline, allow_fallback=True)
+
+    def _wait_page(self, win: Any, url: str, previous: str, deadline: float, *, allow_fallback: bool = False) -> bool:
+        start = time.monotonic()
+        fallback_at = start + min(4.0, max(0.0, deadline - start) / 2)
+        while True:
             page = self._find_role(win, "AXWebArea", limit=500)
             a = self._attrs(page, ["AXURL", "AXElementBusy", "AXLoaded"]) if page is not None else {}
             now = _url(a.get("AXURL"))
-            if _is_page(now, url):
+            if _is_page(now, url) and (now != previous or now.rstrip("/") == url.rstrip("/")):
                 if a.get("AXElementBusy") is not True and a.get("AXLoaded") is not False:
                     self.m.set(page, "AXFocused", True)
                     return True
-            elif time.monotonic() - t0 > 4.0:
-                return False                      # still the new window's own page: the field did not take it
-            time.sleep(0.05)
-        return False
+                until = deadline
+            else:
+                until = min(deadline, fallback_at) if allow_fallback else deadline
+            left = until - time.monotonic()
+            if left <= 0:
+                return False
+            time.sleep(min(0.05, left))
 
     def close(self) -> None:
         """Close the browser windows it opened (their close button, through Accessibility) and let go of its windows.

@@ -176,6 +176,31 @@ def test_setup_mcp_none_adds_nothing(no_machine, monkeypatch):
     assert main(["setup", "--yes", "--no-check", "--desktop", "screen", "--mcp", "none"]) == 0
 
 
+def test_mcp_only_registers_on_a_fresh_install_without_model_setup(no_machine, monkeypatch, own_config, capsys):
+    clients = []
+    monkeypatch.setattr(setup, "add_mcp", lambda c: clients.append(c) or f"{c}: added")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "unused")
+    monkeypatch.setattr(config, "check_model", lambda *a: pytest.fail("tried a model"))
+    monkeypatch.setattr(setup, "permission_lines", lambda **kw: pytest.fail("probed desktop permissions"))
+    at_a_terminal(monkeypatch, lambda *a: pytest.fail("asked a question"))
+    assert main(["setup", "--mcp", "claude"]) == 0
+    assert clients == ["claude"] and not own_config.exists()
+    assert "claude: added" in capsys.readouterr().out
+
+
+def test_mcp_only_reports_partial_registration(no_machine, monkeypatch, own_config, capsys):
+    def add(client):
+        if client == "claude":
+            raise RuntimeError("claude was not found")
+        return f"{client}: added"
+    monkeypatch.setattr(setup, "add_mcp", add)
+    assert main(["setup", "--mcp", "claude,cursor", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["mcp_added"] == ["cursor"] and result["mcp_errors"] == {"claude": "claude was not found"}
+    assert "ready" in result and "desktop" in result  # setup --json also reports the standalone configuration
+    assert not own_config.exists()
+
+
 def test_legato_command_from_uvx(monkeypatch):
     monkeypatch.setattr(sys, "prefix", "/Users/x/.cache/uv/archive-v0/abc")
     assert setup.legato_command() == ["uvx", "--from", "legatolabs", "legato"]
@@ -347,19 +372,26 @@ def test_legato_run_json_says_error_when_it_cannot_start(capsys):
     assert got["status"] == "error" and got["done"] is False
 
 
-def test_legato_run_timeout_covers_opening_the_desktop(monkeypatch, own_config, capsys):
+def test_cli_budget_expired_before_and_during_open(monkeypatch, own_config, capsys):
     import legato.agent
-    from legato.rl.fake import tiny_png
+    import time
     saved()
-    seen = {}
+    calls = []
 
-    def opened(*a, **k):
-        seen.update(k)
-        return legato.attach(screenshot=lambda: tiny_png(1), execute=lambda a: None), (lambda: None), "a test desktop"
+    def opened(*a, **kw):
+        calls.append(kw["timeout_s"])
+        time.sleep(kw["timeout_s"])
+        raise legato.DesktopStartError("desktop did not start")
+
     monkeypatch.setattr(legato.agent, "open_desktop", opened)
-    assert main(["run", "Say hello", "--json", "--timeout", "0"]) == 1
-    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert seen["timeout_s"] == 0 and got["error"] == "the run's time limit (0 s) ran out"
+    assert main(["run", "Say hello", "--json", "--max-requests", "0"]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "max_requests"
+    for seconds in ("0", "0.1"):
+        assert main(["run", "Say hello", "--json", "--timeout", seconds]) == 1
+        result = json.loads(capsys.readouterr().out)
+        assert result["status"] == "timeout" and result["steps"] == 0
+        assert result["error"] == f"the run's time limit ({seconds} s) ran out"
+    assert len(calls) == 1 and 0 < calls[0] <= 0.1
 
 
 def test_a_coding_agent_that_is_not_installed_is_said_plainly(monkeypatch):
@@ -676,3 +708,35 @@ def test_the_whole_screen_on_a_mac_waits_as_the_mac_app_does(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     open_desktop("screen", confirm=None)
     assert made == {"confirm": None}
+
+
+@pytest.mark.parametrize("payload", ['{"answer": 391}', '```json\n{"answer": 391}\n```',
+                                      '{"action": "invoice approved"}'])
+def test_answer_preserves_json_data_beside_a_done_call(payload):
+    text = "The result is:\n" + payload
+    rec = {"content": text, "tool_calls": [{"function": {"name": "plan", "arguments": '{"steps":[{"action":"done"}]}'}}]}
+    assert _answer(rec, []) == text
+    assert _answer({"content": text + '\n{"action":"done"}'}, []) == text
+
+
+def test_config_write_preserves_sibling_and_cleans_up_on_failure(own_config):
+    sibling = own_config.with_suffix(".tmp")
+    sibling.write_text("unrelated")
+    saved(model="first")
+    with pytest.raises(TypeError):
+        config.save(config.Config(extra={"invalid": object()}))
+    assert config.load().model == "first"
+    assert sibling.read_text() == "unrelated"
+    assert not list(own_config.parent.glob(f".{own_config.name}.*.tmp"))
+
+
+def test_config_requires_private_acl_before_writing_key(own_config, monkeypatch):
+    saved(model="first")
+    def denied(path):
+        assert path.read_bytes() == b""
+        return False
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(config, "_windows_owner_only", denied)
+    with pytest.raises(PermissionError):
+        saved(model="second")
+    assert json.loads(own_config.read_text())["model"] == "first"

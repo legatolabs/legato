@@ -72,8 +72,8 @@ final class KeyablePanel: NSPanel {
 
 /// The main display: the one with the menu bar, where screen points start at the top left (the engine's coordinates).
 enum MainDisplay {
-    static var screen: NSScreen { NSScreen.screens.first ?? NSScreen.main! }
-    static var frame: NSRect { screen.frame }
+    static var screen: NSScreen? { NSScreen.screens.first ?? NSScreen.main }
+    static var frame: NSRect { screen?.frame ?? .zero }
 
     /// Engine coordinates (origin top left, y down) to AppKit coordinates (origin bottom left, y up).
     static func toAppKit(_ p: CGPoint) -> NSPoint {

@@ -34,8 +34,9 @@ Code's terminal in System Settings → Privacy & Security, under both Screen Rec
 - **Two skills:** `desktop`, on using the desktop tools well, and `use-legato`, on setting up Legato and running a
   whole task with a model of your choice.
 
-Then ask Claude to use its Legato desktop, for example: "Open my app at http://localhost:3000 on your Legato desktop
-and check that sign-up works."
+Ask Claude, “Open my app on port 3000 and click through sign-up to check the confirmation screen.”
+With a configured Legato model, Claude can delegate the whole GUI task. Otherwise Claude opens the desktop
+and drives it directly with its own model.
 
 ## What it runs, fetches and sends
 

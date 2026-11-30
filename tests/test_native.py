@@ -224,3 +224,45 @@ def test_e2b_writes_the_binary_as_a_file(display, tmp_path, monkeypatch):
     assert env.helper and env.helper_cmd == remote and written and not any("printf" in c for c in log)
     obs = env.act(Action("type", text="hi"))
     assert E.png_size(obs.screenshot) == (800, 600) and env.last["impl"] == "rust"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a POSIX sandbox capture utility")
+@pytest.mark.parametrize("native", [False, True])
+def test_scrot_fallback_uses_only_its_own_successful_capture(native, tmp_path):
+    if native and BIN is None:
+        pytest.skip("native helper not built")
+    from legato.rl.fake import tiny_png
+
+    helper = tmp_path / "helper.py"
+    helper.write_text(E.HELPER)
+    frame = tiny_png(3)
+    # Simulate a capture utility that can leave image bytes even when it exits with an error.
+    scrot = tmp_path / "scrot"
+    scrot.write_text(f"#!{sys.executable}\n"
+                     "import os, sys\nfrom pathlib import Path\n"
+                     "path = Path(sys.argv[-1])\n"
+                     "with open(os.environ['CAPTURE_PATHS'], 'a') as f: print(path, file=f)\n"
+                     f"path.write_bytes({frame!r})\n"
+                     "sys.exit(int(os.environ['CAPTURE_STATUS']))\n")
+    scrot.chmod(0o755)
+    paths = tmp_path / "paths"
+    spec = {"cmds": [], "rule": {**LOCAL_RULES["default"], "cap": 0}, "shot": True}
+    args = ([str(BIN)] if native else [sys.executable, str(helper)]) + [json.dumps(spec)]
+    for status in (0, 1):
+        result = subprocess.run(args, check=True, capture_output=True,
+                                env={**os.environ, "PATH": str(tmp_path), "DISPLAY": "", "CAPTURE_PATHS": str(paths),
+                                     "CAPTURE_STATUS": str(status)})
+        output = json.loads(result.stdout)
+        if status:
+            assert "png" not in output
+        else:
+            assert base64.b64decode(output["png"]) == frame
+    filenames = paths.read_text().splitlines()
+    assert len(set(filenames)) == 2 and all(not Path(name).exists() for name in filenames)
+
+
+def test_shell_observe_reports_capture_failure(monkeypatch):
+    monkeypatch.setenv("LEGATO_HELPER", "python")
+    env = legato.attach(shell=lambda cmd: json.dumps({"capture_error": "PNG encoder unavailable"}), blink_off=False)
+    with pytest.raises(E.DesktopError, match="Could not capture.*PNG encoder unavailable"):
+        env.observe()

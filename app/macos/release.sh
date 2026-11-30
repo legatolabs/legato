@@ -22,9 +22,35 @@ APP="$DIST/Legato.app"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml")"
 DMG="$DIST/Legato-$VERSION.dmg"
 PROFILE="${LEGATO_NOTARY_PROFILE:-legato-notary}"
-FEED_URL="https://github.com/legatolabs/legato/releases/latest/download/appcast.xml"
-DOWNLOADS="https://github.com/legatolabs/legato/releases/download/v$VERSION/"
-ED_KEY="$(cat "$HERE/sparkle-public-key.txt")"
+if [[ "$#" -gt 1 || ( "$#" -eq 1 && "$1" != "--dirty" ) ]]; then
+  echo "usage: app/macos/release.sh [--dirty]" >&2
+  exit 2
+fi
+if [[ "${1:-}" != "--dirty" && -n "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]; then
+  echo "The checkout has uncommitted files. Commit them or use --dirty for a local build." >&2
+  exit 1
+fi
+repository="${GITHUB_REPOSITORY:-}"
+if [[ -z "$repository" ]]; then
+  origin="$(git -C "$REPO" remote get-url origin)"
+  case "$origin" in
+    https://github.com/*) repository="${origin#https://github.com/}" ;;
+    git@github.com:*) repository="${origin#git@github.com:}" ;;
+    ssh://git@github.com/*) repository="${origin#ssh://git@github.com/}" ;;
+    *) echo "Set GITHUB_REPOSITORY to the owner/repository hosting this build." >&2; exit 1 ;;
+  esac
+  repository="${repository%.git}"
+fi
+FEED_URL="${LEGATO_SPARKLE_FEED_URL:-https://github.com/$repository/releases/latest/download/appcast.xml}"
+DOWNLOADS="${LEGATO_DOWNLOAD_URL_PREFIX:-https://github.com/$repository/releases/download/v$VERSION/}"
+ED_KEY="${LEGATO_SPARKLE_PUBLIC_KEY:-}"
+if [[ -z "$ED_KEY" ]]; then
+  if [[ "$repository" != "legatolabs/legato" ]]; then
+    echo "Set LEGATO_SPARKLE_PUBLIC_KEY to this fork's Sparkle public key." >&2
+    exit 1
+  fi
+  ED_KEY="$(cat "$HERE/sparkle-public-key.txt")"
+fi
 SPARKLE="$HERE/.build/artifacts/sparkle/Sparkle"
 # the engine's Python: a release of python-build-standalone, checked against its published SHA256SUMS
 PBS_TAG="20261110"
@@ -49,7 +75,9 @@ BIN="$(cd "$HERE" && swift build -c release --arch arm64 --show-bin-path)/Legato
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Legato"
 sed -e "s|@VERSION@|$VERSION|" -e "s|@BUILD@|$(date +%Y%m%d%H%M)|" -e "s|@ENGINE_PYTHON@||" \
-  -e "s|@FEED_URL@|$FEED_URL|" -e "s|@ED_KEY@|$ED_KEY|" "$HERE/Info.plist.in" > "$APP/Contents/Info.plist"
+  "$HERE/Info.plist.in" > "$APP/Contents/Info.plist"
+plutil -replace SUFeedURL -string "$FEED_URL" "$APP/Contents/Info.plist"
+plutil -replace SUPublicEDKey -string "$ED_KEY" "$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$SPARKLE/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 ICONSET="$DIST/AppIcon.iconset"
@@ -75,6 +103,8 @@ PY="$ENGINE/bin/python3"
 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONNOUSERSITE=1 "$PY" -m pip install -q --no-cache-dir --no-warn-script-location \
   "$REPO[local]" "${EXTRA_PKGS[@]}"
 "$PY" -c "import legato.app_engine, legato.axwait, pyautogui, Quartz, Vision, ApplicationServices, PIL, httpx; print('engine imports ok')"
+"$PY" "$HERE/bundle_notices.py" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt" \
+  "$HERE/licenses/python-build-standalone-$PBS_TAG.txt" "$HERE/.build/checkouts/Sparkle"
 # leave out what the engine never uses (a terminal UI, tests, pip itself), then compile every module so Python never
 # writes into the signed bundle
 LIB="$(echo "$ENGINE"/lib/python3.*)"
@@ -106,7 +136,8 @@ codesign --verify --deep --strict --verbose=1 "$APP"
 # ---- dmg: the install window (app/macos/dmg: the background, the app, an alias to Applications with its icon)
 echo "==> dmg"
 DMGB="$CACHE/dmgbuild-1.6.7"            # its own tools, so nothing runs from inside the signed app
-[ -x "$DMGB/bin/dmgbuild" ] || { python3 -m venv "$DMGB" && "$DMGB/bin/pip" install -q "dmgbuild==1.6.7" pyobjc-framework-Cocoa; }
+[ -x "$DMGB/bin/python" ] || python3 -m venv "$DMGB"
+"$DMGB/bin/python" -m pip install -q "dmgbuild==1.6.7" "pyobjc-framework-Cocoa==11.1"
 STAGE="$DIST/dmg"
 mkdir -p "$STAGE"
 tiffutil -cathidpicheck "$HERE/dmg/background.png" "$HERE/dmg/background@2x.png" -out "$STAGE/background.tiff" >/dev/null
@@ -135,7 +166,9 @@ echo "==> appcast"
 mkdir -p "$DIST/updates" && cp "$DMG" "$DIST/updates/"
 KEYARGS=()
 if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
-  KEYFILE="$(mktemp)" && chmod 600 "$KEYFILE" && printf '%s' "$SPARKLE_PRIVATE_KEY" > "$KEYFILE"
+  KEYFILE="$(mktemp)"
+  trap 'rm -f "$KEYFILE"' EXIT
+  chmod 600 "$KEYFILE" && printf '%s' "$SPARKLE_PRIVATE_KEY" > "$KEYFILE"
   KEYARGS=(--ed-key-file "$KEYFILE")
 fi
 "$SPARKLE/bin/generate_appcast" "${KEYARGS[@]}" --download-url-prefix "$DOWNLOADS" --link "https://legato.computer" \

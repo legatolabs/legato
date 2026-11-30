@@ -5,7 +5,7 @@
       [--app NAME | --screen | --sandbox docker|e2b|path/to/file.py:function]   where (default: the saved one; on
                                   a Mac, one app's window in the background, so you keep using the Mac)
       [--model M --base-url URL --api-key-env VAR]   another model for this run
-      [--max-steps 40] [--timeout S] [--json] [--yes]
+      [--max-steps 40] [--max-requests N] [--timeout S] [--json] [--yes]
   legato mcp                      an MCP server: a computer for Claude Code, Codex, Cursor (see docs/mcp.md)
   legato doctor [--json]          what is installed and set up, and how to fix what is missing
       [--model [NAME]]            also try the saved model (or NAME): images, tool calls, where its clicks land
@@ -104,7 +104,7 @@ def run_main(argv) -> int:
                        help="macOS: work in this app's window in the background (e.g. Safari, Notes), so you keep "
                             "using the Mac")
     where.add_argument("--screen", action="store_true", help="use this whole screen (moves your real mouse)")
-    where.add_argument("--sandbox", help="docker (a desktop container), e2b (a cloud desktop), local (= --screen), or "
+    where.add_argument("--sandbox", "--desktop", help="docker (a desktop container), e2b (a cloud desktop), local (= --screen), or "
                                          "your own: path/to/file.py:function or module:function (docs/sandboxes.md)")
     ap.add_argument("--model", help="default: the one legato setup saved. Its name says where it runs: claude-... on "
                                      "Anthropic's API, gpt-... on OpenAI's, vendor/model on OpenRouter, each with "
@@ -112,7 +112,11 @@ def run_main(argv) -> int:
     ap.add_argument("--provider", choices=list(config.PROVIDERS), help="run the model at this provider")
     ap.add_argument("--base-url", help="OpenAI-compatible root, e.g. https://openrouter.ai/api/v1")
     ap.add_argument("--api-key-env", help="the environment variable holding the key for --base-url")
+    ap.add_argument("--preset", choices=["planner"],
+                    help="a named setup instead of --model: planner (GPT-6.1 Terra plans, UI-TARS-1.5-7B points, a shell "
+                         "beside the screen; both on OpenRouter), the setup behind the published Legato-vs-Devin runs")
     ap.add_argument("--max-steps", type=int, default=40)
+    ap.add_argument("--max-requests", type=int, metavar="N", help="send at most N model HTTP requests, including retries")
     ap.add_argument("--timeout", type=float, metavar="S", help="end the run after S seconds (status timeout)")
     ap.add_argument("--coords", default=None, choices=["norm1000", "pixels"],
                     help="default: pixels for Claude models, norm1000 (0-1000 grid) otherwise")
@@ -126,10 +130,17 @@ def run_main(argv) -> int:
     fail = lambda msg: _fail(msg, a.json)                # with --json, the error as JSON too
     cfg = config.load()
     named = dict(model=a.model, provider=a.provider, base_url=a.base_url, api_key_env=a.api_key_env)
+    if a.preset:
+        if a.model or a.provider or a.base_url or a.coords:
+            return fail(f"--preset {a.preset} sets its own models and coordinates: leave out --model, --provider, --base-url and --coords")
+        from legato.agent import PLANNER_MODEL, POINTER_MODEL
+        named = dict(model=PLANNER_MODEL, provider="openrouter", base_url=None, api_key_env=a.api_key_env)
     try:                                                 # the model, its server and its key (legato.config.resolve)
         choice = config.resolve(**named, cfg=cfg)
     except ValueError as e:
         return fail(str(e))
+    if a.preset:
+        choice.model = f"{a.preset}: {PLANNER_MODEL} + {POINTER_MODEL}"
     if choice.missing():
         return fail(choice.missing())
     desktop = "background" if a.app else "screen" if a.screen else a.sandbox
@@ -144,7 +155,15 @@ def run_main(argv) -> int:
              else "the desktop")
     from legato.agent import agent_for, open_desktop
     import time
-    t_start = time.monotonic()                           # --timeout covers opening the desktop too
+    from legato.harness import RunResult, _Limits
+    try:
+        limits = _Limits(a.timeout, max_requests=a.max_requests)
+    except ValueError as e:
+        return fail(str(e))
+    initial = RunResult(a.task)
+    t_start = time.monotonic()
+    if limits.hit(initial):
+        return _print_run(initial, label, choice.model, a.json)
     try:
         from legato import safety
         # a person at the terminal is asked before a risky action; with nobody to ask (output piped, run by a coding
@@ -153,10 +172,13 @@ def run_main(argv) -> int:
         confirm = (None if a.yes else safety.deny_and_say if a.json
                    else safety.default_confirm(unattended=safety.deny_and_say))
         env, close, what = open_desktop(desktop, task=a.task, app=a.app, confirm=confirm, cfg=cfg,
-                                        timeout_s=a.timeout)
+                                        timeout_s=limits.remaining())
     except ImportError as e:
         return fail(f"cannot start {label}: a package is missing ({e}). Run: pip install -U legatolabs")
     except (RuntimeError, OSError, ValueError, AttributeError) as e:     # Docker stopped, no screen permission, ...
+        if limits.hit(initial):
+            initial.wall_s = time.monotonic() - t_start
+            return _print_run(initial, label, choice.model, a.json)
         return fail(f"cannot start {label}: {e}")
     say = (lambda *_: None) if a.json else print
     restore = getattr(env, "show_terminal", lambda: None)     # Windows, this screen: legato.local minimised it
@@ -170,12 +192,14 @@ def run_main(argv) -> int:
     def show(i, acts, t):
         say(f"  {time.monotonic() - t0:5.1f} s  {', '.join(x.describe() if x else 'looking' for x in acts) or 'looking'}")
     try:
-        agent = agent_for(env, cfg=cfg, **named, **({"coords": a.coords} if a.coords else {}))
+        if a.preset:
+            agent = agent_for(env, cfg=cfg, preset=a.preset, api_key_env=a.api_key_env, confirm=confirm)
+        else:
+            agent = agent_for(env, cfg=cfg, **named, **({"coords": a.coords} if a.coords else {}))
         from legato.agent import ANSWER_NOTE
         # a desktop that fails mid-run comes back as status "error", with the usage so far
-        left = None if a.timeout is None else max(0.0, a.timeout - (time.monotonic() - t_start))
-        res = agent.run(a.task + ANSWER_NOTE, env, max_steps=a.max_steps, on_step=show, timeout_s=left,
-                        raise_desktop_errors=False)
+        res = agent.run(a.task + ANSWER_NOTE, env, max_steps=a.max_steps, on_step=show, timeout_s=limits.remaining(),
+                        raise_desktop_errors=False, max_requests=a.max_requests)
         if res.status == "timeout" and a.timeout is not None:
             res.error = f"the run's time limit ({a.timeout:g} s) ran out"
     except ValueError as e:
@@ -183,10 +207,14 @@ def run_main(argv) -> int:
     finally:
         close()
         restore()
-    if a.json:
+    return _print_run(res, what, choice.model, a.json)
+
+
+def _print_run(res, what: str, model: str, as_json: bool) -> int:
+    if as_json:
         print(json.dumps({"status": res.status, "done": res.done, "failed": res.failed, "answer": res.answer,
                           "error": res.error, "stopped": res.stopped, "steps": res.steps, "actions": res.actions,
-                          "wall_s": round(res.wall_s, 2), "usage": res.usage, "desktop": what, "model": choice.model}))
+                          "wall_s": round(res.wall_s, 2), "usage": res.usage, "desktop": what, "model": model}))
     else:
         if res.answer:
             print(f"\n{res.answer}\n")

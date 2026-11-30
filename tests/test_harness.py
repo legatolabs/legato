@@ -477,7 +477,7 @@ def test_usage_is_a_typed_dict_and_a_plain_dict():
                                                      "complete": True}
     assert get_type_hints(legato.RunResult)["usage"] is Usage and set(Usage.__annotations__) == set(res.usage)
     assert legato.Usage is Usage and set(legato.RunStatus.__args__) == {"done", "failed", "max_steps", "timeout", "max_cost",
-                                                                       "cancelled", "stopped", "error"}
+                                                                       "max_requests", "cancelled", "stopped", "error"}
 
 
 def test_timeout_ends_the_run_between_steps_with_what_was_done(server):
@@ -877,6 +877,70 @@ def test_max_cost_usd_ends_the_run_between_turns(server):
     assert (res.status, res.steps) == ("done", 3)
 
 
+@pytest.mark.parametrize("first", [
+    NO_TOOLS,
+    {"http": 503, "body": {"error": {"message": "busy"}}},
+    {"http": 500, "body": {"error": {"message": "internal error"}}},
+    {"http": 400, "body": {"error": {"message": "unknown return_token_ids"}}},
+])
+def test_request_limit_stops_a_retry_or_fallback_before_http(server, first):
+    server["script"] = [first]
+    h = legato.Harness("m", server["url"])
+    h.client.cfg.token_ids = True
+    result = h.run("t", fake_env([]), max_requests=1)
+    assert (result.status, result.steps, len(server["bodies"])) == ("max_requests", 0, 1)
+    assert h.run("t", fake_env([]), max_requests=1).done  # a fresh budget on the same client
+
+
+def test_request_limit_preserves_steps_and_usage_and_skips_hedges(server):
+    server["script"] = [dict(CLICK, delay=.05, usage={"cost": .02}), CLICK]
+    h = legato.Harness("m", server["url"], hedge_after_s=.005)
+    result = h.run("t", fake_env([]), max_requests=2)
+    assert (result.status, result.steps, len(result.actions), len(server["bodies"])) == ("max_requests", 2, 2, 2)
+    assert result.usage["cost_usd"] == .02 and result.usage["complete"]
+
+
+def test_last_request_can_finish_or_return_a_provider_error(server):
+    h = legato.Harness("m", server["url"])
+    # A done without its requested answer normally gets one more call. Keep the original done here.
+    res = h.run("what is open?", fake_env([]), max_requests=1)
+    assert (res.status, res.steps, res.answer, len(server["bodies"])) == ("done", 1, "", 1)
+    server["script"] = [{"http": 403, "body": {"error": {"message": "key refused"}}}]
+    res = h.run("t", fake_env([]), max_requests=1)
+    assert res.status == "error" and "403" in res.error and len(server["bodies"]) == 2
+
+
+def test_timed_out_request_is_not_refunded(server):
+    server["delay"] = .2
+    result = legato.Harness("m", server["url"], step_timeout_s=.04).run("t", fake_env([]), max_requests=1)
+    assert (result.status, result.usage["complete"], len(server["bodies"])) == ("max_requests", False, 1)
+
+
+@pytest.mark.parametrize("style", ["steps", "point"])
+def test_planner_and_executor_share_one_request_limit(server, style):
+    from legato.delegate import Planner
+    p = Planner("planner", server["url"], style=style)
+    args = ({"status": "continue", "steps": [{"do": "click it", "expect": "open"}]} if style == "steps"
+            else {"status": "continue", "actions": [{"click": "the icon"}]})
+    server["script"] = [{"content": json.dumps(args)}]
+    res = legato.Harness("pointer", server["url"], planner=p).run("t", fake_env([]), max_requests=1)
+    assert res.status == "max_requests" and res.steps == 1 and res.usage["prompt"] == 10
+    assert [b["model"] for b in server["bodies"]] == ["planner"]
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, True])
+def test_invalid_request_limit_rejected_before_desktop(value):
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        legato.run("t", max_requests=value)
+
+
+def test_custom_client_cannot_run_with_a_request_limit():
+    from legato.delegate import Planner
+    h = legato.Harness("m", "http://localhost", planner=Planner("p", "", client=object()))
+    with pytest.raises(ValueError, match="built-in model client"):
+        h.run("t", fake_env([]), max_requests=1)
+
+
 def test_on_step_gets_the_running_usage_and_every_run_has_a_trace_and_can_keep_its_screens(server, tmp_path):
     server["script"] = [dict(CLICK, usage={"cost": 0.01}),
                         {"content": "all set", "tool_calls": [tc({"action": "done", "text": "ok"})], "usage": {"cost": 0.01}}]
@@ -894,3 +958,31 @@ def test_on_step_gets_the_running_usage_and_every_run_has_a_trace_and_can_keep_i
     assert all(isinstance(v, (str, int, float, bool, list)) for e in res.trace for v in e.values())    # paths, not images
     res = legato.Harness("m", server["url"]).run("click it", fake_env([]))
     assert len(res.trace) == 1 and "screenshot" not in res.trace[0]
+
+
+@pytest.mark.parametrize("limit, status", [("cancel", "cancelled"), ("timeout_s", "timeout"),
+                                           ("max_cost_usd", "max_cost"), ("max_requests", "max_requests")])
+def test_sdk_already_stopped_skips_desktop_and_model(monkeypatch, limit, status):
+    from legato import agent
+    cancel = threading.Event()
+    cancel.set()
+    monkeypatch.setattr(agent, "open_desktop", lambda *a, **kw: pytest.fail("opened a desktop"))
+    monkeypatch.setattr(agent, "agent_for", lambda *a, **kw: pytest.fail("created a model client"))
+    res = legato.run("task", "docker", **{limit: cancel if limit == "cancel" else 0})
+    assert res.status == status and res.steps == 0 and not res.done
+    assert res.task == "task" and res.usage["cost_usd"] == 0 and res.error
+
+
+def test_sdk_cancel_during_open_releases_desktop_before_model_setup(monkeypatch):
+    from legato import agent
+    cancel = threading.Event()
+    released = []
+
+    def open_desktop(*args, **kwargs):
+        cancel.set()
+        return fake_env([]), lambda: released.append(True), "test desktop"
+
+    monkeypatch.setattr(agent, "open_desktop", open_desktop)
+    monkeypatch.setattr(agent, "agent_for", lambda *a, **kw: pytest.fail("created a model client"))
+    res = legato.run("task", "docker", cancel=cancel)
+    assert res.status == "cancelled" and released == [True]

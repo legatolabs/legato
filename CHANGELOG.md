@@ -1,7 +1,69 @@
 # Changelog
 
-## Unreleased
+## 0.3.5
 
+- `legato mcp --mac-vm SSH_ALIAS` drives a persistent Apple silicon macOS guest on your Mac over SSH (experimental).
+  The agent gets the guest's whole screen, keyboard and pointer, and you keep yours. Run one server per guest for
+  two agents at once. The guest needs Legato at `~/.legato-vm` and an unlocked graphical login.
+  [Setup and isolation tests](docs/guides/mac-vm.md)
+- On a Mac screen, a keyboard shortcut or pasted text no longer leaves Command or Shift held for later clicks.
+  A click after a paste could arrive as a Command-click.
+- On a Mac screen, an action that makes the front app load a dialog waits for the app to answer before returning
+  the screenshot, up to the usual 2 s cap. The returned screenshot could show the screen from before the dialog.
+
+- **`legato run --preset planner`** (and `legato.run(..., preset="planner")`, `agent_for(env, preset="planner")`) runs
+  the setup behind the published Windows runs against Devin: GPT-6.1 Terra plans and keeps notes, UI-TARS-1.5-7B
+  points, and a shell sits beside the screen (PowerShell on Windows), all on OpenRouter. The preset's shell asks
+  before a command that deletes, erases, shuts down, overwrites or runs a downloaded script.
+- **AppleScript works in any scriptable app** on a Mac's screen and in the Mac app, not only Calendar, Reminders,
+  Notes, Finder and System Events. Guards that hold for any app replace the list: a script that sends, deletes,
+  quits, spends or types for you waits for a yes; one that reads through every item of the person's data is refused;
+  after two failed scripts for one app, that app is done on the screen.
+- **An AppleScript `set` no longer asks for a yes.** The check for commands that print the environment read
+  AppleScript's `set x to y` as the shell's bare `set`, so most scripts asked "reads private data" before running.
+
+## 0.3.4
+
+- Ask Claude or another MCP client to operate an app. Legato advertises whole-task delegation as the first call
+  when its model is configured. On a fresh install the client can drive the same desktop with its own model.
+- When a delegated task opens a sandbox and succeeds, the result includes its `desktop_id`. Use it to retrieve
+  an export or continue working, then call `desktop_close` to release the sandbox and its resources.
+- In the Mac app, the model can hand you the current window for sign-in or verification. Choose **Resume** after
+  entering private information. Press **Stop** during an action and history keeps the input that already ran.
+- On macOS, `legato mcp --background --allow-app Safari` restricts computer use to the named app. Repeat
+  `--allow-app` for additional apps. This mode disables the shell.
+- Local Mac and Windows agent runs ask the system to stay awake for the task. Set `LEGATO_KEEP_AWAKE=0` to opt out.
+- Bound model HTTP attempts, including retries, with `--max-requests` on the CLI or `--max-requests-per-task`
+  on the MCP server. Charges per request still depend on the provider and model.
+- MCP clients can request `observation="text"` after an action. Legato returns readable controls where available,
+  with a screenshot fallback. Screen-based actions can reuse the frame captured when the display settled.
+
+## 0.3.3
+
+- Generated starters honor the desktop selected in setup, including custom adapters and E2B. The CLI and MCP
+  reject conflicting desktop options before opening a session. Headless Linux users get X11 and Docker guidance.
+- MCP rejects incomplete input actions before dispatch and reports missing Mac capture permissions when a
+  desktop opens. On Mac background windows, Python and MCP callers can request window-relative coordinates for
+  named, enabled accessibility controls with `include_points`. Some macOS VMs can still return a blank Safari
+  page in a screenshot.
+- The Mac app recovers from microphone errors, exposes consent controls to accessibility clients, and keeps the
+  current engine's output separate when a run is replaced. Engine logs are capped at 4 MiB.
+- Mac development builds have a separate bundle identifier. Release disk images include dependency notices,
+  and fork builds validate their update feed and signing key.
+
+- **A planner run's timings say which action each wait followed.** With a planner that points
+  (`Planner(style="point")`), each batch's entry in `result.timings` also has `actions`: every action that ran, in
+  order, with its input, wait and screenshot seconds, and whether it took the short pause. The batch's totals are
+  unchanged.
+- **On Windows, a shell command that starts a program by its name starts it at once.** `Start-Process msedge
+  <address>` took about 12 s before the browser appeared: PowerShell finds a program that Windows has registered
+  by name (Edge, Chrome, Word...) only after looking elsewhere first. The shell tool now runs commands with those
+  programs' folders at the end of `PATH`.
+- **A shell command that starts a program no longer holds the tool until that program lets go.** The shell tool
+  on this computer (`legato.tools.bash()`, and the Mac app's and `legato run`'s shell) read the command's output
+  through a pipe, which every program started from the command kept open: `Start-Process msedge <url>` on Windows
+  took 12 s or more to return, and `server &` ran to the timeout and was then killed with it. The output now goes
+  to a file and the tool returns when the command itself ends.
 - **`legato run --screen` and `legato.run(desktop="screen")` on a Mac wait the way the Mac app does:** cells of
   the screen that move on their own (a clock, a spinner in another app) no longer hold every action to the 2 s cap.
   `legato.local()` keeps its default (`wait="screen"`); pass `wait="cells"` for the same.

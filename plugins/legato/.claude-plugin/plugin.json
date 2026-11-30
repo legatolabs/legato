@@ -1,8 +1,8 @@
 {
   "name": "legato",
   "displayName": "Legato",
-  "version": "0.3.2",
-  "description": "Give Claude Code a computer it can see and use: one app's window on your Mac in the background, your whole screen, a desktop container or your own sandbox. Each action returns the settled screenshot. With two skills, on using the desktop well and on running whole tasks with any model.",
+  "version": "0.3.5",
+  "description": "Use Legato for computer use in Claude Code. Ask Claude to operate an app, fill out a form or check a screen on your Mac, your desktop or a sandbox.",
   "author": {
     "name": "Legato Labs",
     "url": "https://legato.computer"

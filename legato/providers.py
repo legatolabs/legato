@@ -52,7 +52,11 @@ def e2b(width: int, height: int, *, timeout_s: float | None = None) -> tuple[Any
         sb = Sandbox.create(resolution=(width, height), timeout=3600, **kw)
     except Exception as e:  # noqa: BLE001 - a bad key, no quota, the network: one typed error with E2B's reason
         raise DesktopStartError(f"the E2B desktop could not start: {type(e).__name__}: {e}") from e
-    return sb, attach(sb)
+    try:
+        return sb, attach(sb)
+    except BaseException:
+        close(sb)
+        raise
 
 
 def local(width: int, height: int, **options: Any) -> tuple[Any, Env]:
@@ -178,10 +182,10 @@ def docker(width: int, height: int, image: str | None = None, *, timeout_s: floa
                 time.sleep(0.5)
                 break
             time.sleep(0.1)
+        return stop, attach(shell=run)
     except BaseException:
         stop()
         raise
-    return stop, attach(shell=run)
 
 
 BUILTIN: dict[str, Factory] = {"e2b": e2b, "local": local, "docker": docker}
@@ -208,7 +212,9 @@ def load(spec: str) -> Factory:
         mod_spec.loader.exec_module(mod)
     else:
         mod = importlib.import_module(where)
-    fn = getattr(mod, name)
+    fn = getattr(mod, name, None)
+    if not callable(fn):
+        raise SpecError(spec, f"{where!r} must define a callable named {name!r}", where)
 
     def factory(width: int, height: int) -> tuple[Any, Env]:
         out = fn(width, height)
@@ -227,7 +233,7 @@ ABOUT = {
     "local": "The desktop is the user's own screen, with their real windows, files and accounts. Act carefully: do not "
              "close their windows or change settings unless asked, and ask before anything destructive or irreversible.",
     "background": "The desktop is one app's window on the user's Mac, worked in the background: the user keeps using "
-                  "their Mac meanwhile. desktop_open(app=...) picks the app (default: their browser; url= opens a "
+                  "their Mac meanwhile. desktop_open(app=...) picks the app (url= opens a "
                   "page in it). Clicks press, focus or select what is under them; drags are not possible, so use "
                   "the keyboard for those. Do not close their windows or change settings unless asked.",
     "e2b": "The desktop is a fresh E2B cloud desktop (Linux, XFCE); the dock at the bottom has a terminal, a file "

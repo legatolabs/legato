@@ -126,3 +126,63 @@ def test_point_planner_and_pointer_use_latest_frame_geometry(planner_aims):
     assert h.run("Open the detail view, then click its item", env).done
     assert clicks == [(150, 40)]
     assert len(h.client.sent) == (0 if planner_aims else 1)
+
+
+def test_the_planner_preset_is_the_setup_the_published_devin_runs_used(monkeypatch):
+    # the setup of the Windows runs against Devin: Terra plans with notes (effort low), UI-TARS points in pixels
+    # with no native tools and a progress note, a shell beside the screen; all on OpenRouter
+    from legato import agent as ag
+    from legato.background import BackgroundEnv
+    from legato.delegate import Planner
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    h = agent_for(None, preset="planner")
+    assert h.model == "bytedance/ui-tars-1.5-7b" and h.coords == "pixels" and not h.native_tools and h.progress_note
+    assert isinstance(h.planner, Planner) and h.planner.model == "openai/gpt-6.1-terra" and h.planner.style == "point"
+    assert h.planner.notes and h.planner.extra_body == {"reasoning": {"effort": "low"}}
+    assert "openrouter.ai" in h.planner.base_url and list(h.tools) == ["bash"]
+    with pytest.raises(ValueError, match="sets its own models"):
+        agent_for(None, preset="planner", model="m")
+    with pytest.raises(ValueError, match="unknown preset"):
+        agent_for(None, preset="fastest")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(ValueError, match="not background mode"):
+        agent_for(object.__new__(BackgroundEnv), preset="planner")
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    with pytest.raises(ValueError, match="runs on OpenRouter"):
+        ag.preset_harness("planner", None, ag.cfgmod.load())
+
+
+def test_the_presets_shell_asks_before_what_cant_be_undone(monkeypatch):
+    from legato import agent as ag
+    from legato import tools
+    ran, asked = [], []
+    monkeypatch.setattr(tools, "local_shell", lambda cmd, t: ran.append(cmd) or "ok\n[exit 0]")
+    sh = ag.guarded_shell(None, lambda q: asked.append(q) or False)
+    assert sh.handler({"command": "ls ~/Desktop"}).startswith("ok")
+    for cmd in ["rm -rf ~/x", "Remove-Item C:\\Users\\me\\x -Recurse", "shutdown /s /t 0"]:
+        assert sh.handler({"command": cmd}).startswith("not run: the person said no")
+    assert ran == ["ls ~/Desktop"] and len(asked) == 3
+    assert ag.guarded_shell(None, None).handler({"command": "rm -rf /tmp/x"}).startswith("ok")   # ask=None: runs all
+
+
+def test_planner_uses_the_selected_desktop_and_requested_key(monkeypatch):
+    from types import SimpleNamespace
+    from legato import safety
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("LEGATO_TEST_PLANNER_KEY", "fixture")
+    with pytest.raises(ValueError, match="shell on the selected desktop"):
+        agent_for(Env(lambda: b"", lambda action: None), preset="planner", api_key="fixture")
+    commands = []
+    remote = SimpleNamespace(shell=lambda cmd, timeout: commands.append(cmd) or "ok")
+    monkeypatch.setattr(safety, "default_confirm", lambda unattended: unattended)
+    h = agent_for(remote, preset="planner", api_key_env="LEGATO_TEST_PLANNER_KEY")
+    assert h.planner.api_key == "fixture"
+    assert h.tools["bash"].handler({"command": "pwd"}) == "ok"
+    assert h.tools["bash"].handler({"command": "shutdown /s /t 0"}).startswith("not run")
+    assert commands == ["pwd"]
+    remote.confirm = None
+    # A provider's own default must not override the calling CLI's policy for the planner tool.
+    guarded = agent_for(remote, preset="planner", api_key="explicit", confirm=safety.deny)
+    assert guarded.tools["bash"].handler({"command": "shutdown /s /t 0"}).endswith("Respect that decision across tools.")
+    assert commands == ["pwd"]
+    assert agent_for(remote, preset="planner", api_key="explicit").planner.api_key == "explicit"

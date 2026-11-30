@@ -577,6 +577,64 @@ def test_mcp_background_desktop_defaults_to_the_browser_and_reports_the_window(m
         asyncio.run(call("desktop_act", desktop_id=did, action="drag", x=1, y=1, end_x=9, end_y=9))
 
 
+def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, monkeypatch):  # noqa: F811
+    import asyncio
+    from legato import background as bg, config
+    from legato.mcp_server import build_server
+
+    allowed = ("com.apple.TextEdit", "com.apple.Safari")
+    opened = []
+    def open_window(app):
+        opened.append(app)
+        return BackgroundEnv(app, mac=FakeMac(), confirm=None)
+    looked_up = []
+    def resolve(name):
+        looked_up.append(name)
+        return {"TextEdit": allowed[0], "Safari": allowed[1], "Mail": "com.apple.mail"}.get(name)
+    monkeypatch.setattr(bg, "bundle_id_for_name", resolve)
+    monkeypatch.setattr(config, "pick_app", lambda task: pytest.fail("used the unrestricted app default"))
+    srv = build_server(lambda res: pytest.fail("opened the foreground"), background=open_window,
+                       allowed_apps=("TextEdit", allowed[1]))
+    assert looked_up == ["TextEdit"] and not opened
+    async def go():
+        assert "desktop_shell" not in {tool.name for tool in await srv.list_tools()}
+        with pytest.raises(Exception, match="desktop_shell"):
+            await srv.call_tool("desktop_shell", {"desktop_id": "unused", "command": "pwd"})
+        for target in ("Mail", "com.apple.mail", "Unknown"):
+            with pytest.raises(Exception, match="not allowed"):
+                await srv.call_tool("desktop_open", {"app": target})
+        with pytest.raises(Exception, match="Expected a URL"):
+            await srv.call_tool("desktop_open", {"url": "--args"})
+        assert not opened
+        for target in ("Safari", "textedit", "COM.APPLE.TEXTEDIT"):
+            result = await srv.call_tool("desktop_open", {"app": target})
+            did = result.content[0].text.split()[1]
+            await srv.call_tool("desktop_close", {"desktop_id": did})
+        result = await srv.call_tool("desktop_run_task", {"task": "Finish", "model": "m", "base_url": server["url"]})
+        assert "status: done" in result.content[0].text
+    asyncio.run(go())
+    assert opened == [allowed[1], allowed[0], allowed[0], allowed[0]]
+    assert looked_up == ["TextEdit", "Mail", "Unknown", "Safari"]
+    assert [t["function"]["name"] for t in server["bodies"][0]["tools"]] == ["computer"]
+
+
+def test_bundle_identifier_never_selects_a_matching_display_name(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from legato.background import MacApp
+    def running(name, bundle, pid):
+        return SimpleNamespace(localizedName=lambda: name, bundleIdentifier=lambda: bundle,
+                               processIdentifier=lambda: pid)
+    app = MacApp.__new__(MacApp)
+    app.name, app.flag = "com.apple.TextEdit", "-b"
+    running_apps = [running(app.name, "com.example.Other", 12), running("TextEdit", app.name, 34)]
+    app.ws = SimpleNamespace(runningApplications=lambda: running_apps)
+    lookup = lambda bid: [a for a in running_apps if a.bundleIdentifier() == bid]
+    monkeypatch.setitem(sys.modules, "AppKit", SimpleNamespace(NSRunningApplication=SimpleNamespace(
+        runningApplicationsWithBundleIdentifier_=lookup)))
+    assert app._find() == 34
+
+
 def test_local_with_background_returns_the_background_desktop(monkeypatch):
     import legato.background as bg
     made = []
@@ -861,6 +919,16 @@ def test_read_outlines_an_apps_window_and_nests_what_says_something():
     assert '- textbox "Search": "" [placeholder "Search notes"]' in out
 
 
+@pytest.mark.parametrize("by_subrole", [False, True])
+def test_read_omits_password_values_and_children(by_subrole):
+    e, m = env()
+    win, _ = _window_with_buttons(m)
+    field = El("AXTextField" if by_subrole else "AXSecureTextField", win, title="Password", value="private value")
+    field.extra = {"AXFocused": True, "AXSubrole": "AXSecureTextField" if by_subrole else ""}
+    El("AXStaticText", field, value="private descendant")
+    assert e.read().splitlines()[1:] == ['- password "Password" [focused]']
+
+
 def test_read_is_cut_at_max_chars_and_says_so():
     e, m = env()
     win, _ = _window_with_buttons(m)
@@ -1141,9 +1209,38 @@ def test_a_page_opens_in_a_window_of_its_own_ready_for_clicks_and_closes_with_th
 def test_a_browser_whose_new_window_does_not_load_gets_the_url_as_a_tab_as_before():
     m = Browser(navigates=False)
     e = BackgroundEnv("Safari", mac=m, confirm=None)
-    m.open_url = lambda url: m.urls.append(url)
+    def opens_tab(url):
+        m.urls.append(url)
+        page = El("AXWebArea", m.made[0])
+        page.extra = {"AXURL": url, "AXLoaded": True}
+
+    m.open_url = opens_tab
     e.open_url("http://example.test/", wait_s=0.2)
-    assert m.urls == ["http://example.test/"] and len(e.opened) == 1     # the window is still closed afterwards
+    assert m.urls == ["http://example.test/"] and len(e.opened) == 1
+    assert e._find_role(m.made[0], "AXWebArea").focused
+
+
+def test_fallback_navigation_requires_the_page_in_the_owned_window():
+    m = Browser(navigates=False)
+    e = BackgroundEnv("Safari", mac=m, confirm=None)
+    url = "http://example.test/"
+    homepage = El("AXWebArea", m.made[0])
+    homepage.extra = {"AXURL": "https://homepage.test/", "AXLoaded": True}
+    page = El("AXWebArea", m.person)
+    page.extra = {"AXURL": url, "AXLoaded": True}
+    m.open_url = lambda target: m.urls.append(target)
+    with pytest.raises(DesktopError, match="did not show the requested page"):
+        e.open_url(url, wait_s=0.3)
+    assert m.urls == [url] and not page.focused
+
+
+def test_fallback_navigation_does_not_dispatch_to_another_focused_window():
+    m = Browser(navigates=False)
+    e = BackgroundEnv("Safari", mac=m, confirm=None)
+    m.app.extra["AXFocusedWindow"] = m.person
+    m.open_url = lambda target: pytest.fail("sent the URL to another window")
+    with pytest.raises(DesktopError, match="another Safari window"):
+        e.open_url("http://example.test/", wait_s=0.3)
 
 
 def test_mcp_desktop_close_closes_the_window_desktop_open_opened(monkeypatch):
@@ -1457,3 +1554,17 @@ def test_mixed_controls_stop_label_probes_at_the_first_control():
     outline = desktop.read()
     assert all(s in outline for s in ("Selected", "First", "Second"))
     assert control in probed and not any(child in probed for child in row.children[1:])
+
+
+def test_read_control_centers_use_the_owned_window_and_omit_disabled_or_off_window():
+    e, m = env()
+    win, page, _ = _page(m)
+    window = e.window()
+    for name, offset, enabled in [("Apply", (18, 24), True), ("Outside", (-80, 5), True), ("Disabled", (5, 5), False)]:
+        item = El("AXButton", page, actions=["AXPress"], title=name,
+                  frame=(window["x"] + offset[0], window["y"] + offset[1], 30, 20))
+        item.extra = {"AXEnabled": enabled}
+    assert "[center" not in e.read()
+    lines = e.read(include_points=True).splitlines()
+    assert '- button "Apply" [center x=33, y=34]' in lines
+    assert all("center" not in line for line in lines if '"Outside"' in line or '"Disabled"' in line)

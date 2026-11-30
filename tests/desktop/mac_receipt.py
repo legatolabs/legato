@@ -1,6 +1,9 @@
 """Verify a background Safari click through the page, its accessibility tree, and its returned frame."""
+import asyncio
 import io
 import queue
+import re
+import sys
 import threading
 import time
 from pathlib import Path
@@ -35,14 +38,41 @@ def button_point(png):
     return None
 
 
-def accessible_button_point(env):
-    window = env.window()
-    page = env._find_role(env._ax_window(), "AXWebArea")
-    button = env._find_role(page, "AXButton")
-    attrs = env._attrs(button, ["AXTitle", "AXDescription"])
-    assert "Apply receipt" in attrs.values(), "The fixture's named button is missing"
-    x, y, width, height = env.m.frame(button)
-    return round(x + width / 2 - window["x"]), round(y + height / 2 - window["y"])
+def accessible_button_point(outline):
+    target = re.search(r'^\s*- button "Apply receipt".*?\[center x=(\d+), y=(\d+)\]', outline, re.MULTILINE)
+    assert target, f"The public reader did not expose the fixture's button: {outline}"
+    return int(target[1]), int(target[2])
+
+
+async def verify_mcp(url, receipts):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    params = StdioServerParameters(command=sys.executable, args=["-m", "legato", "mcp", "--background",
+                                                               "--allow-app", "Safari"])
+    async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
+        await client.initialize()
+        opened = await client.call_tool("desktop_open", {"url": url})
+        did = opened.content[0].text.split("desktop_id: ")[1].split()[0]
+        try:
+            for n in (1001, 1002):
+                outline = await client.call_tool("desktop_read", {"desktop_id": did, "include_points": True})
+                x, y = accessible_button_point(outline.content[0].text)
+                args = {"desktop_id": did, "action": "click", "x": x, "y": y}
+                if n == 1002:
+                    args["observation"] = "text"
+                acted = await client.call_tool("desktop_act", args)
+                if n == 1002:
+                    assert [item.type for item in acted.content] == ["text"]
+                    assert f"Receipt {n}" in acted.content[0].text
+                else:
+                    assert any(item.type == "image" for item in acted.content)
+                assert receipts.get(timeout=5) == f"/receipt/{n}"
+                observed = await client.call_tool("desktop_read", {"desktop_id": did})
+                assert f"Receipt {n}" in observed.content[0].text
+            print("Verified allowlisted Safari actions through MCP stdio with screenshot and text replies.")
+        finally:
+            await client.call_tool("desktop_close", {"desktop_id": did})
 
 
 def main():
@@ -104,7 +134,7 @@ def main():
                             output.mkdir(exist_ok=True)
                             (output / "2-safari.png").write_bytes(obs.screenshot)
                             (output / "2-safari.txt").write_text(env.read(), encoding="utf-8")
-                        point = accessible_button_point(env)
+                        point = accessible_button_point(env.read(include_points=True))
                     obs = env.act(legato.Action("click", x=point[0], y=point[1]))
                     assert receipts.get(timeout=5) == f"/receipt/{receipt}"
                     assert f"Receipt {receipt}" in env.read()
@@ -120,6 +150,7 @@ def main():
                 raise
             finally:
                 env.close()
+            asyncio.run(verify_mcp(f"http://127.0.0.1:{server.server_port}/", receipts))
         finally:
             server.shutdown()
             thread.join()

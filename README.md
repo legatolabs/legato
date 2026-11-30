@@ -2,6 +2,10 @@
 
 The fast, open-source computer-use runtime. Bring any model.
 
+[![PyPI](https://img.shields.io/pypi/v/legatolabs)](https://pypi.org/project/legatolabs/)
+[![CI](https://github.com/legatolabs/legato/actions/workflows/ci.yml/badge.svg)](https://github.com/legatolabs/legato/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 ![Legato enters three invoices from a text file into a Windows desktop app](https://legato.computer/media/invoice-desk-2x.gif)
 
 <sub>A real run on a Windows desktop, shown at 2x with the real-time clock: Legato reads three invoices from Notepad and
@@ -28,7 +32,7 @@ saved): [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](htt
 
 ## One agent, four ways in
 
-Choose your model once. Every way in runs the same agent with it.
+The CLI, Python and delegated MCP tasks share the model saved by `legato setup`. A coding agent can also drive the desktop directly with its own model. The Mac app lets you choose its model in Settings.
 
 | | How | What for |
 |---|---|---|
@@ -43,7 +47,7 @@ maker's own API, or on your own GPU with vLLM (Ollama and LM Studio serve the sa
 
 **Any computer** ([desktops](https://legato.computer/docs/sandboxes)):
 
-- **In the background on your Mac** (the default there): it works in one app's window while you keep using the Mac.
+- **In the background on your Mac** (the CLI, Python and MCP default there): it works in one app's window while you keep using the Mac.
   Your mouse and keyboard stay yours.
 - **Your whole screen** on macOS, Windows or Linux.
 - **A desktop container** (Docker), a cloud desktop (E2B), or any sandbox or VM you can run a command in.

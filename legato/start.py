@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -69,52 +70,46 @@ def default_browser() -> str | None:
     return Path(out).stem or None
 
 
-def agent_source(model: str, base_url: str, key_env: str, desktop: str, app: str | None, coords: str = "",
+def agent_source(model: str, base_url: str, key_env: str | None, desktop: str, app: str | None, coords: str = "",
                  native_tools: bool = True) -> str:
-    """agent.py: the whole loop in a few lines, to run as it is or copy into your own code. coords and native_tools:
-    what `legato setup` found the model needs, written out when they are not the defaults."""
-    more = (f'\n    coords="{coords}",   # where this model\'s clicks land (legato setup found it)' if coords else "") + \
-        ("" if native_tools else "\n    native_tools=False,   # this model takes no tool calls: actions as JSON")
-    key = (f'os.environ.get("{key_env}", "")' if key_env else '""') if key_env is not None else \
-        "None"   # the key legato setup saved for this server
-    if desktop == "background":
-        open_desk, close_desk = f'desk = legato.local(background="{app}")   # works in {app}\'s window; you keep the Mac', ""
-    elif desktop == "local":
-        open_desk, close_desk = "desk = legato.local()   # this screen: moves the real mouse", ""
-    else:
-        open_desk, close_desk = "stop, desk = legato.providers.docker(1280, 800)   # a fresh Linux desktop container", \
-            "\nstop()"
-    where = f"in {app}" if desktop == "background" else "in the browser"
-    return f'''"""A computer-use agent, written by `legato init`. Run it:  python agent.py "{EXAMPLE_TASK}"
-
-The whole loop is agent.run(task, desk): copy these lines into your own code. Docs: {DOCS}
-"""
+    """Generate a runnable example using the same desktop and run lifecycle as the CLI."""
+    quote = json.dumps
+    key = f"os.environ.get({quote(key_env)}, \"\")" if key_env else ('""' if key_env == "" else "None")
+    options = [f"desktop={quote(desktop)}", f"model={quote(model)}", f"base_url={quote(base_url)}", f"api_key={key}"]
+    if app:
+        options.append(f"app={quote(app)}")
+    if coords:
+        options.append(f"coords={quote(coords)}")
+    if not native_tools:
+        options.append("native_tools=False")
+    arguments = ",\n    ".join(options)
+    return f'''"""A computer-use agent written by Legato. Run: python agent.py "describe the task"."""
 import os
 import sys
 
 import legato
-
-agent = legato.Harness(
-    model="{model}",
-    base_url="{base_url}",
-    api_key={key},{more}
-)
-{open_desk}
-task = " ".join(sys.argv[1:]) or "Open example.com {where} and check that the page says Example Domain"
 
 
 def show(turn, actions, timing):
     print(f"turn {{turn + 1}}: {{', '.join(a.describe() for a in actions if a) or 'looking'}}")
 
 
-result = agent.run(task, desk, max_steps=40, on_step=show)
+task = " ".join(sys.argv[1:]) or {quote(EXAMPLE_TASK)}
+result = legato.run(
+    task,
+    {arguments},
+    max_steps=40,
+    on_step=show,
+)
 if result.answer:
-    print(result.answer)        # what it found or did, in the model's words
-print(result.report())          # done or failed, the steps, and where the time went{close_desk}
+    print(result.answer)
+print(result.report())
+if not result.done:
+    sys.exit(2 if result.status == "error" else 1)
 '''
 
 
-def missing(desktop: str, key_env: str) -> list[str]:
+def missing(desktop: str, key_env: str | None) -> list[str]:
     """What still has to happen before agent.py runs, each with its fix."""
     from legato import doctor
     out = []
@@ -123,7 +118,7 @@ def missing(desktop: str, key_env: str) -> list[str]:
         from legato.config import set_env
         out.append(f"set your model key: {set_env(key_env)}{where}")
     c = doctor.checks()
-    if desktop in ("local", "background"):
+    if desktop in ("local", "screen", "background"):
         s = c["sandboxes"]["local"]
         if desktop == "background" and not doctor._has("ApplicationServices"):
             out.append('install the Mac extras: pip install "legatolabs[local]"')
@@ -132,7 +127,7 @@ def missing(desktop: str, key_env: str) -> list[str]:
         for name, p in (s.get("permissions") or {}).items():
             if p["ok"] is False:
                 out.append(f"turn on {name.replace('_', ' ')}: {p['fix']}")
-    elif desktop == "docker" and not c["sandboxes"]["docker"]["ok"]:
+    elif (desktop == "docker" or desktop.startswith("docker:")) and not c["sandboxes"]["docker"]["ok"]:
         out.append(c["sandboxes"]["docker"]["fix"])
     return out
 
@@ -151,7 +146,7 @@ def _init(argv) -> int:
     ap.add_argument("--model")
     ap.add_argument("--base-url")
     ap.add_argument("--api-key-env", help="the environment variable holding the model key ('' for none)")
-    ap.add_argument("--desktop", choices=list(DESKTOPS))
+    ap.add_argument("--desktop", "--sandbox", help="screen (local), background, docker[:IMAGE], e2b, or a sandbox adapter")
     ap.add_argument("--app", help="with --desktop background: the app to work in (default: the app the task names, else Safari)")
     ap.add_argument("--out", default="agent.py")
     ap.add_argument("--force", action="store_true", help="overwrite --out if it exists")
@@ -197,12 +192,15 @@ def _init(argv) -> int:
 
     mac = sys.platform == "darwin"
     choices = [d for d in DESKTOPS if mac or d != "background"]
-    desktop = a.desktop or {"screen": "local"}.get(saved.desktop, saved.desktop) or ("background" if mac else "local")
-    if desktop not in DESKTOPS:
-        desktop = "local"
-    kept = not a.desktop and {"screen": "local"}.get(saved.desktop, saved.desktop) in choices   # legato setup's choice
-    if asking and not a.desktop and not kept:
-        desktop = _ask("Which desktop?", choices, desktop, lambda d: DESKTOPS[d])
+    chosen = a.desktop or saved.desktop
+    if asking and not chosen:
+        chosen = _ask("Which desktop?", choices, "background" if mac else "local", lambda d: DESKTOPS[d])
+    try:
+        desktop = config.desktop_spec(chosen or config.default_desktop())
+    except ValueError as e:
+        print(f"legato init: {e}", file=sys.stderr)
+        return 2
+    kept = not a.desktop and bool(saved.desktop)
     if desktop == "background" and not mac:
         print("legato: --desktop background is macOS only; use local or docker", file=sys.stderr)
         return 2
@@ -223,8 +221,14 @@ def _init(argv) -> int:
                   f"window to macOS Accessibility; if clicks do nothing, try --app Safari.")
 
     same = use_saved and (model, base_url) == (saved.model, saved.base_url)
-    out.write_text(agent_source(model, base_url, key_env, desktop, app, coords=saved.coords if same else "",
-                                native_tools=not (same and saved.tool_calls == "json")))
+    source = agent_source(model, base_url, key_env, desktop, app, coords=saved.coords if same else "",
+                          native_tools=not (same and saved.tool_calls == "json"))
+    try:
+        with out.open("w" if a.force else "x", encoding="utf-8") as generated:
+            generated.write(source)
+    except OSError as e:
+        print(f"legato init: could not write {out}: {e}", file=sys.stderr)
+        return 2
     print(f"\nWrote {out}: {model} at {base_url}, " + (f"working in {app}'s window" if app else f"desktop: {desktop}"))
     todo = missing(desktop, key_env)
     if todo:

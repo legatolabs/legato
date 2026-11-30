@@ -35,7 +35,7 @@ def desktop(width, height):
 
 `legato run "..." --sandbox my_desktop.py:desktop` or `legato mcp --sandbox my_desktop.py:desktop`. A plain function
 works as the handle too: Legato calls it if it has none of those methods. `legato setup --desktop my_desktop.py:desktop`
-makes it the default for `legato run`, `legato mcp` and `legato.run()`; each task gets a fresh one.
+makes it the default for `legato run`, `legato mcp` and `legato.run()`. Over MCP, you can reuse an open desktop by ID, including a sandbox returned by a completed delegated task. Close it after retrieving your files. [Retrieve a sandbox export](mcp.md#retrieve-a-sandbox-export).
 
 ## This computer
 
@@ -43,6 +43,9 @@ makes it the default for `legato run`, `legato mcp` and `legato.run()`; each tas
 with a model on your own GPU ([models](models.md#on-your-own-gpu)) and nothing leaves your machine.
 
 - **It is your real mouse and keyboard.** Use a spare account or a VM for anything you would not hand to a person.
+- While a task runs on a Mac or Windows desktop, Legato asks the OS to keep the computer and display awake.
+  This includes Mac background tasks. The request ends when the run ends. Manual sleep, screen locks and
+  administrator policies still apply. Set `LEGATO_KEEP_AWAKE=off` to use the usual idle timers during runs.
 - **Stop it** by moving the mouse into a corner of the screen, or on macOS by holding Escape. It is checked before
   each action (not during a model call), and the run ends with `result.stopped` set.
 - **It asks first** before an action on a short list (`legato/safety.py`), in the terminal, and a no is reported to
@@ -99,7 +102,9 @@ agent.run("Sign up with the name Ada Lovelace", env)
 ```
 
 - **What the agent sees** is that window only, captured even when other windows cover it. Coordinates are points in
-  the window.
+  the window. Safari can expose a page through Accessibility while its background screenshot still shows the
+  Start Page or omits page content. Use `env.read()` or the MCP tool `desktop_read` for accessible text and controls.
+  Use `legato run --screen` with Safari in front when a task depends on the rendered pixels.
 - **Typing and keys** are posted to that app's process, not to the system. A shortcut that is a menu item (Cmd+S) presses
   the menu item, since an app in the back never sees its menus' keys; Cmd+A in a field selects its text.
 - **Clicks go through Accessibility,** because a mouse click posted to an app in the back lands nowhere. The element at
@@ -171,3 +176,18 @@ never longer than the 2 s sleep it replaces.
 On a Linux host with KVM, Legato drives OSWorld's VMs for our benchmarks: it replaces their fixed waits with a ready
 signal and adds a fast reset that keeps the VM up and restores the task state. RL rollouts on them at scale are part
 of Legato Cloud, in beta ([rl.md](rl.md)).
+
+Use `--desktop` or `--sandbox` with the same desktop name in `legato setup`, `legato init`,
+`legato run` and `legato mcp`. For example, `legato mcp --desktop docker` uses a Docker desktop.
+For the machine running MCP, choose `--screen`. Choose one desktop per server invocation.
+
+The Linux screen desktop uses X11. A process started over SSH, in CI or in a service
+needs access to an X display for screen input. On a headless host, select Docker or a
+custom sandbox explicitly. A pure Wayland session has no X11 display to attach to.
+
+## A persistent macOS VM (experimental)
+
+Use `legato mcp --mac-vm legato-guest` with the SSH alias of a running local Apple silicon macOS guest.
+The guest handles foreground input across its apps while the host's keyboard and pointer remain available.
+Run one server per guest to give two agents a Mac each. The guest needs Legato installed and its own graphical
+login. See the [VM setup and isolation tests](guides/mac-vm.md).

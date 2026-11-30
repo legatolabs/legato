@@ -79,7 +79,8 @@ final class AppController: NSObject {
         }
         monitor.install()
         hotkey.onPress = { [weak self] in self?.toggleCommandBar() }
-        hotkey.register()
+        let hotkeyStatus = hotkey.register()
+        if hotkeyStatus != noErr { NSLog("Legato: global shortcut unavailable (%d). Use New Task in the menu.", hotkeyStatus) }
 
         engine.onMessage = { [weak self] msg in self?.handle(msg) }
         engine.onExit = { [weak self] why in self?.engineExited(why) }
@@ -132,6 +133,9 @@ final class AppController: NSObject {
             menu.addItem(n)
         }
         menu.addItem(.separator())
+        if Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt") != nil {
+            menu.addItem(item("Acknowledgements…", #selector(menuNotices)))
+        }
         menu.addItem(item("History…", #selector(menuHistory)))
         menu.addItem(item("Settings…", #selector(menuSettings), key: ","))
         let missing = Permission.missing
@@ -160,6 +164,9 @@ final class AppController: NSObject {
     @objc private func menuPause() { pause(what: "paused the run") }
     @objc private func menuResume() { resume() }
     @objc private func menuStop() { stop() }
+    @objc private func menuNotices() {
+        if let url = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt") { NSWorkspace.shared.open(url) }
+    }
     @objc private func menuHistory() { showHistory(select: nil) }
     @objc private func menuSettings() { showSettings() }
     @objc private func menuOnboarding() { showOnboarding() }
@@ -332,6 +339,8 @@ final class AppController: NSObject {
         model.phase = .confirming
         model.question = question
         hud.show()
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: question, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         NSSound(named: "Tink")?.play()
         refreshMenu()
     }
@@ -356,12 +365,14 @@ final class AppController: NSObject {
     private func event(_ m: [String: Any]) {
         let name = m["event"] as? String ?? ""
         if name == "test_result" {
+            guard let id = m["test_id"] as? String, id == test.requestID else { return }
+            test.requestID = nil
             test.running = false
             test.ok = m["ok"] as? Bool ?? false
             if test.ok {
                 let sees = m["sees_images"] as? Bool ?? false
                 test.result = String(format: "Answered in %.1f s", m["seconds"] as? Double ?? 0)
-                    + (sees ? " and reads images." : ". It may not read images (it said “\(m["reply"] as? String ?? "")”).")
+                    + (sees ? " and reads images." : ". The image check was inconclusive.")
             } else {
                 test.result = m["error"] as? String ?? "failed"
             }
@@ -450,6 +461,7 @@ final class AppController: NSObject {
         switch method {
         case "capture":
             let kind = m["kind"] as? String ?? "png"
+            if model.stopping { engine.reply(id, ["stop": "stopped from the Legato app"]); return }
             let s = m["size"] as? [Double] ?? []
             let size = s.count == 2 ? CGSize(width: s[0], height: s[1]) : MainDisplay.frame.size
             let front = (m["scope"] as? String) == "app" ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
@@ -482,6 +494,12 @@ final class AppController: NSObject {
                 let ok = await AppFocus.bring(name: name, bundle: bundle, url: url)
                 self.engine.reply(id, ["ok": ok, "front": NSWorkspace.shared.frontmostApplication?.localizedName ?? ""])
             }
+        case "auth_handoff":
+            guard model.active, !model.stopping else {
+                engine.reply(id, ["stop": "stopped from the Legato app"])
+                return
+            }
+            authenticationHandoff(id)
         case "will_act":
             willAct(id, m)
         case "confirm":
@@ -513,6 +531,19 @@ final class AppController: NSObject {
         default:
             engine.reply(id, ["error": "unknown request \(method)"])
         }
+    }
+
+    /// Hold the engine's request until Resume or Stop. The engine can do no work on this run while it waits.
+    private func authenticationHandoff(_ id: Int) {
+        heldWillAct = id
+        pausedSincePlan = true
+        pausedWhyNote = "The person returned control after an authentication handoff."
+        model.phase = .paused
+        model.pausedWhy = "Finish signing in or verifying in the app, then choose Resume."
+        monitor.endActing()
+        ghost.hide()
+        hud.show()
+        refreshMenu()
     }
 
     private static let clicks: Set<String> = ["click", "double_click", "triple_click", "right_click"]
@@ -637,15 +668,18 @@ final class AppController: NSObject {
     }
 
     private func runTest() {
+        test.reset()
         if !engine.running { try? engine.start() }
         guard engine.running else {
             test.ok = false
             test.result = "The engine isn’t running: set Engine Python under Advanced."
             return
         }
+        let id = UUID().uuidString
+        test.requestID = id
         test.running = true
         test.result = nil
-        engine.send(["type": "test", "model": settings.model, "base_url": settings.baseURL, "api_key": settings.apiKey])
+        engine.send(["type": "test", "test_id": id, "model": settings.model, "base_url": settings.baseURL, "api_key": settings.apiKey])
     }
 
     func showHistory(select: String?) {
@@ -706,7 +740,7 @@ final class AppController: NSObject {
         let path = Bundle.main.bundlePath
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "sleep 1; open \"\(path)\""]
+        p.arguments = ["-c", #"sleep 1 && exec /usr/bin/open "$1""#, "legato-relaunch", path]
         try? p.run()
         NSApp.terminate(nil)
     }

@@ -96,8 +96,10 @@ struct SettingsView: View {
                 Toggle("Ask before clicking Send, Delete, Pay and the like", isOn: $settings.guardClicks)
                 Toggle("Let the agent run commands and AppleScript (asks before anything it can’t undo)", isOn: $settings.allowShell)
                 Toggle("Show the agent’s cursor", isOn: $settings.ghostCursor)
-                Toggle("Open with a tap on Fn (⌥⇧Space always works)", isOn: $settings.fnKey)
-                Toggle("Hold Fn to say the task, let go to run it (speech stays on this Mac)", isOn: $settings.holdToTalk)
+                Toggle("Open with a tap on Fn (you can also use New Task in the menu)", isOn: $settings.fnKey)
+                Toggle("Hold Fn to say the task, let go to run it", isOn: $settings.holdToTalk)
+                Text("Speech recognition uses this Mac when available. Otherwise Apple processes the audio.")
+                    .font(.caption)
                 Toggle("Start a task done before with the steps that finished it then", isOn: $settings.repeats)
             }
             Section("Advanced") {
@@ -116,5 +118,9 @@ struct SettingsView: View {
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { key = settings.apiKey }
+        .onChange(of: settings.providerID) { _, _ in test.reset() }
+        .onChange(of: settings.model) { _, _ in test.reset() }
+        .onChange(of: settings.baseURL) { _, _ in test.reset() }
+        .onChange(of: key) { _, _ in test.reset() }
     }
 }

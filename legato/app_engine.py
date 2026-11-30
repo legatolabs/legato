@@ -15,7 +15,7 @@ App to engine:
 Engine to app:
     {"type": "ready", "version", "pid", "screen": [w, h]}
     {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "finished" | "test_result", ...}
-    {"type": "request", "id", "method": "capture" | "will_act" | "confirm", ...}   the engine waits for the reply
+    {"type": "request", "id", "method": "capture" | "will_act" | "confirm" | "auth_handoff", ...}   the engine waits for the reply
     {"type": "notify", "method": "acted"}             the action's input events have all been posted
 
 `max_cost_usd` (0 or missing: no cap) ends the run with status "cost_cap" once the model calls' reported cost reaches
@@ -37,6 +37,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Callable
 
@@ -44,6 +45,7 @@ from legato import safety
 from legato.actions import Action
 from legato import plan as plans
 from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
+from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
 from legato.tools import Tool, ToolCall, applescript, clip, local_shell
@@ -58,7 +60,7 @@ REPEAT_NOTE = ("\n\nYou did this same task on this Mac before; these steps finis
                "plan in this reply (each labelled click is found again before it runs); if not, plan from what the screen "
                "shows now.")
 REPEAT_MAX_STEPS = 12          # a routine longer than this is not a repeat worth suggesting
-_NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail)$|^bash\(\{"command": "(echo|sleep|true)\b')
+_NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail|authentication handoff)$|^bash\(\{"command": "(echo|sleep|true)\b')
 
 
 def _task_key(task: str) -> str:
@@ -126,7 +128,9 @@ _INLINE = re.compile(r"(?:^|[\s;&|(`'\"])(?:python3?|perl|ruby|node|php)\s+(?:-\
 _INLINE_RISK = re.compile(r"remove|unlink|rmtree|rmdir|truncate|subprocess|\bsystem\s*\(|popen|\bexec|\beval|spawn|"
                           r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.", re.I)
 # the environment's secrets, which a command's output would carry to the model's provider
-_SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:printenv|export\s+-p|set)\s*(?:$|[;&|)`'\"]|\s\w)|(?:^|[\s;&|(])env\s*(?:$|[;&|)])"
+# bare `set` prints the environment; `set x to ...` is AppleScript's everyday assignment (and `set -e` a shell option)
+_SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:(?:printenv|export\s+-p)\s*(?:$|[;&|)`'\"]|\s\w)|set\s*(?:$|[;&|)`]))"
+                         r"|(?:^|[\s;&|(])env\s*(?:$|[;&|)])"
                          r"|\$\{?\w*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\w*\}?", re.I)
 _EXECUTABLE = re.compile(r"\.(?:command|sh|tool|pkg|mpkg|workflow|terminal|scpt|scptd)$|\.app/?$", re.I)
 _SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "$(", "`"}
@@ -318,7 +322,7 @@ def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) 
                     "first), or do this on the screen.")
         why = command_risk(cmd)
         if why and not ask(f"run this command, which {why}: {cmd}"):
-            return "not run: the person said no to this command. Do it on the screen, or another way."
+            return "not run: the person said no to this command. Respect that decision across tools. Continue only with independent steps, or call fail."
         out = local_shell(cmd, timeout_s)
         target = opened_app(cmd) if focus is not None and out.rstrip().endswith("[exit 0]") else None
         if target:
@@ -332,42 +336,42 @@ def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) 
                 handler)
 
 
-# Where a script has worked for Qwen3.8-27B (164 scripts): creating or changing
-# named items in Calendar and Reminders (calendar-week 6 of 8 passed scripted, 2 of 10 on the screen), named notes,
-# Finder's Trash and System Events settings. Contacts failed first try in 13 of 16 episodes (`phone numbers` for
-# `phones`), and on a real Mac the app's runs spent their time reading through Notes and every Messages chat to work
-# out what a vague request ("my favorite song", "text my partner") meant: those are for the screen.
+# AppleScript is for any app with a scripting dictionary. Until 28 Nov it was limited to Calendar, Reminders, Notes,
+# Finder and System Events, where scripts had worked for Qwen3.8-27B (164 scripts; calendar-week 6 of 8 scripted
+# against 2 of 10 on the screen). The limit is replaced by guards that hold for any app: a script that sends,
+# deletes, quits, spends or types for you waits for a yes (command_risk), a script that reads through every item of
+# the person's data is refused (_TROLL: on a real Mac, runs read every Messages chat to work out "text my partner"),
+# and after two failed scripts for one app the tool refuses that app, so the model uses the screen (Contacts failed
+# first try in 13 of 16 episodes). SCRIPT_APPS is kept for callers that want the old limit: applescript_tool(apps=...).
 SCRIPT_APPS = ("Calendar", "Reminders", "Notes", "Finder", "System Events")
 # reading every item of the person's data, with no `whose` to name one: searching, not doing
 _TROLL = re.compile(r"\bevery\s+(?:notes?|chats?|messages?|persons?|people|accounts?|buddy|buddies|participants?)\b"
                     r"(?![^\n]*\bwhose\b)", re.I)
 APPLESCRIPT_APP_HINT = (
     "Run AppleScript, compiled against the app's dictionary before it runs, for one step that creates or changes "
-    "something the task names: in Calendar (a calendar, events), Reminders (a list, reminders, completing them), Notes "
-    "(make, add to or delete a named note), Finder (move a known file to the Trash) or System Events (a setting such as "
-    "dark mode). One script for the whole step, with `check`: a read-only script that reads back that item. Build "
-    "dates from parts (set year, month, day and hours of (current date)); a Reminders list is a `list`, an item takes "
-    "`name:`. Not for other apps (Messages, Contacts, Mail, Spotify: use the screen or the shell), not to search or "
-    "list the person's notes, chats, contacts or events to work out what the task means (look at the screen: pinned "
-    "and recent chats, recently played), and not for what one or two clicks on the screen would do. On an error you "
-    "get the app's real terms; after two failed scripts for an app, use the screen for it.")
+    "something the task names, in any app with a scripting dictionary (for example Calendar, Reminders, Notes, Finder, "
+    "System Events, Numbers, Keynote, Excel or PowerPoint). One script for the whole step, with `check`: a read-only "
+    "script that reads back what changed. Build dates from parts (set year, month, day and hours of (current date)). "
+    "Not to search or list the person's notes, chats, contacts or events to work out what the task means (look at the "
+    "screen), and not for what one or two clicks on the screen would do. A script that sends, deletes, quits an app, "
+    "spends money or types for you waits for the person's yes. On an error you get the app's real terms; after two "
+    "failed scripts for an app, use the screen for it.")
 
 
 def _app_plan_system() -> str:
-    """The plans prompt (legato/plan.py) with the app's limits on AppleScript (SCRIPT_APPS)."""
+    """The plans prompt (legato/plan.py) with the app's guards on AppleScript (see APPLESCRIPT_APP_HINT)."""
     s = plans.PLAN_SYSTEM
     i, j = s.index("- applescript (script; check):"), s.index("- wait_for (text;")
     return s[:i] + (
-        "- applescript (script; check): one script that creates or changes something the task names in Calendar (a "
-        "calendar, events), Reminders (a list, reminders, completing them), Notes (a named note), Finder (a known file "
-        "to the Trash) or System Events (a setting such as dark mode). Not other apps (Messages, Contacts, Mail, "
-        "Spotify: use the screen or shell), and never to search or list the person's notes, chats or contacts to work "
-        "out what the task means: look at the screen (pinned and recent chats, recently played). The script is "
-        "compiled against the app's dictionary first; an error comes back with the app's real terms. check is a "
-        "read-only script that reads back what you changed. Build dates from parts (set year, month, day, hours of "
-        "(current date)).\n- quit_apps (keep; apps): quits apps: keep is a list of apps to leave open, apps the apps to "
-        "quit (leave it out for every app but keep). The person is asked once; an app with unsaved changes asks them "
-        "too. Use it to quit or close apps, never applescript, cmd+q or killall.\n") + s[j:].replace(
+        "- applescript (script; check): one script that creates or changes something the task names, in any app "
+        "with a scripting dictionary. Never to search or list the person's notes, chats or contacts to work out what "
+        "the task means: look at the screen. A script that sends, deletes or types for you waits for the "
+        "person's yes. The script is compiled against the app's dictionary first; an error comes back with the "
+        "app's real terms, and after two failed scripts for an app, use the screen for it. check is a read-only "
+        "script that reads back what you changed. Build dates from parts (set year, month, day, hours of (current "
+        "date)).\n- quit_apps (keep; apps): quits apps: keep is a list of apps to leave open, apps the apps to "
+        "quit (leave it out for every app but keep). The person is asked once; an app with unsaved changes asks "
+        "them too. Use it to quit or close apps, never applescript, cmd+q or killall.\n") + s[j:].replace(
         "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen.",
         "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen. Only words can be "
         "read: an icon (play, pause, a heart) cannot be waited for; wait for a word that appears instead.", 1)
@@ -388,24 +392,28 @@ def _unescape(script: str) -> str:
     return script
 
 
-def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple = SCRIPT_APPS, quits: bool = False) -> Tool:
+def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple | None = None,
+                     quits: bool = False) -> Tool:
     """The checked `applescript` tool (legato.tools.applescript: compiled first, the app's dictionary with any error, a
     read-back, two failures per app then the screen) behind the same guard as the shell: a script that deletes,
     sends, quits an app or presses keys in other apps waits for the person's yes (command_risk reads it as osascript).
-    Only for `apps`, and not for reading through the person's data (see SCRIPT_APPS). Measured:
-    app-data tasks 164 -> 89 s, passes held. quits: there is a quit_apps tool, so a script that quits is sent there
-    (a quit waits on a save panel until the timeout)."""
+    Any scriptable app, unless `apps` names the only ones allowed (SCRIPT_APPS was the old limit); never for reading
+    through the person's data. Measured with the old limit: app-data tasks 164 -> 89 s, passes held. quits: there
+    is a quit_apps tool, so a script that quits is sent there (a quit waits on a save panel until the timeout)."""
     inner = applescript(timeout_s=timeout_s)
-    allowed = {a.lower() for a in apps}
+    allowed = {a.lower() for a in apps} if apps is not None else None
 
     def handler(args: dict) -> str:
-        script = args.get("script")
-        if isinstance(script, str) and script.strip():
+        args = dict(args)
+        for field in ("script", "check"):
+            script = args.get(field)
+            if not isinstance(script, str) or not script.strip():
+                continue
             script = _unescape(script)
-            args = {**args, "script": script}
-            other = [a for a in _script_apps(script) if a.lower() not in allowed]
+            args[field] = script
+            other = [a for a in _script_apps(script) if a.lower() not in allowed] if allowed is not None else []
             if other:
-                return (f"not run: AppleScript here is only for {', '.join(apps)}. Do this in {other[0]} on the "
+                return (f"not run: AppleScript here is only for {', '.join(apps or ())}. Do this in {other[0]} on the "
                         "screen, or with the shell (open -a, an app's link).")
             if quits and _SCRIPT_QUIT.search(script):
                 return ("not run: quit apps with the quit_apps tool. It asks the person once and never waits on a "
@@ -414,8 +422,10 @@ def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple = SCRIPT_APPS, qu
                 return ("not run: this script reads through every item of the person's data. Scripts here only "
                         "create or change an item the task names. To find something, look at the screen.")
             why = command_risk(f"osascript -e {shlex.quote(script)}")
+            if why and field == "check":
+                return f"not run: the read-back check {why}. Use a read-only check."
             if why and not ask(f"run this AppleScript, which {why}: {script}"):
-                return "not run: the person said no to this script. Do it on the screen, or another way."
+                return "not run: the person said no to this script. Respect that decision across tools. Continue only with independent steps, or call fail."
         return inner.handler(args)
     return Tool(inner.name, APPLESCRIPT_APP_HINT, inner.parameters, handler)
 
@@ -547,6 +557,10 @@ class StopNow(Exception):
     """The person stopped the run while the model was still thinking."""
 
 
+class _StoppedAfterInput(safety.Stopped):
+    """The app stopped the observation after this action's input was posted."""
+
+
 class Link:
     """JSON lines on the original stdout; anything else the process prints goes to stderr."""
 
@@ -555,8 +569,10 @@ class Link:
         self.inp = inp or sys.stdin
         self.lock = threading.Lock()
         self.pending: dict[int, tuple[threading.Event, dict]] = {}
+        self._png_requests: set[int] = set()
         self.next_id = 0
         self.closed = False
+        self.stopping = False
 
     def send(self, msg: dict) -> None:
         with self.lock:
@@ -568,31 +584,51 @@ class Link:
 
     def request(self, method: str, **params) -> dict:
         """Ask the app and wait for its answer. When the app has gone, every question is answered with a stop."""
-        if self.closed:
-            return {"stop": "the Legato app closed"}
         done, box = threading.Event(), {}
         with self.lock:
+            if self.closed:
+                return {"stop": "the Legato app closed"}
+            if self.stopping:
+                return {"stop": "stopped from the Legato app"}
             self.next_id += 1
             rid = self.next_id
             self.pending[rid] = (done, box)
+            if method == "capture" and params.get("kind") == "png":
+                self._png_requests.add(rid)
         self.send({"type": "request", "id": rid, "method": method, **params})
         done.wait()
         return box
 
     def reply(self, msg: dict) -> None:
+        rid = msg.get("id")
         with self.lock:
-            slot = self.pending.pop(msg.get("id"), None)
+            slot = self.pending.pop(rid, None)
+            expects_png = rid in self._png_requests
+            self._png_requests.discard(rid)
         if slot:
             slot[1].update(msg)
             slot[0].set()
+        elif expects_png and isinstance(msg.get("path"), str):
+            # Stop already woke the caller. The engine still owns this temporary file.
+            try:
+                Path(msg["path"]).unlink(missing_ok=True)
+            except OSError as e:
+                print(f"legato app-engine: couldn't remove temporary screenshot: {e}", file=sys.stderr)
 
-    def close(self) -> None:
-        self.closed = True
+    def _release(self, why: str) -> None:
         with self.lock:
             slots, self.pending = list(self.pending.values()), {}
         for done, box in slots:
-            box["stop"] = "the Legato app closed"
+            box["stop"] = why
             done.set()
+
+    def stop(self) -> None:
+        self.stopping = True
+        self._release("stopped from the Legato app")
+
+    def close(self) -> None:
+        self.closed = True
+        self._release("the Legato app closed")
 
 
 class _NoGrab:
@@ -627,8 +663,10 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
         def _capture(self, kind: str) -> dict:
             scope = self.wait_scope if kind == "digest" else "screen"      # the model always sees the whole screen
             r = link.request("capture", kind=kind, size=list(self.size), scope=scope)
-            if r.get("error") or r.get("stop"):
-                raise RuntimeError(f"screenshot failed: {r.get('error') or r.get('stop')}")
+            if r.get("stop"):
+                raise safety.Stopped(r["stop"])
+            if r.get("error"):
+                raise RuntimeError(f"screenshot failed: {r['error']}")
             return r
 
         def _digest(self):
@@ -694,11 +732,20 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
                 raise safety.Denied(r["deny"])
             if r.get("replan"):
                 raise Replan(r["replan"])
-            return super().act(action)
+            self._input_posted = False
+            try:
+                return super().act(action)
+            except safety.Stopped as e:
+                if self._input_posted:
+                    raise _StoppedAfterInput(str(e)) from e
+                raise
 
         def _exec(self, a: Action) -> None:
             try:
+                if run.stopping:
+                    raise safety.Stopped("stopped from the Legato app")
                 super()._exec(a)
+                self._input_posted = True
             finally:
                 link.send({"type": "notify", "method": "acted"})
 
@@ -761,6 +808,14 @@ class Run:
             raise box["e"]
         return box["r"]
 
+    def _auth_handoff(self) -> bool:
+        if self.stopping:
+            raise StopNow()
+        reply = self.link.request("auth_handoff")
+        if self.stopping or reply.get("stop"):
+            raise safety.Stopped(reply.get("stop") or "stopped from the Legato app")
+        return bool(reply.get("replan"))   # emitted by the HUD only when the person presses Resume
+
     # -------------------------------------------------- the loop
     def __call__(self) -> dict:
         m, link = self.msg, self.link
@@ -786,8 +841,10 @@ class Run:
             self.record["follow_up"] = (fu.get("task") or "")[:300]
         link.event("run_started", id=self.id, task=task, dir=str(self.dir),
                    routine={"from": routine["id"], "steps": len(routine["steps"]), "wall_s": routine.get("wall_s")} if routine else None)
+        activity = ExitStack()
         try:
             env = self.env_factory(self)
+            activity.enter_context(awake_for_run(env))
             req = getattr(env, "_request", None)
             tools = ([shell_tool(env._confirm, focus=getattr(env, "_focus", None)),
                       applescript_tool(env._confirm, quits=req is not None)] if m.get("shell") else [])
@@ -797,6 +854,7 @@ class Run:
             use_plans = m.get("plan", True) is not False      # one call carries several steps
             h = self.harness or Harness(model=m["model"], base_url=m["base_url"], api_key=m.get("api_key") or "",
                                         image_max=image_max, tools=tools, plan=use_plans,
+                                        on_auth_handoff=self._auth_handoff if use_plans else None,
                                         system=_app_plan_system() if use_plans else None,
                                         end_fix=m.get("end_fix", True) is not False,
                                         image_format=m.get("image_format") or "jpeg")
@@ -820,7 +878,7 @@ class Run:
                 for k in ("prompt", "completion", "cached"):
                     self.record["usage"][k] += u.get(k) or 0
                 self.record["usage"]["cost_usd"] += u.get("cost") or 0.0
-                text = (plan.rec.get("content") or "").strip()
+                text = "Authentication handoff" if plan.handoff else (plan.rec.get("content") or "").strip()
                 link.event("plan", id=self.id, turn=turn + 1, text=text[:600], model_s=round(plan.rec.get("s", 0.0), 2),
                            actions=[a.describe() if a else "screenshot" for a in plan.actions], done=plan.done,
                            failed=plan.failed, usage=self.record["usage"])
@@ -831,6 +889,8 @@ class Run:
                         pngs, results = h._run_plan(plan, env, seen, timing)
                     except safety.Stopped as e:
                         stopped = str(e)
+                        if isinstance(e, _StoppedAfterInput):
+                            timing["plan_ran"] = timing.get("plan_ran", 0) + 1
                     except safety.Denied as e:
                         note = DENIED_NOTE.format(what=e)
                         ran.append(f"not allowed: {e}")
@@ -842,7 +902,9 @@ class Run:
                         obs = env.observe()
                         pngs = [obs.screenshot]
                     ran = [a.describe() for a in plan.actions[: int(timing.get("plan_ran", 0))]] + ran
-                    if plan.done or plan.failed:
+                    if timing.get("auth_handoff"):
+                        ran.append("authentication handoff")
+                    if not stopped and (plan.done or plan.failed):
                         ran.append("done" if plan.done else "fail")
                 for a in ([] if plan_mode else plan.actions):
                     if isinstance(a, ToolCall):
@@ -860,6 +922,8 @@ class Run:
                         obs = env.observe() if a is None else env.act(a)
                     except safety.Stopped as e:
                         stopped = str(e)
+                        if isinstance(e, _StoppedAfterInput):
+                            ran.append(a.describe())
                         break
                     except safety.Denied as e:
                         note = DENIED_NOTE.format(what=e)
@@ -887,7 +951,7 @@ class Run:
                 if getattr(h, "end_fix", False) and not stopped and not note:
                     # "The task is complete." with no action: a note asks for done; said twice, the task is done
                     silent = not plan.rec.get("tool_calls") and not plans._objects(text)
-                    if silent and not plan.actions and not plan.done and not plan.failed and \
+                    if silent and not plan.handoff and not plan.actions and not plan.done and not plan.failed and \
                             not getattr(plan, "cut_off", False):
                         idle += 1
                         if idle >= 2:
@@ -897,7 +961,8 @@ class Run:
                             results = list(results or []) + [END_NOTE]
                     else:
                         idle = 0
-                shot = self._shot(pngs[-1], turn + 1) if pngs else None
+                # A completion-only turn uses the frame the model saw for this decision.
+                shot = self._shot(pngs[-1] if pngs else seen, turn + 1)
                 self.record["turns"].append({"turn": turn + 1, "text": text[:2000], "actions": ran, "shot": shot,
                                              "timing": {k: (round(v, 2) if isinstance(v, float) else v)
                                                         for k, v in timing.items()}})
@@ -927,6 +992,8 @@ class Run:
         except Exception as e:  # noqa: BLE001 - the app shows it; the engine keeps serving
             status, error = "error", f"{type(e).__name__}: {e}"[:500]
             traceback.print_exc(file=sys.stderr)
+        finally:
+            activity.close()
         self.record.update(status=status, message=message[:2000], error=error, ended=time.time(),
                            wall_s=round(time.monotonic() - t0, 1), steps=len(self.record["turns"]))
         try:
@@ -955,10 +1022,10 @@ def test_connection(msg: dict) -> dict:
         img = "data:image/png;base64," + base64.b64encode(_test_png()).decode()
         rec = client.chat([{"role": "user", "content": [
             {"type": "text", "text": "What colour is this image? Answer with one word."},
-            {"type": "image_url", "image_url": {"url": img}}]}], max_tokens=20, temperature=0.0)
+            {"type": "image_url", "image_url": {"url": img}}]}], max_tokens=128, temperature=0.0)
         reply = (rec.get("content") or "").strip()
         return {"ok": True, "reply": reply[:80], "seconds": round(rec.get("s", 0.0), 2),
-                "sees_images": "red" in reply.lower()}
+                "sees_images": reply.casefold().strip(" .!\"'") == "red"}
     except (PolicyError, KeyError, ValueError) as e:
         return {"ok": False, "error": str(e)[:300]}
 
@@ -978,14 +1045,16 @@ class Engine:
                 self.link.event("finished", id=msg.get("id"), status="error", error="a task is already running",
                                 steps=0, wall_s=0, usage={}, message="")
                 return
+            self.link.stopping = False
             self.run = Run(self.link, msg, self.env_factory)
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         elif t == "stop":
             if self.run:
                 self.run.stopping = True
+                self.link.stop()           # release a handoff even if the client only sent the stop command
         elif t == "test":
-            threading.Thread(target=lambda: self.link.event("test_result", **test_connection(msg)), daemon=True).start()
+            threading.Thread(target=lambda: self.link.event("test_result", test_id=msg.get("test_id"), **test_connection(msg)), daemon=True).start()
 
     def serve(self) -> int:
         size = None

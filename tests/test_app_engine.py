@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import threading
+from queue import Queue
 
 import pytest
 from PIL import Image
@@ -17,7 +19,7 @@ from legato import safety
 from legato.actions import Action
 from legato.app_engine import Engine, Link, Replan, Run, app_env
 from legato.env import Env
-from legato.harness import Plan
+from legato.harness import Harness, Plan
 
 
 def png(color=(0, 0, 0), size=(40, 30)) -> bytes:
@@ -105,6 +107,7 @@ def test_the_answer_is_the_done_steps_words_not_the_json_written_after_them(tmp_
     r = Run(link, {"id": "r1", "task": "make it bold", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
             env_factory=lambda run: ScriptEnv(), harness=Wordy(["done"]))
     rec = r()
+    assert (tmp_path / "r1" / rec["turns"][-1]["shot"]).is_file()
     assert rec["status"] == "done" and rec["message"] == "The text is bold."
 
 
@@ -158,6 +161,62 @@ def test_replan_drops_the_rest_of_the_turn_and_tells_the_model(tmp_path):
     assert seen == [1, 2] and rec["status"] == "done"
     assert "You took over the mouse." in h.fed[0]
     assert rec["turns"][0]["actions"] == ["click (1, 1)", "paused before: click (2, 2)"]
+
+
+@pytest.mark.parametrize("reply,expected", [({"replan": "The person resumed."}, "done"),
+                                            ({"stop": "The person stopped."}, "stopped"),
+                                            ({"error": "unknown request"}, "stopped")])
+def test_auth_handoff_waits_without_acting_or_observing_and_replans(server, tmp_path, reply, expected):
+    env_actions, frames = [], []
+    waiting, release = threading.Event(), threading.Event()
+
+    def respond(method, params):
+        assert method == "auth_handoff" and not params
+        waiting.set()
+        assert release.wait(5)
+        return reply
+
+    def capture():
+        frames.append(len(frames))
+        return png((0, 255, 0) if release.is_set() else (255, 0, 0))
+
+    mixed = [{"action": "key", "keys": "Tab"}, {"action": "auth_handoff"},
+             {"action": "type", "text": "stale"}, {"action": "done"}]
+    server["script"] = [{"tool_calls": [{"type": "function", "function": {
+        "name": "plan", "arguments": json.dumps({"steps": mixed})}}]}, {"content": '{"action": "done"}'}]
+    run = Run(FakeLink(respond), {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
+              env_factory=lambda run: Env(capture, execute=env_actions.append, fixed_wait_s=0))
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        assert waiting.wait(5)
+        assert len(frames) == 2 and len(server["bodies"]) == 1
+        assert [a.type for a in env_actions] == ["key"]
+        schema = server["bodies"][0]["tools"][0]["function"]["parameters"]
+        assert "auth_handoff" in schema["properties"]["steps"]["items"]["properties"]["action"]["enum"]
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive() and run.record["status"] == expected
+    assert [a.type for a in env_actions] == ["key"]
+    assert run.record["turns"][0]["actions"] == [env_actions[0].describe(), "authentication handoff"]
+    if expected == "done":
+        assert len(frames) == 3 and len(server["bodies"]) == 2
+        turns = server["bodies"][1]["messages"]
+        assert "person returned control" in str(turns[-1])
+        assert turns[-1]["content"][-1]["image_url"] != turns[1]["content"][-1]["image_url"]
+    else:
+        assert len(frames) == 2 and len(server["bodies"]) == 1
+
+
+def test_text_handoff_after_a_silent_turn_still_rechecks_the_new_screen(server, tmp_path):
+    server["script"] = [{"content": "Checking."}, {"content": '{"action":"auth_handoff"}'},
+                        {"content": '{"action":"fail","text":"Verification was cancelled"}'}]
+    link = FakeLink(lambda method, params: {"replan": "The person resumed."})
+    rec = Run(link, {"model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)},
+              env_factory=lambda run: ScriptEnv())()
+    assert rec["status"] == "failed" and len(server["bodies"]) == 3
+    assert rec["turns"][1]["actions"] == ["authentication handoff"]
 
 
 def test_a_denied_action_is_reported_and_the_run_goes_on(tmp_path):
@@ -271,6 +330,68 @@ def test_risky_keys_are_asked_in_the_app(tmp_path):
     assert any(m.get("method") == "confirm" and "quits" in m["question"] for m in link.sent)
 
 
+@pytest.mark.parametrize("plan_mode", [False, True])
+@pytest.mark.parametrize("stop_at", ["will_act", "digest", "png"])
+def test_stop_records_only_delivered_input_and_discards_late_captures(tmp_path, monkeypatch, plan_mode, stop_at):
+    class Turn(FakeHarness):
+        _run_plan = Harness._run_plan
+
+        def decide(self, ep):
+            plan = super().decide(ep)
+            plan.done = True
+            return plan
+
+    keys = ["Tab", "Right", "Left"]
+    harness = Turn([[Action("key", keys=k) for k in keys]])
+    harness.plan_mode = plan_mode
+    monkeypatch.setattr("legato.app_engine.plans.warm_up", lambda frame: None)
+    gui, link, requests = FakeGui(), Link(out=io.StringIO()), Queue()
+    monkeypatch.setattr(link, "send", lambda msg: requests.put(msg) if msg["type"] == "request" else None)
+
+    run = Run(link, {"runs_dir": str(tmp_path)}, env_factory=lambda run: app_env(link, run, gui=gui), harness=harness)
+    thread = threading.Thread(target=run)
+    thread.start()
+    shot = tmp_path / "capture.png"
+    try:
+        while True:
+            req = requests.get(timeout=3)
+            if req["method"] == "will_act":
+                if len(gui.calls) == 1 and stop_at == "will_act":
+                    break
+                link.reply({"id": req["id"], "go": True})
+            else:
+                assert req["method"] == "capture"
+                if len(gui.calls) == 2 and req["kind"] == stop_at:
+                    break
+                if req["kind"] == "digest":
+                    link.reply({"id": req["id"], "digest": "same"})
+                else:
+                    shot.write_bytes(png())
+                    link.reply({"id": req["id"], "path": str(shot)})
+        run.stopping = True
+        link.stop()
+        thread.join(3)
+        assert not thread.is_alive() and run.record["status"] == "stopped"
+        if stop_at == "png":
+            shot.write_bytes(png())
+            link.reply({"id": req["id"], "path": str(shot)})
+            assert not shot.exists()
+        # Unrelated replies and duplicates carry no ownership of a file.
+        other = tmp_path / "unrelated"
+        other.touch()
+        link.reply({"id": req["id"], "path": str(other)})
+        assert other.exists()
+        delivered = keys[:1] if stop_at == "will_act" else keys[:2]
+        assert gui.calls == [("press", key.lower()) for key in delivered]
+        turn = run.record["turns"][0]
+        assert turn["actions"] == [f"key {key}" for key in delivered]
+        if plan_mode:
+            assert turn["timing"]["plan_ran"] == len(delivered)
+    finally:
+        link.close()
+        thread.join(3)
+
+
 def test_link_answers_requests_and_releases_them_when_the_app_goes(tmp_path):
     out = io.StringIO()
     link = Link(out=out, inp=io.StringIO(""))
@@ -291,6 +412,29 @@ def test_link_answers_requests_and_releases_them_when_the_app_goes(tmp_path):
     link.close()
     t.join(2)
     assert got["stop"] == "the Legato app closed"
+
+
+def test_stop_command_alone_releases_a_handoff_and_the_next_run_can_start(server, tmp_path):
+    out = io.StringIO()
+    link = Link(out=out)
+    engine = Engine(link, env_factory=lambda run: ScriptEnv())
+    server["script"] = [{"content": '{"action":"auth_handoff"}'}, {"content": '{"action":"done"}'}]
+    msg = {"type": "run", "model": "m", "base_url": server["url"], "runs_dir": str(tmp_path)}
+    engine.handle({**msg, "id": "first"})
+    try:
+        for _ in range(200):
+            if '"method":"auth_handoff"' in out.getvalue():
+                break
+            threading.Event().wait(0.01)
+        assert '"method":"auth_handoff"' in out.getvalue()
+        engine.handle({"type": "stop"})
+        engine.thread.join(3)
+        assert engine.run.record["status"] == "stopped" and not engine.thread.is_alive()
+        engine.handle({**msg, "id": "second"})
+        engine.thread.join(3)
+        assert engine.run.record["status"] == "done" and not link.stopping
+    finally:
+        link.close()
 
 
 def test_engine_says_ready_and_refuses_a_second_run(tmp_path):
@@ -423,15 +567,30 @@ def test_applescript_is_kept_to_the_apps_and_steps_where_it_has_worked(monkeypat
             ran.append(args["script"])
             return "ran (exit 0). Result:\nok"
     monkeypatch.setattr(ae, "applescript", lambda timeout_s=30.0: Inner())
-    t = ae.applescript_tool(lambda q: True)
-    assert "Calendar" in t.description and "Messages" in t.description
+    asked = []
+    t = ae.applescript_tool(lambda q: asked.append(q) or False)
+    assert "any app with a scripting dictionary" in t.description
     for script in ['tell application "Messages" to get name of every chat',
-                   'tell application "Contacts" to get value of phones of person "Sam"',
-                   'tell application "Music" to play']:
-        assert t.handler({"script": script}).startswith("not run: AppleScript here is only for")
-    out = t.handler({"script": 'tell application "Notes" to get name of every note'})
-    assert out.startswith("not run: this script reads through every item")
+                   'tell application "Notes" to get name of every note']:
+        assert t.handler({"script": script}).startswith("not run: this script reads through every item")
     assert ran == []
+    # any scriptable app runs: no list of allowed apps (until 28 Nov only Calendar, Reminders, Notes, Finder, System Events)
+    for script in ['tell application "Contacts" to get value of phones of person "Sam"',
+                   'tell application "Music" to play',
+                   'tell application "Microsoft Excel" to set value of range "B2" of active sheet to 42']:
+        assert t.handler({"script": script}).startswith("ran")
+    # what can't be undone still waits for a yes, in any app
+    out = t.handler({"script": 'tell application "Messages" to send "hi" to buddy "Sam"'})
+    assert out.startswith("not run: the person said no") and "sends a message" in asked[-1]
+    # the old limit, for callers who ask for it
+    limited = ae.applescript_tool(lambda q: True, apps=ae.SCRIPT_APPS)
+    assert limited.handler({"script": 'tell application "Music" to play'}).startswith("not run: AppleScript here is only for")
+    read = 'tell application "Notes" to get name of first note'
+    assert limited.handler({"script": read, "check": 'tell application "Music" to get name'}).startswith("not run")
+    assert ae.applescript_tool(lambda q: True, apps=()).handler({"script": read}).startswith("not run")
+    assert t.handler({"script": read, "check": 'tell application "Messages" to get name of every chat'}).startswith("not run")
+    ran.clear()
+    t = ae.applescript_tool(lambda q: True)
     for script in ['tell application "Reminders" to set completed of every reminder of list "Chores" to true',
                    'tell application "Notes" to get body of every note whose name is "Groceries"',
                    'tell application "Calendar"\n make new calendar with properties {name:"Training"}\nend tell',
@@ -503,7 +662,7 @@ def test_the_app_runs_plans_one_call_carries_the_steps(tmp_path, monkeypatch, se
     acts = []
     rec = Run(FakeLink(), {"id": "p1", "task": "text Sam goodnight", "model": "m", "base_url": "http://x/v1",
                            "shell": True, "runs_dir": str(tmp_path)}, env_factory=lambda run: OkEnv(acts.append))()
-    assert made["plan"] is True and "Messages, Contacts, Mail" in made["system"] and "Only words" in made["system"]
+    assert made["plan"] is True and "any app with a scripting dictionary" in made["system"] and "Only words" in made["system"]
     assert rec["status"] == "done" and rec["steps"] == 1
     assert [a.type for a in acts] == ["click", "type"] and (acts[0].x, acts[0].y) == (40, 60)
     t = rec["turns"][0]
@@ -791,3 +950,49 @@ def test_each_quit_clause_preserves_its_own_exceptions():
         tool = ae.quit_apps_tool(app.request, lambda question: True, task=task)
         tool.handler({"keep": ["Notes"]})
         assert [args["apps"] for method, args in app.calls if method == "quit_apps"] == [["Chess"]]
+
+
+def test_history_verifier_requires_a_screenshot_for_every_turn(tmp_path):
+    import runpy
+    check = runpy.run_path(str(Path(__file__).resolve().parents[1] / "app/macos/check_history.py"))["check_history"]
+    assert not check(tmp_path, 0)
+    directory = tmp_path / "run"
+    directory.mkdir()
+    (directory / "first.jpg").touch()
+    turn = {"turn": 1, "actions": ["done"], "shot": None}
+    record = {"first": "first.jpg", "turns": [turn]}
+    path = directory / "run.json"
+    path.write_text(json.dumps(record))
+    assert not check(tmp_path, 0)
+    turn["shot"] = "step.jpg"
+    path.write_text(json.dumps(record))
+    assert not check(tmp_path, 0)
+    (directory / "step.jpg").touch()
+    assert check(tmp_path, 0)
+
+
+def test_model_connection_requires_a_visible_color_answer(monkeypatch):
+    from legato import app_engine
+    class Client:
+        def __init__(self, config):
+            pass
+
+        def chat(self, *args, **kwargs):
+            return {"content": content}
+    monkeypatch.setattr(app_engine, "PolicyClient", Client)
+    for content, expected in [("Red.", True), ("", False), ("infrared", False), ("not red", False)]:
+        result = app_engine.test_connection({"model": "m", "base_url": "http://localhost/v1"})
+        assert result["ok"] and result["sees_images"] == expected
+
+
+def test_printing_the_environment_asks_but_applescript_set_does_not():
+    # the environment holds keys, and a command's output goes to the model's provider; AppleScript's `set x to y`
+    # is an assignment, and asked for a yes on every script until 28 Nov
+    from legato.app_engine import command_risk
+    for cmd in ["printenv", "printenv OPENAI_API_KEY", "set", "ls; set", "env", "export -p", "echo $OPENAI_API_KEY",
+                "bash -c 'set'"]:
+        assert command_risk(cmd) == "reads private data, which would go to the model's provider", cmd
+    for script in ['tell application "Microsoft Excel" to set value of range "B2" of active sheet to 42',
+                   'tell application "Numbers"\n set x to 1\nend tell']:
+        assert command_risk(f"osascript -e {shlex.quote(script)}") is None, script
+    assert command_risk("set -e; ls") is None

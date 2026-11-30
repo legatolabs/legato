@@ -9,3 +9,15 @@
   - `result.report()` from a few runs.
 - Benchmark claims in the docs come with their method and raw data. Please keep it that way: a number without a
   range or a reproduction command does not go in.
+- Found a security problem? Report it privately: see [SECURITY.md](SECURITY.md).
+- Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Working on the Mac app
+
+Use `cd app/macos && swift test` for the Swift source and unit tests on macOS.
+Run `app/macos/build.sh --open` from the repository root for a local development
+bundle. Use Python 3.10 or newer. To choose a virtual environment explicitly,
+set `LEGATO_ENGINE_PYTHON` to its Python executable. Set `LEGATO_SIGN_ID` to a
+stable signing identity to preserve permission grants across rebuilds.
+Open the engine log from Settings → Advanced. Run the first-launch and accessibility
+checks described in [TESTING.md](app/macos/TESTING.md) before release.

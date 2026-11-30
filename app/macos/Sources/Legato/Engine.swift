@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// The Python engine (`python -m legato app-engine`) as a child process, spoken to in JSON lines.
 /// Being Legato.app's child, it uses Legato.app's Accessibility permission to post input.
@@ -14,7 +15,6 @@ final class EngineClient {
     private var stdin: FileHandle?
     private var buffer = Data()
     private let writeQueue = DispatchQueue(label: "legato.engine.write")
-    private var log: FileHandle?
     private var stderrTail = ""
 
     static var logURL: URL {
@@ -22,6 +22,32 @@ final class EngineClient {
             .appendingPathComponent("Logs/Legato", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("engine.log")
+    }
+
+    /// Preserve recent stderr across restarts. Compact only when the next write would exceed the byte limit.
+    static func appendLog(_ data: Data, to url: URL, limit: Int = 4 * 1024 * 1024) {
+        guard !data.isEmpty, limit > 0 else { return }
+        let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        guard flock(fd, LOCK_EX) == 0 else { return }
+        defer { flock(fd, LOCK_UN) }
+        do {
+            let end = try file.seekToEnd()
+            let incoming = data.suffix(limit)
+            if end > UInt64(limit - incoming.count) {
+                let keep = min(Int(min(end, UInt64(limit / 2))), limit - incoming.count)
+                try file.seek(toOffset: end - UInt64(keep))
+                let tail = keep > 0 ? try file.read(upToCount: keep) ?? Data() : Data()
+                try file.truncate(atOffset: 0)
+                try file.seek(toOffset: 0)
+                try file.write(contentsOf: tail)
+            }
+            try file.write(contentsOf: incoming)
+        } catch {
+            return  // The engine can still run if the log volume becomes unavailable.
+        }
     }
 
     /// The Python that has legato installed: the setting, else the one bundled in the app, else the one build.sh found.
@@ -37,9 +63,9 @@ final class EngineClient {
         return candidates.first { fm.isExecutableFile(atPath: $0) }
     }
 
-    func start() throws {
+    func start(python: String? = EngineClient.pythonPath(), logURL: URL = EngineClient.logURL) throws {
         guard !running else { return }
-        guard let python = EngineClient.pythonPath() else {
+        guard let python else {
             throw NSError(domain: "Legato", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 "No engine found. Set the Python that has legato installed in Settings → Advanced, or rebuild with build.sh."])
         }
@@ -61,27 +87,32 @@ final class EngineClient {
         p.standardOutput = outPipe
         p.standardError = errPipe
 
-        FileManager.default.createFile(atPath: EngineClient.logURL.path, contents: nil)
-        log = try? FileHandle(forWritingTo: EngineClient.logURL)
-        log?.seekToEndOfFile()
-        log?.write("\n--- engine start \(Date()) \(python)\n".data(using: .utf8)!)
+        Self.appendLog(Data("\n--- engine start \(Date()) \(python)\n".utf8), to: logURL)
+        stderrTail = ""
+        buffer.removeAll(keepingCapacity: true)
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self, weak p] h in
             let data = h.availableData
             guard let self, !data.isEmpty else { return }
-            self.consume(data)
+            DispatchQueue.main.async { [weak self, weak p] in
+                guard let self, let p, self.process === p else { return }
+                self.consume(data)
+            }
         }
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+        errPipe.fileHandleForReading.readabilityHandler = { [weak self, weak p] h in
             let data = h.availableData
             guard let self, !data.isEmpty else { return }
-            self.log?.write(data)
+            Self.appendLog(data, to: logURL)
             if let s = String(data: data, encoding: .utf8) {
-                DispatchQueue.main.async { self.stderrTail = String((self.stderrTail + s).suffix(1500)) }
+                DispatchQueue.main.async { [weak self, weak p] in
+                    guard let self, let p, self.process === p else { return }
+                    self.stderrTail = String((self.stderrTail + s).suffix(1500))
+                }
             }
         }
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.process === proc else { return }
                 self.running = false
                 self.pid = 0
                 let tail = self.stderrTail.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,7 +164,7 @@ final class EngineClient {
             buffer.removeSubrange(buffer.startIndex...nl)
             guard !line.isEmpty,
                   let obj = try? JSONSerialization.jsonObject(with: line) as? JSON else { continue }
-            DispatchQueue.main.async { [weak self] in self?.onMessage?(obj) }
+            onMessage?(obj)
         }
     }
 }

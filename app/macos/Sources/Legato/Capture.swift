@@ -20,8 +20,8 @@ actor ScreenCapturer {
 
     private func display(_ c: SCShareableContent) throws -> SCDisplay {
         let main = CGMainDisplayID()
-        guard let d = c.displays.first(where: { $0.displayID == main }) ?? c.displays.first else {
-            throw NSError(domain: "Legato", code: 2, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
+        guard let d = c.displays.first(where: { $0.displayID == main }) else {
+            throw NSError(domain: "Legato", code: 2, userInfo: [NSLocalizedDescriptionKey: "The main display is unavailable. Reconnect or wake it and try again."])
         }
         return d
     }

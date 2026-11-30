@@ -21,6 +21,7 @@ from __future__ import annotations
 import atexit
 import hashlib
 import io
+import os
 import re
 import subprocess
 import sys
@@ -91,13 +92,20 @@ class MacKeys:
                 keys.append(n)
         if not keys or any(self.map.get(k) is None for k in keys):
             return False
+        used = [n for n in names if n in self.MODS]
         for k in keys:
             extra = self.q.kCGEventFlagMaskShift if len(k) == 1 and (k.isupper() or k in '~!@#$%^&*()_+{}|:"<>?') else 0
+            if extra and "shift" not in used:
+                used.append("shift")
             for down in (True, False):
                 ev = self.q.CGEventCreateKeyboardEvent(None, self.map[k], down)
                 self.q.CGEventSetFlags(ev, flags | extra)
                 self.q.CGEventPost(self.q.kCGHIDEventTap, ev)
                 time.sleep(0.01)
+        if used:
+            # The key-up above still carries the flags, and the system keeps them for every later mouse event:
+            # after cmd+v (how text is typed) the next click was a cmd+click. Release the modifiers themselves.
+            self.hold(used, False)
         return True
 
 
@@ -124,12 +132,21 @@ class MacMouse:
 
 
 def _need(name: str):
+    linux_input = name == "pyautogui" and sys.platform.startswith("linux")
+    display_help = ("Run Legato inside a logged-in X11 session with access to its display, or select "
+                    "--desktop docker or your own sandbox on a headless host.")
+    if linux_input and not os.environ.get("DISPLAY"):
+        raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
     try:
         return __import__(name)
     except ImportError as e:
         raise ImportError(f'driving this computer needs {name}: pip install "legatolabs[local]"') from e
     except SystemExit as e:                       # pyautogui exits on import on Linux without tkinter
         raise ImportError(f"{name} could not start: {e}") from None
+    except Exception as e:
+        if linux_input and type(e).__module__.startswith("Xlib."):
+            raise DesktopStartError(f"Cannot connect to the configured X11 display: {e}. {display_help}") from e
+        raise
 
 
 def no_dock_icon() -> bool:
@@ -202,6 +219,7 @@ class LocalEnv(Env):
     agent has the screen, so it does not click and type into it; `show_terminal()` brings it back, as the program's
     exit does. False leaves it in front."""
 
+    _check_mac_input = False
     shell = staticmethod(local_shell)
 
     def __init__(self, mac_cmd: bool = True, fixed_wait_s: float | None = None, *, gui: Any = None, grabber: Any = None,
@@ -216,6 +234,7 @@ class LocalEnv(Env):
         self.gui = gui or _need("pyautogui")
         self.gui.PAUSE = 0.02                     # pyautogui sleeps 0.1 s after every call by default
         self.mac = sys.platform == "darwin"
+        self._check_mac_input = self.mac and gui is None
         self.mac_cmd = mac_cmd
         # how text is typed on macOS: pasted (the default), or key by key with paste=None
         self.paste = self._paste_mac if paste == "auto" else paste
@@ -249,6 +268,9 @@ class LocalEnv(Env):
             self.waiter = AXWaiter(LOCAL_RULES, pixels=cells, pixels_always=wait != "ax|cells")
         else:
             self.waiter = cells or Waiter(self._digest, rules=LOCAL_RULES)
+            if self.mac and gui is None:          # a click that opens a dialog: wait while the app is loading it
+                from legato.axwait import busy_probe
+                self.waiter.busy = busy_probe()
 
         # Acquire the screen last. Release anything we opened if even the monitor lookup fails.
         with ExitStack() as opening:
@@ -352,6 +374,18 @@ class LocalEnv(Env):
         return buf.getvalue()
 
     # ------------------------------------------------------------ the person's stop and yes
+    def permission_warnings(self) -> list[str]:
+        """Missing macOS permissions that affect this desktop's input or screenshots."""
+        return safety.permission_problems() if self._check_mac_input else []
+
+    def input_permission_problem(self) -> str | None:
+        """A known missing macOS input permission. Recheck so a running client can recover after a grant."""
+        if self._check_mac_input:
+            access = safety.permissions().get("accessibility", {})
+            if access.get("ok") is False:
+                return f"macOS Accessibility permission is off: {access['fix']}"
+        return None
+
     def stop_requested(self) -> str | None:
         """Why the person wants the agent to stop, or None. Checked before every action, because key presses and
         pasted text on macOS do not go through pyautogui and so never reach its fail-safe."""
@@ -429,6 +463,8 @@ class LocalEnv(Env):
         if why := self.stop_requested():
             self._restore_clipboard()
             raise safety.Stopped(why)
+        if action.type != "wait" and (problem := self.input_permission_problem()):
+            raise DesktopError(problem)
         ask, typed = self._risk(action)
         if ask and self.confirm is not None:
             front = self._front()

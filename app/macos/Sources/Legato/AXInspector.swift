@@ -19,6 +19,11 @@ enum AX {
         (attr(el, name) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
     }
 
+    private static func isSecure(_ el: AXUIElement) -> Bool {
+        let role = string(el, kAXRoleAttribute)
+        return role == "AXSecureTextField" || (role == "AXTextField" && string(el, kAXSubroleAttribute) == "AXSecureTextField")
+    }
+
     private static let actionable: Set<String> = ["AXButton", "AXMenuItem", "AXMenuBarItem", "AXLink", "AXCheckBox",
                                                   "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXCell"]
 
@@ -94,8 +99,12 @@ enum AX {
             c.window = string(win as! AXUIElement, kAXTitleAttribute) ?? ""
         }
         if let focused = attr(app, kAXFocusedUIElementAttribute) {
-            let sel = string(focused as! AXUIElement, kAXSelectedTextAttribute) ?? ""
-            c.selection = String(sel.prefix(2000))
+            let field = focused as! AXUIElement
+            AXUIElementSetMessagingTimeout(field, 0.25)
+            if !isSecure(field) {
+                let sel = string(field, kAXSelectedTextAttribute) ?? ""
+                c.selection = String(sel.prefix(2000))
+            }
         }
         c.window = cleanTitle(c.window, app: c.app)
         return c

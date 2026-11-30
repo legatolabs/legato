@@ -126,15 +126,19 @@ def test_mac_keys_carry_their_own_modifier_flags():
 
     q = Q()
     k = MacKeys(q, {"v": 9, "end": 119, "enter": 36, "?": 44})
-    assert k.chord(["command", "v"]) and q.posted == [(9, True, 1), (9, False, 1)]
-    assert k.chord(["enter"]) and q.posted[-1] == (36, False, 0)             # a plain key clears leftover modifiers
-    assert k.chord(["command", "shift", "end"]) and q.posted[-1] == (119, False, 3)
-    assert k.chord(["?"]) and q.posted[-1] == (44, False, 2)                 # a shifted character
+    # The key carries the flags, then the modifier itself is released: the system keeps the last event's flags for
+    # every later mouse event, so without the release the click after cmd+v (how text is typed) was a cmd+click.
+    assert k.chord(["command", "v"]) and q.posted == [(9, True, 1), (9, False, 1), (55, False, 0)]
+    assert k.chord(["enter"]) and q.posted[-1] == (36, False, 0)             # no modifier: nothing to release
+    assert k.chord(["command", "shift", "end"]) and q.posted[-3:] == [(119, False, 3), (55, False, 0), (56, False, 0)]
+    assert k.chord(["?"]) and q.posted[-2:] == [(44, False, 2), (56, False, 0)]      # a shifted character
+    before = len(q.posted)
     assert not k.chord(["command"]) and not k.chord(["command", "nokey"])    # the caller falls back to pyautogui
+    assert len(q.posted) == before                                           # and nothing was posted or released
     e = env(mac=True)
     e.mackeys = k
     e.act(Action("key", keys="ctrl+End"))                                    # ctrl is cmd on a Mac
-    assert q.posted[-1] == (119, False, 1) and e.gui.calls == []
+    assert q.posted[-2:] == [(119, False, 1), (55, False, 0)] and e.gui.calls == []
 
 
 def test_mac_double_click_carries_its_click_count():
@@ -408,3 +412,29 @@ def test_windows_scroll_dispatches_wheel_notches_on_the_requested_axis(monkeypat
                      (0x0800, 0, 0, 360, 0), (0x0800, 0, 0, -360, 0)]
     assert gui.calls == [(name, args) for _ in range(4)
                          for name, args in (("moveTo", (20, 10)), ("failSafeCheck", ()))]
+
+
+def test_mac_permission_loss_prevents_input_and_regrant_recovers(monkeypatch):
+    import pytest
+    from legato import safety
+    from legato.local import DesktopError
+    e = env()
+    e._check_mac_input = True
+    access = {"ok": False, "fix": "grant your MCP client access"}
+    monkeypatch.setattr(safety, "permissions", lambda: {"accessibility": access})
+    e.observe()
+    with pytest.raises(DesktopError, match="grant your MCP client access"):
+        e.act(Action("click", x=1, y=2))
+    assert not e.gui.calls
+    access["ok"] = True
+    e.act(Action("click", x=1, y=2))
+    assert e.gui.calls
+
+
+def test_linux_screen_without_x11_display_fails_before_input(monkeypatch):
+    import pytest
+    from legato.env import DesktopStartError
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    with pytest.raises(DesktopStartError, match="X11 display.*--desktop docker"):
+        LocalEnv()

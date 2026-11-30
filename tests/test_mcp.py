@@ -56,6 +56,101 @@ def test_open_act_screenshot_close():
     assert [(a.type, a.x, a.y) for a in done[:1]] == [("click", 10, 20)]
 
 
+@pytest.mark.parametrize("key,ceiling,first", [("", None, "desktop_open"), ("configured", 0, "desktop_open"),
+                                               ("configured", None, "desktop_run_task")])
+def test_gui_tool_discovery_reflects_usable_default_model(tmp_path, monkeypatch, key, ceiling, first):
+    from legato import config
+    monkeypatch.setenv("LEGATO_CONFIG", str(tmp_path / "config.json"))
+    for var in ("LEGATO_API_KEY", "LEGATO_MODEL", "LEGATO_BASE_URL", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    config.save(config.Config(provider="openai", model="gpt-test", base_url="https://api.openai.com/v1", api_key=key))
+    srv = build_server(lambda res: pytest.fail("discovery opened a desktop"), max_requests_per_task=ceiling)
+    descriptions = {t.name: t.description for t in asyncio.run(srv.list_tools())}
+    assert descriptions[first].startswith(f"Start a GUI task with {first}")
+
+
+def test_act_can_return_the_window_outline_after_input(tmp_path, monkeypatch):
+    import legato.mcp_server as m
+    actions = []
+    env = legato.attach(screenshot=png, execute=actions.append, fixed_wait_s=0)
+    def read(*, max_chars):
+        assert actions[-1].keys == "Tab" and max_chars == 8000
+        return 'window "Invoice"\n- textbox "Total": "42"'
+    env.read = read
+    srv = build_server(lambda res: (None, env), record=str(tmp_path))
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        monkeypatch.setattr(m, "to_image", lambda *args: pytest.fail("encoded an image for a text reply"))
+        args = {"desktop_id": did, "observation": "text", "action": "key", "keys": "Tab"}
+        reply = await srv.call_tool("desktop_act", args)
+        assert kinds(reply) == ["text"] and '- textbox "Total": "42"' in reply.content[0].text
+        assert (tmp_path / did / "0002-key.png").read_bytes() == png()
+    asyncio.run(go())
+    assert len(actions) == 1
+
+
+@pytest.mark.parametrize("reader", ["absent", "empty", "empty tree", "failed"])
+def test_act_returns_settled_pixels_when_outline_unavailable(reader):
+    actions, grabs = [], []
+    def grab():
+        grabs.append(True)
+        return png()
+    env = legato.attach(screenshot=grab, execute=actions.append, fixed_wait_s=0)
+    def read(*, max_chars):
+        if reader == "failed":
+            raise RuntimeError("Window closed")
+        if reader == "empty tree":
+            return 'window "Canvas"\n(no text: the window\'s Accessibility tree is empty; use a screenshot)'
+        return "  "
+    if reader != "absent":
+        env.read = read
+    srv = build_server(lambda res: (None, env))
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        reply = await srv.call_tool("desktop_act", {"desktop_id": did, "observation": "text", "action": "drag",
+                                                    "x": 1, "y": 2, "end_x": 3, "end_y": 4})
+        assert kinds(reply) == ["text", "image"] and "settled screenshot" in reply.content[0].text
+    asyncio.run(go())
+    assert [(a.type, a.x, a.y, a.x2, a.y2) for a in actions] == [("drag", 1, 2, 3, 4)]
+    assert len(grabs) == 2
+
+
+def test_slow_windows_action_reader_falls_back_without_repeating_input(monkeypatch):
+    import legato.mcp_server as m
+    actions, timeouts = [], []
+    env = legato.attach(screenshot=png, execute=actions.append, fixed_wait_s=0)
+    def slow(command, timeout_s):
+        timeouts.append(timeout_s)
+        return f"[exit timeout after {timeout_s:g} s]"
+    env.shell = slow
+    monkeypatch.setattr(m, "windows_screen", lambda env: True)
+    srv = build_server(lambda res: (None, env))
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        reply = await srv.call_tool("desktop_act", {"desktop_id": did, "action": "key",
+                                                    "keys": "Return", "observation": "text"})
+        assert kinds(reply) == ["text", "image"] and "settled screenshot" in reply.content[0].text
+    asyncio.run(go())
+    assert timeouts == [5.0] and len(actions) == 1
+
+
+def test_action_read_honors_a_persons_stop_without_returning_pixels():
+    from legato.safety import Stopped
+    calls = []
+    env = legato.attach(screenshot=png, execute=calls.append, fixed_wait_s=0)
+    def read(*, max_chars):
+        raise Stopped("manual stop")
+    env.read = read
+    srv = build_server(lambda res: (None, env))
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        result = await srv.call_tool("desktop_act", {"desktop_id": did, "observation": "text",
+                                                     "action": "click", "x": 1, "y": 2})
+        assert kinds(result) == ["text"] and "stopped" in result.content[0].text
+    asyncio.run(go())
+    assert len(calls) == 1
+
+
 def test_record(tmp_path):
     import json
 
@@ -177,7 +272,8 @@ def test_fixed_wait_flag(monkeypatch):
     monkeypatch.setattr(providers, "warm", lambda spec: None)
     monkeypatch.setattr(mcp_server, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
                         type("S", (), {"run": lambda self: None})())
-    mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png"])
+    mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png", "--max-requests-per-task", "5"])
+    assert built["max_requests_per_task"] == 5
     assert built["factory"]((64, 40))[1].fixed_wait_s == 2.0 and built["image_format"] == "png"
     local_mod = __import__("importlib").import_module("legato.local")   # legato.local is also a function
     monkeypatch.setattr(local_mod, "local", lambda **kw: built.update(local_kw=kw) or env)
@@ -270,20 +366,25 @@ def test_run_task_passes_its_deadline_and_says_status_in_its_description(monkeyp
             return RunResult(task, status="timeout", error="the run's deadline passed")
     monkeypatch.setattr(legato.agent, "agent_for", lambda env, **kw: Agent())
     srv = build_server(lambda res: (None, legato.attach(screenshot=lambda: png(*res), execute=lambda a: None,
-                                                        fixed_wait_s=0.0)))
+                                                        fixed_wait_s=0.0)), max_requests_per_task=3)
 
     async def go():
         tool = next(t for t in await srv.list_tools() if t.name == "desktop_run_task")
         assert "status" in tool.description and "timeout_s" in tool.description
         did = (await srv.call_tool("desktop_open", {"width": 64, "height": 40})).content[0].text.split()[1]
-        r = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 90})
+        r = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 90, "max_requests": 5})
         assert r.content[0].text.startswith("status: timeout\n") and r.is_error            # a client can branch on it
         assert r.structured_content["status"] == "timeout"
         assert tool.output_schema["required"] == ["status", "answer", "seconds", "steps", "error", "cost_usd"]
         await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t"})
-        await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 0})
+        await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "max_requests": 1})
+        blocked = await srv.call_tool("desktop_run_task", {"task": "t", "max_requests": 0})
+        assert blocked.structured_content["status"] == "max_requests" and blocked.structured_content["steps"] == 0
+        expired = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 0})
+        assert expired.is_error and expired.structured_content["steps"] == 0
     asyncio.run(go())
-    assert got[0]["timeout_s"] == 90.0 and got[1]["timeout_s"] is None and got[2]["timeout_s"] == 0
+    assert 0 < got[0]["timeout_s"] <= 90 and got[1]["timeout_s"] is None
+    assert [call["max_requests"] for call in got] == [3, 3, 1]
 
 
 def test_run_task_under_record_keeps_each_step(monkeypatch, tmp_path):
@@ -458,13 +559,89 @@ def test_run_task_opens_its_own_desktop_reports_cost_and_names_a_missing_key(mon
             await srv.call_tool("desktop_run_task", {"task": "x", "model": "some/model"})
         assert closed == []                             # no desktop was opened to say so
         monkeypatch.setattr(agent_mod, "agent_for", lambda env, **kw: Agent())
-        return await srv.call_tool("desktop_run_task", {"task": "what is 6 x 7?", "model": "some/model",
-                                                        "base_url": "http://localhost:1/v1"})
+        args = {"task": "what is 6 x 7?", "model": "some/model", "base_url": "http://localhost:1/v1"}
+        first = await srv.call_tool("desktop_run_task", args)
+        did = first.structured_content["desktop_id"]
+        assert f"desktop_id: {did}" in first.content[0].text.splitlines() and not closed
+        followup = await srv.call_tool("desktop_run_task", {**args, "desktop_id": did})
+        assert followup.structured_content["answer"] == "42" and not closed
+        await srv.call_tool("desktop_close", {"desktop_id": did})
+        assert closed == [True]
+        await srv.call_tool("desktop_run_task", args)
+        assert closed == [True]
+        srv.close_left()                        # normal shutdown releases an unclaimed sandbox
+        return first
     r = asyncio.run(go())
-    assert "answer: 42" in r.content[0].text and closed == [True]
+    assert "answer: 42" in r.content[0].text and closed == [True, True]
     out = getattr(r, "structuredContent", None) or getattr(r, "structured_content", None)
     if out is not None:
         assert out["cost_usd"] == 0.0123 and out["answer"] == "42"
+
+
+@pytest.mark.parametrize("outcome", ["failed", "max_steps", "exception"])
+def test_unsuccessful_delegation_releases_only_its_own_sandbox(monkeypatch, outcome):
+    from legato import agent
+    from legato.harness import RunResult
+
+    a_model(monkeypatch)
+    closed = []
+    srv = build_server(lambda res: (lambda: closed.append(True), legato.attach(screenshot=png, execute=lambda a: None)))
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, **kw):
+            if outcome == "exception":
+                raise RuntimeError("simulated agent failure")
+            return RunResult(task, status=outcome)
+    monkeypatch.setattr(agent, "agent_for", lambda *args, **kwargs: Agent())
+
+    async def go():
+        existing = (await srv.call_tool("desktop_open", {})).structured_content["desktop_id"]
+        for args in ({"task": "x"}, {"task": "x", "desktop_id": existing}):
+            if outcome == "exception":
+                with pytest.raises(Exception, match="simulated agent failure"):
+                    await srv.call_tool("desktop_run_task", args)
+            else:
+                result = await srv.call_tool("desktop_run_task", args)
+                assert result.structured_content["status"] == outcome and "desktop_id" not in result.structured_content
+            assert closed == [True]
+        assert kinds(await srv.call_tool("desktop_screenshot", {"desktop_id": existing})) == ["image"]
+        await srv.call_tool("desktop_close", {"desktop_id": existing})
+    asyncio.run(go())
+    assert closed == [True, True]
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_successful_delegation_closes_an_implicitly_opened_local_desktop(monkeypatch, background):
+    from legato import agent
+    from legato.harness import RunResult
+    from legato.local import LocalEnv
+
+    a_model(monkeypatch)
+    closed = []
+
+    class Screen(LocalEnv):
+        def __init__(self):
+            self.mac = False
+
+        def observe(self):
+            return legato.attach(screenshot=png, execute=lambda a: None).observe()
+
+        def close(self):
+            closed.append(True)
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, **kw):
+            return RunResult(task, status="done", done=True)
+    monkeypatch.setattr(agent, "agent_for", lambda *args, **kwargs: Agent())
+    screen = Screen()
+    srv = build_server(lambda res: (screen.close, screen), background=(lambda app: screen) if background else None)
+    result = asyncio.run(srv.call_tool("desktop_run_task", {"task": "x"}))
+    assert result.structured_content["status"] == "done"
+    assert "desktop_id" not in result.structured_content and closed == [True]
 
 
 def test_desktop_shell_on_this_computer_refuses_risky_commands_unless_started_with_yes():
@@ -564,6 +741,26 @@ def test_saved_mac_background_never_opens_the_foreground_on_another_os(monkeypat
     with pytest.raises(SystemExit) as exit_info:
         mcp_server.main([])
     assert exit_info.value.code == 2
+
+
+def test_allow_app_requires_background_and_resolvable_names(monkeypatch, capsys):
+    from legato import background, mcp_server
+    monkeypatch.setattr(background, "bundle_id_for_name", lambda name: None)
+    with pytest.raises(SystemExit):
+        mcp_server.main(["--sandbox", "docker", "--allow-app", "com.apple.Safari"])
+    assert "--allow-app requires a macOS background desktop" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="background"):
+        build_server(allowed_apps=("com.apple.Safari",))
+    for ids in ((), ("com.apple.*",), ("Uninstalled App",), ("com.apple.Safari", "")):
+        with pytest.raises(ValueError, match="bundle identifier"):
+            build_server(background=lambda app: pytest.fail("opened an app"), allowed_apps=ids)
+    built = {}
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(mcp_server, "build_server", lambda factory, **kw: built.update(kw) or
+                        type("Server", (), {"run": lambda self: None})())
+    assert mcp_server.main(["--background", "--allow-app", "TextEdit",
+                            "--allow-app", "com.apple.Safari", "--yes"]) == 0
+    assert built["allowed_apps"] == ("TextEdit", "com.apple.Safari") and callable(built["background"])
 
 
 def test_desktop_read_and_wait_use_the_attached_reader_without_capturing():
@@ -671,3 +868,108 @@ def test_windows_text_wait_passes_its_remaining_budget_to_uia(monkeypatch):
     assert len(calls) == 2 and 0 < calls[1][1] < calls[0][1] <= 2
     for command, timeout in calls:
         assert f"$maxMs = {int(timeout * 1000)}\n" in command
+
+
+@pytest.mark.parametrize("failed_open", [False, True])
+def test_run_task_spends_one_budget_on_opening_and_running(monkeypatch, failed_open):
+    import time
+    from legato import agent
+    a_model(monkeypatch)
+    releases = []
+
+    def open_desktop(size):
+        time.sleep(0.15)
+        if failed_open:
+            raise legato.DesktopStartError("could not start")
+        return lambda: releases.append(True), legato.attach(screenshot=png, execute=lambda action: None)
+
+    srv = build_server(open_desktop)
+    monkeypatch.setattr(agent, "agent_for", lambda *a, **kwargs: pytest.fail("created model after timeout"))
+
+    async def go():
+        for timeout in (0, 0.05):
+            r = await srv.call_tool("desktop_run_task", {"task": "x", "timeout_s": timeout})
+            assert r.is_error and r.structured_content["status"] == "timeout"
+            assert r.structured_content["steps"] == 0
+            assert r.structured_content["seconds"] >= timeout
+    asyncio.run(go())
+    assert releases == ([] if failed_open else [True])
+
+
+def test_invalid_inputs_do_not_dispatch():
+    calls = []
+    env = legato.attach(screenshot=png, execute=calls.append, fixed_wait_s=0)
+    srv = build_server(lambda res: (None, env))
+    async def go():
+        result = await srv.call_tool("desktop_open", {})
+        did = result.content[0].text.split()[1]
+        for action, args, message in [
+            ("drag", {"x": 1, "y": 2}, "end_x"),
+            ("key", {}, "keys"), ("type", {}, "text"),
+            ("scroll", {"x": 1}, "both"), ("scroll", {"amount": 0}, "positive"),
+            ("scroll", {"direction": "sideways"}, "direction"),
+        ]:
+            with pytest.raises(Exception, match=message):
+                await srv.call_tool("desktop_act", {"desktop_id": did, "action": action, **args})
+        await srv.call_tool("desktop_close", {"desktop_id": did})
+    asyncio.run(go())
+    assert not calls
+
+
+@pytest.mark.parametrize("flags", [["--sandbox", "docker", "--local"], ["--background", "--screen"],
+                                   ["--local", "--desktop", "e2b"]])
+def test_conflicting_desktops_are_rejected_before_start(monkeypatch, flags):
+    from legato import mcp_server, providers
+    monkeypatch.setattr(providers, "load", lambda spec: pytest.fail("selected a desktop despite conflicting choices"))
+    with pytest.raises(SystemExit) as exc:
+        mcp_server.main(flags)
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("args", [["--desktop", "screen"], ["--screen"], ["--sandbox", "local"]])
+def test_screen_designates_the_same_mcp_desktop(monkeypatch, args):
+    from types import SimpleNamespace
+    from legato import mcp_server, providers
+    selected = []
+    def load(spec):
+        selected.append(spec)
+        return lambda w, h: (None, None)
+    monkeypatch.setattr(providers, "load", load)
+    monkeypatch.setattr(providers, "warm", lambda spec: None)
+    monkeypatch.setattr(mcp_server, "build_server", lambda *args, **kw: SimpleNamespace(run=lambda: None))
+    mcp_server.main(args)
+    assert selected == ["local"]
+
+
+def test_custom_adapter_errors_name_the_callable(tmp_path, capsys):
+    from legato import mcp_server
+    adapter = tmp_path / "my_desktop.py"
+    adapter.write_text("desktop = 3")
+    with pytest.raises(SystemExit) as exc:
+        mcp_server.main(["--desktop", f"{adapter}:desktop"])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert str(adapter) in err and "callable" in err and "Traceback" not in err
+
+
+def test_open_exposes_missing_screen_recording_to_an_mcp_client(monkeypatch):
+    from legato import safety
+    from legato.local import LocalEnv
+    class Mac(LocalEnv):
+        _check_mac_input = True
+        def __init__(self):
+            pass
+
+        def observe(self):
+            return legato.attach(screenshot=png, execute=lambda a: None).observe()
+    monkeypatch.setattr(safety, "permissions", lambda: {
+        "accessibility": {"ok": True, "fix": None},
+        "screen_recording": {"ok": False, "fix": "enable Screen Recording for the host app"},
+    })
+    server = build_server(lambda res: (None, Mac()))
+    async def go():
+        opened = await server.call_tool("desktop_open", {})
+        assert "enable Screen Recording" in opened.content[0].text
+        assert "screen recording" in opened.structured_content["warnings"][0]
+        assert not opened.is_error
+    asyncio.run(go())
