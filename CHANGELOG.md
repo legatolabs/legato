@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.6
 
 - **Background mode on macOS 26 no longer works blind while the screen is recorded.** Once anything records the
   screen, macOS's window capture can return an all-black image instead of failing. A black capture is now checked once
