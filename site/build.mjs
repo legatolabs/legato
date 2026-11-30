@@ -20,7 +20,7 @@ const NAV = [
   ["Start", [["README.md", "Overview"], ["docs/setup.md", "Set up"]]],
   ["Ways in", [["docs/mac.md", "Mac app"], ["docs/mcp.md", "Coding agents (MCP)"], ["docs/python.md", "Terminal and Python"]]],
   ["Reference", [["docs/sandboxes.md", "Desktops"], ["docs/models.md", "Models"], 
-                 ["docs/benchmarks.md", "Benchmarks"], ["docs/videos.md", "Videos"], ["docs/faq.md", "FAQ"]]],
+                 ["docs/benchmarks.md", "Benchmarks"], ["docs/legato-vs-devin.md", "Legato vs Devin"], ["docs/faq.md", "FAQ"]]],
   ["More", [["docs/guides.md", "Guides"], ["docs/compare.md", "Comparisons"]]],
 ];
 
