@@ -33,6 +33,7 @@ Follow https://legato.computer/setup.md (the steps for coding agents). In short:
 - [Desktops](https://legato.computer/docs/sandboxes.md): background on a Mac, this screen, Docker, E2B, any sandbox
 - [Models](https://legato.computer/docs/models.md): coordinates, thinking models, settings
 - [Benchmarks](https://legato.computer/docs/benchmarks.md): results, method, raw data
+- [Videos](https://legato.computer/docs/videos.md): Legato and Devin side by side on the same tasks
 - [FAQ](https://legato.computer/docs/faq.md)
 - [All docs in one file](https://legato.computer/llms-full.txt)
 
