@@ -1326,7 +1326,8 @@ def _answer(rec: dict, actions: list) -> str:
         except ValueError:
             return match.group()
         steps = plans.plan_steps({"content": raw}) if isinstance(obj, dict) else None
-        if steps and all(step.get("action") in plans.STEP_ACTIONS or step.get("action") in tools for step in steps):
+        if steps and all(isinstance(step.get("action"), str)
+                     and (step["action"] in plans.STEP_ACTIONS or step["action"] in tools) for step in steps):
             return ""
         return match.group()
 
