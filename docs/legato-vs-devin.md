@@ -1,7 +1,7 @@
 # Legato vs Devin
 
 Legato and Devin get the same task on their own Windows desktops, start at the same second, and are recorded side
-by side. The clocks show real time; long stretches play at 4x and say so on screen.
+by side. The clocks show real time; long stretches play at 4x and say so on screen. The videos play on [legato.computer](https://legato.computer/docs/legato-vs-devin).
 
 ## Find a release
 
