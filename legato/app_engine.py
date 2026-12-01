@@ -154,6 +154,7 @@ _TELLS = re.compile(r"(?:tell application|Application\()\s*\(?\s*[\"']([^\"']+)[
 
 
 def _tokens(cmd: str) -> list[str]:
+    cmd = cmd.replace("\\\n", " ").replace("\n", " ; ")       # a line break ends a command, as ; does
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     return list(lex)
