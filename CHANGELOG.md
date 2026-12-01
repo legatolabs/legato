@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A git checkout now says when E2B and shell sandboxes run without the native helper.** Release wheels carry
+  `legato-step`; a git checkout has none, so actions there silently used the Python helper. On the same E2B
+  desktop that costs 124-645 ms an action (a key press that changes nothing: 1,228 ms against 583 ms; a click 786
+  against 662; typing one letter 589 against 444, medians of 20). `attach` now prints a one-line note once, and
+  `legato doctor` shows a `native helper` line with the fix (`pip install legatolabs`, or `native/build.sh`).
+
 - **`legato setup --mcp claude` and `--mcp codex` stop the approval prompt on every action.** Setup now adds
   `mcp__legato` to Claude Code's `permissions.allow` and sets `default_tools_approval_mode = "approve"` on Codex's
   legato server. Before, Claude Code asked before each click (7 times for a simple Wikipedia search), and

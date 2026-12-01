@@ -266,3 +266,23 @@ def test_shell_observe_reports_capture_failure(monkeypatch):
     env = legato.attach(shell=lambda cmd: json.dumps({"capture_error": "PNG encoder unavailable"}), blink_off=False)
     with pytest.raises(E.DesktopError, match="Could not capture.*PNG encoder unavailable"):
         env.observe()
+
+
+def test_a_desktop_without_the_native_helper_says_once_that_actions_are_slower(monkeypatch, capsys):
+    monkeypatch.delenv("LEGATO_HELPER", raising=False)
+    monkeypatch.delenv("LEGATO_HELPER_BIN", raising=False)
+    monkeypatch.setattr(E, "NATIVE_DIR", E.Path("/nonexistent"))
+    monkeypatch.setattr(E, "_slow_noted", False)
+    E.note_slow_helper(); E.note_slow_helper()
+    assert capsys.readouterr().err.count("no native helper") == 1
+
+
+def test_no_slow_helper_note_when_the_native_helper_exists_or_python_is_chosen(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(E, "_slow_noted", False)
+    monkeypatch.setenv("LEGATO_HELPER_BIN", str(tmp_path / "legato-step"))
+    E.note_slow_helper()
+    monkeypatch.delenv("LEGATO_HELPER_BIN")
+    monkeypatch.setattr(E, "NATIVE_DIR", E.Path("/nonexistent"))
+    monkeypatch.setenv("LEGATO_HELPER", "python")
+    E.note_slow_helper()
+    assert capsys.readouterr().err == ""
