@@ -120,14 +120,14 @@ def _read_json(file: Path) -> dict:
     if not file.exists():
         return {}
     try:
-        return json.loads(file.read_text() or "{}")
+        return json.loads(file.read_text(encoding="utf-8") or "{}")
     except json.JSONDecodeError as e:
         raise RuntimeError(f"{file} is not valid JSON, so it was left alone: {e}") from None
 
 
 def _write_json(file: Path, data: dict) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps(data, indent=2) + "\n")
+    file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def _merge_json(file: Path, cmd: list[str]) -> None:
@@ -151,7 +151,7 @@ def allow_tools(client: str) -> str:
         return f"{CLAUDE_ALLOW} in {f}"
     if client == "codex":
         f = _codex_config_file()
-        lines = f.read_text().splitlines() if f.exists() else []
+        lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
         if "[mcp_servers.legato]" not in (line.strip() for line in lines):
             raise RuntimeError(f"no [mcp_servers.legato] in {f}")
         start = next(i for i, line in enumerate(lines) if line.strip() == "[mcp_servers.legato]") + 1
@@ -162,7 +162,7 @@ def allow_tools(client: str) -> str:
             lines[old[0]] = setting
         else:
             lines.insert(start, setting)
-        f.write_text("\n".join(lines) + "\n")
+        f.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return f"{setting} in {f}"
     raise ValueError(f"{client} has no setting to allow Legato's tools")
 
