@@ -218,18 +218,16 @@ def _only_unstages(seg: list[str]) -> bool:
     return bool({"--staged", "-S"} & set(seg)) and not {"--worktree", "-W"} & set(seg)
 
 
-_TAKES_VALUE = {"-W", "-X", "-m", "-o", "-O", "-r", "--require", "--import", "--loader", "--rcfile", "--init-file"}
-
-
-def _script(seg: list[str]) -> str:
-    """The file a shell or interpreter runs: its first argument that is not an option (`sh -e a.sh` runs a.sh)."""
-    args = iter(seg[1:])
-    for t in args:
-        if t in _TAKES_VALUE:
-            next(args, None)
-        elif not t.startswith("-"):
-            return t
-    return ""
+def _runs_one_of(seg: list[str], got: set[str]) -> bool:
+    """Does this shell or interpreter run one of `got`? Its options and their values can name code (`node -r a.js`,
+    `python3 -W ignore a.py`); its script, the first argument that looks like a file, ends them, and what follows
+    is the script's input (`node validate.js data.json`), as is all that follows `python3 -m module`."""
+    for t in seg[1:]:
+        if os.path.basename(t) in got:
+            return True
+        if t == "-m" or not t.startswith("-") and ("." in t or "/" in t):
+            return False
+    return False
 
 
 def _runs_a_download(segs: list[list[str]]) -> bool:
@@ -248,7 +246,7 @@ def _runs_a_download(segs: list[list[str]]) -> bool:
                     rest = t[t.index(short) + 1:]
                     if rest or i + 1 < len(seg):
                         got.add(os.path.basename(rest or seg[i + 1]))
-        elif got and (prog in got or prog in _RUNNERS and os.path.basename(_script(seg)) in got):
+        elif got and (prog in got or prog in _RUNNERS and _runs_one_of(seg, got)):
             return True
     return False
 
