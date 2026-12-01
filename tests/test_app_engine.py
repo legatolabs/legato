@@ -507,6 +507,19 @@ def test_an_inline_node_program_that_uses_fs_asks(cmd, ask):
     assert (command_risk(cmd) is not None) is ask, cmd
 
 
+@pytest.mark.parametrize("cmd,ask", [
+    ("git restore .", True), ("git restore src/app.js", True), ("git restore --staged --worktree a.txt", True),
+    ("git restore -W a.txt", True), ("git checkout .", True), ("git stash drop", True), ("git stash clear", True),
+    ("cd ~/proj && git restore .", True),
+    ("git restore --staged a.txt", False), ("git restore -S a.txt", False), ("git checkout main", False),
+    ("git checkout -b fix", False), ("git stash", False), ("git stash list", False), ("git stash pop", False),
+])
+def test_git_commands_that_discard_uncommitted_work_ask(cmd, ask):
+    """git restore ., git checkout . and git stash drop/clear threw away uncommitted work unasked."""
+    from legato.app_engine import command_risk
+    assert (command_risk(cmd) == "can't be undone in git") is ask, cmd
+
+
 def test_the_shell_is_offered_only_when_the_app_allows_it_and_asks_before_other_commands(tmp_path, monkeypatch):
     import legato.app_engine as eng
     from legato.tools import ToolCall

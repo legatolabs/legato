@@ -200,6 +200,11 @@ def _overwrites(segs: list[list[str]]) -> bool:
     return False
 
 
+def _only_unstages(seg: list[str]) -> bool:
+    """`git restore --staged` leaves the working files alone; plain `git restore` (or with --worktree) discards edits."""
+    return bool({"--staged", "-S"} & set(seg)) and not {"--worktree", "-W"} & set(seg)
+
+
 def command_risk(cmd: str) -> str | None:
     """Why `cmd` waits for the person's yes, or None to run it at once. It asks when the command may not be undone
     (deletes, overwrites, empties the Trash, quits apps), sends something off this Mac, changes system settings or
@@ -239,8 +244,11 @@ def command_risk(cmd: str) -> str | None:
             return "changes permissions on a whole folder"
         if prog == "defaults" and len(seg) > 1 and seg[1] == "delete":
             return "deletes settings"
-        if prog == "git" and len(seg) > 1 and (seg[1] in ("push", "clean") or "--hard" in seg or
-                                               (seg[1] in ("checkout", "restore") and "--" in seg) or "-D" in seg):
+        if prog == "git" and len(seg) > 1 and (seg[1] in ("push", "clean") or "--hard" in seg or "-D" in seg or
+                                               (seg[1] in ("checkout", "restore") and "--" in seg) or
+                                               (seg[1] == "checkout" and "." in seg) or
+                                               (seg[1] == "restore" and not _only_unstages(seg)) or
+                                               seg[1:3] in (["stash", "drop"], ["stash", "clear"])):
             return "can't be undone in git"
         if prog in ("curl", "wget") and any(t in ("-d", "--data", "--data-binary", "--data-raw", "-F", "--form", "-T",
                                                   "--upload-file", "--post-data", "--post-file") or
