@@ -72,7 +72,7 @@ def _said(fn):
             return fn(*args, **kwargs)
         except ToolError:
             raise
-        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        except (RuntimeError, OSError, subprocess.SubprocessError, ImportError) as e:
             raise ToolError(f"{fn.__name__} failed: {e}") from None
     return tool
 
