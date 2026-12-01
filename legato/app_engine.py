@@ -218,9 +218,18 @@ def _only_unstages(seg: list[str]) -> bool:
     return bool({"--staged", "-S"} & set(seg)) and not {"--worktree", "-W"} & set(seg)
 
 
+_TAKES_VALUE = {"-W", "-X", "-m", "-o", "-O", "-r", "--require", "--import", "--loader", "--rcfile", "--init-file"}
+
+
 def _script(seg: list[str]) -> str:
     """The file a shell or interpreter runs: its first argument that is not an option (`sh -e a.sh` runs a.sh)."""
-    return next((t for t in seg[1:] if not t.startswith("-")), "")
+    args = iter(seg[1:])
+    for t in args:
+        if t in _TAKES_VALUE:
+            next(args, None)
+        elif not t.startswith("-"):
+            return t
+    return ""
 
 
 def _runs_a_download(segs: list[list[str]]) -> bool:
