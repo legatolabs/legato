@@ -225,7 +225,7 @@ def _runs_one_of(seg: list[str], got: set[str]) -> bool:
     for t in seg[1:]:
         if os.path.basename(t) in got:
             return True
-        if t == "-m" or not t.startswith("-") and ("." in t or "/" in t):
+        if t == "-m" and os.path.basename(seg[0]).startswith("python") or not t.startswith("-") and ("." in t or "/" in t):
             return False
     return False
 
