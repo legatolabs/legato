@@ -218,6 +218,11 @@ def _only_unstages(seg: list[str]) -> bool:
     return bool({"--staged", "-S"} & set(seg)) and not {"--worktree", "-W"} & set(seg)
 
 
+def _script(seg: list[str]) -> str:
+    """The file a shell or interpreter runs: its first argument that is not an option (`sh -e a.sh` runs a.sh)."""
+    return next((t for t in seg[1:] if not t.startswith("-")), "")
+
+
 def _runs_a_download(segs: list[list[str]]) -> bool:
     """Does a segment run a file an earlier `curl -o`/`wget -O` wrote (`sh a.sh`, `./a.sh`, `source a.sh`)?"""
     got: set[str] = set()
@@ -234,7 +239,7 @@ def _runs_a_download(segs: list[list[str]]) -> bool:
                     rest = t[t.index(short) + 1:]
                     if rest or i + 1 < len(seg):
                         got.add(os.path.basename(rest or seg[i + 1]))
-        elif got and (prog in got or prog in _RUNNERS and any(os.path.basename(t) in got for t in seg[1:])):
+        elif got and (prog in got or prog in _RUNNERS and os.path.basename(_script(seg)) in got):
             return True
     return False
 
