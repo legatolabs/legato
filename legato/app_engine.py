@@ -224,9 +224,16 @@ def _runs_a_download(segs: list[list[str]]) -> bool:
     for seg in segs:
         prog = os.path.basename(seg[0])
         if prog in ("curl", "wget"):
-            flags = ("-o", "--output") if prog == "curl" else ("-O", "--output-document")
-            got |= {os.path.basename(seg[i + 1]) for i, t in enumerate(seg[:-1]) if t in flags}
-            got |= {os.path.basename(t.split("=", 1)[1]) for t in seg if t.startswith(tuple(f + "=" for f in flags))}
+            short, long = ("o", "--output") if prog == "curl" else ("O", "--output-document")
+            for i, t in enumerate(seg[1:], 1):
+                if t == long and i + 1 < len(seg):
+                    got.add(os.path.basename(seg[i + 1]))
+                elif t.startswith(long + "="):
+                    got.add(os.path.basename(t.split("=", 1)[1]))
+                elif t.startswith("-") and not t.startswith("--") and short in t:     # -o a.sh, -sSLo a.sh, -oa.sh
+                    rest = t[t.index(short) + 1:]
+                    if rest or i + 1 < len(seg):
+                        got.add(os.path.basename(rest or seg[i + 1]))
         elif got and (prog in got or prog in _RUNNERS and any(os.path.basename(t) in got for t in seg[1:])):
             return True
     return False
