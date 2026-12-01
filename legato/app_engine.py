@@ -128,6 +128,10 @@ _INLINE = re.compile(r"(?:^|[\s;&|(`'\"])(?:python3?|perl|ruby|node|php)\s+(?:-\
 _INLINE_RISK = re.compile(r"remove|unlink|rmtree|rmdir|truncate|subprocess|\bsystem\s*\(|popen|\bexec|\beval|spawn|"
                           r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.|"
                           r"\brm(?:Sync)?\s*\(|require\s*\(\s*['\"](?:node:)?fs\b", re.I)
+# a shell or interpreter reading a download straight in: sh <(curl ...)
+_FETCH_RUN = re.compile(r"(?:^|[\s;&|(])(?:sh|bash|zsh|dash|ksh|source|\.|python3?|perl|ruby|node)\s+(?:-\w+\s+)*"
+                        r"<\(\s*(?:curl|wget)\b")
+_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "python", "python3", "perl", "ruby", "node", "php"}
 # the environment's secrets, which a command's output would carry to the model's provider
 # bare `set` prints the environment; `set x to ...` is AppleScript's everyday assignment (and `set -e` a shell option)
 _SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:(?:printenv|export\s+-p)\s*(?:$|[;&|)`'\"]|\s\w)|set\s*(?:$|[;&|)`]))"
@@ -205,6 +209,20 @@ def _only_unstages(seg: list[str]) -> bool:
     return bool({"--staged", "-S"} & set(seg)) and not {"--worktree", "-W"} & set(seg)
 
 
+def _runs_a_download(segs: list[list[str]]) -> bool:
+    """Does a segment run a file an earlier `curl -o`/`wget -O` wrote (`sh a.sh`, `./a.sh`, `source a.sh`)?"""
+    got: set[str] = set()
+    for seg in segs:
+        prog = os.path.basename(seg[0])
+        if prog in ("curl", "wget"):
+            flags = ("-o", "--output") if prog == "curl" else ("-O", "--output-document")
+            got |= {os.path.basename(seg[i + 1]) for i, t in enumerate(seg[:-1]) if t in flags}
+            got |= {os.path.basename(t.split("=", 1)[1]) for t in seg if t.startswith(tuple(f + "=" for f in flags))}
+        elif got and (prog in got or prog in _RUNNERS and any(os.path.basename(t) in got for t in seg[1:])):
+            return True
+    return False
+
+
 def command_risk(cmd: str) -> str | None:
     """Why `cmd` waits for the person's yes, or None to run it at once. It asks when the command may not be undone
     (deletes, overwrites, empties the Trash, quits apps), sends something off this Mac, changes system settings or
@@ -223,13 +241,15 @@ def command_risk(cmd: str) -> str | None:
         return "runs a program inline that deletes, writes, runs commands or uses the network"
     if _PRIVATE.search(cmd):
         return "reads private data, which would go to the model's provider"
-    if _RUNS_HIDDEN.search(cmd):
+    if _RUNS_HIDDEN.search(cmd) or _FETCH_RUN.search(cmd):
         return "runs code it can't show"
     try:
         toks = _tokens(cmd)
     except ValueError:
         return "can't be read"
     segs = _segments(toks)
+    if _runs_a_download(segs):
+        return "runs code it can't show"
     for seg in segs:
         words = [os.path.basename(t) for t in seg]
         for why, progs in _ASK_PROGRAMS.items():
