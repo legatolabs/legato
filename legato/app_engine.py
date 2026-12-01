@@ -129,7 +129,7 @@ _INLINE_RISK = re.compile(r"remove|unlink|rmtree|rmdir|truncate|subprocess|\bsys
                           r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.|"
                           r"\brm(?:Sync)?\s*\(|require\s*\(\s*['\"](?:node:)?fs\b", re.I)
 # a shell or interpreter reading a download straight in: sh <(curl ...)
-_FETCH_RUN = re.compile(r"(?:^|[\s;&|(])(?:sh|bash|zsh|dash|ksh|source|\.|python3?|perl|ruby|node)\s+(?:-\w+\s+)*"
+_FETCH_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:sh|bash|zsh|dash|ksh|source|\.|python3?|perl|ruby|node)\s+(?:-\w+\s+)*"
                         r"<\(\s*(?:curl|wget)\b")
 _RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "python", "python3", "perl", "ruby", "node", "php"}
 # the environment's secrets, which a command's output would carry to the model's provider
