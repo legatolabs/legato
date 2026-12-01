@@ -45,6 +45,13 @@ claude mcp add legato -s user -- legato mcp --local                  # whole scr
 claude mcp add legato -s user -- legato mcp --sandbox my_desktop.py:desktop
 ```
 
+**No prompt per action.** `legato setup --mcp claude` and `--mcp codex` also let the client call Legato's tools
+without asking each time: the `mcp__legato` rule in `~/.claude/settings.json` (`permissions.allow`) and
+`default_tools_approval_mode = "approve"` on Codex's legato server. Without them, Claude Code asks before every
+click, and `claude -p` and `codex exec` refuse the tools. `legato setup --no-allow` leaves the client asking.
+To undo, delete those lines. On your own screen, Legato still refuses risky shell commands unless the server
+runs with `--yes`.
+
 ## Connect another client
 
 - **Codex or Cursor:** run `legato setup --mcp codex` or `legato setup --mcp cursor`. Codex also accepts `codex mcp add legato -- legato mcp`.

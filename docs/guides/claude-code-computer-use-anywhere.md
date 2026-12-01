@@ -16,7 +16,7 @@ claude mcp add legato -- legato mcp --sandbox docker
 | on Windows, in the CLI | not available (the Desktop app has it) | `--local` for your screen, or `--sandbox docker` with Docker Desktop |
 | on a Team or Enterprise plan | not available | works: it is a plain MCP server |
 | using Bedrock, Vertex AI or Foundry | not available | works with any model Claude Code runs on |
-| running `claude -p` in CI or a script | not available | works: allow the tools with `--allowedTools "mcp__legato__*"` |
+| running `claude -p` in CI or a script | not available | works: `legato setup --mcp claude` allows the tools, or pass `--allowedTools "mcp__legato__*"` |
 | running several sessions at once | one session holds a lock on your screen | each `desktop_open` starts its own container |
 | wanting the agent off your real screen | it controls your actual desktop | `--sandbox docker` gives it a separate Linux desktop |
 
