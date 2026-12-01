@@ -10,7 +10,7 @@ Follow https://legato.computer/setup.md (the steps for coding agents). In short:
 2. For a coding agent, register the current client with `legato setup --mcp claude` (or `codex`, `cursor`, `claude-desktop`). This step needs no model key. Reconnect the client. Use the desktop the user chose; the unsaved default is a background window on macOS and the actual screen on Windows or Linux/X11. Choose Docker for a headless runner or to keep input off the person's screen.
 3. For delegation or a CLI/Python run, check `legato setup --json` and configure a vision model with `legato setup`. It accepts an existing provider environment variable or a local vision server. The setup guide covers noninteractive keys and custom endpoints.
 4. For a local Mac desktop, check the host app's Accessibility and Screen Recording permissions with `legato doctor`.
-5. Verify in the connected client: ask it to open example.com in a browser and read the main heading. Look for a Legato tool call and the answer "Example Domain".
+5. Verify in the connected client: ask it to open example.com in a browser and read the page's title. Look for a Legato tool call and the answer "Example Domain".
 
 ## Use it
 
