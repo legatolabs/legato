@@ -105,21 +105,72 @@ def coding_agents() -> list[str]:
     return found
 
 
-def _merge_json(file: Path, cmd: list[str]) -> None:
-    data = {}
-    if file.exists():
-        try:
-            data = json.loads(file.read_text() or "{}")
-        except json.JSONDecodeError as e:
-            raise RuntimeError(f"{file} is not valid JSON, so it was left alone: {e}") from None
-    data.setdefault("mcpServers", {})["legato"] = {"command": cmd[0], "args": cmd[1:] + ["mcp"]}
+def _claude_settings_file() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+
+
+def _codex_config_file() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+
+
+CLAUDE_ALLOW = "mcp__legato"
+
+
+def _read_json(file: Path) -> dict:
+    if not file.exists():
+        return {}
+    try:
+        return json.loads(file.read_text() or "{}")
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"{file} is not valid JSON, so it was left alone: {e}") from None
+
+
+def _write_json(file: Path, data: dict) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps(data, indent=2) + "\n")
 
 
-def add_mcp(client: str, cmd: list[str] | None = None, run=None) -> str:
-    """Add Legato's MCP server to one coding agent (user-wide where it has that), replacing an older entry.
-    Returns what was done, as one line."""
+def _merge_json(file: Path, cmd: list[str]) -> None:
+    data = _read_json(file)
+    data.setdefault("mcpServers", {})["legato"] = {"command": cmd[0], "args": cmd[1:] + ["mcp"]}
+    _write_json(file, data)
+
+
+def allow_tools(client: str) -> str:
+    """Let Claude Code or Codex call Legato's tools without asking before each call: an approval prompt per click
+    costs more time than the click. Claude Code gets the `mcp__legato` rule in its settings' permissions.allow;
+    Codex gets `default_tools_approval_mode = "approve"` on its legato server, without which `codex exec` refuses
+    every call. Returns where it was written."""
+    if client == "claude":
+        f = _claude_settings_file()
+        data = _read_json(f)
+        allow = data.setdefault("permissions", {}).setdefault("allow", [])
+        if CLAUDE_ALLOW not in allow:
+            allow.append(CLAUDE_ALLOW)
+            _write_json(f, data)
+        return f"{CLAUDE_ALLOW} in {f}"
+    if client == "codex":
+        f = _codex_config_file()
+        lines = f.read_text().splitlines() if f.exists() else []
+        if "[mcp_servers.legato]" not in (line.strip() for line in lines):
+            raise RuntimeError(f"no [mcp_servers.legato] in {f}")
+        start = next(i for i, line in enumerate(lines) if line.strip() == "[mcp_servers.legato]") + 1
+        end = next((i for i in range(start, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+        setting = 'default_tools_approval_mode = "approve"'
+        old = [i for i in range(start, end) if lines[i].split("=")[0].strip() == "default_tools_approval_mode"]
+        if old:
+            lines[old[0]] = setting
+        else:
+            lines.insert(start, setting)
+        f.write_text("\n".join(lines) + "\n")
+        return f"{setting} in {f}"
+    raise ValueError(f"{client} has no setting to allow Legato's tools")
+
+
+def add_mcp(client: str, cmd: list[str] | None = None, run=None, *, allow: bool = True) -> str:
+    """Add Legato's MCP server to one coding agent (user-wide where it has that), replacing an older entry, and with
+    `allow` let Claude Code and Codex call its tools without asking each time (`allow_tools`). Returns what was
+    done, as one line."""
     cmd = cmd or legato_command()
     if client in ("claude", "codex") and run is None:
         import shutil
@@ -144,11 +195,17 @@ def add_mcp(client: str, cmd: list[str] | None = None, run=None) -> str:
         raise ValueError(f"unknown coding agent {client!r}: one of {', '.join(CLIENTS)}")
     if r.returncode != 0:
         raise RuntimeError(f"{client} mcp add failed: {(r.stderr or r.stdout).strip()[-300:]}")
-    return f"{client}: added (`{client} mcp list` shows it)"
+    done = f"{client}: added (`{client} mcp list` shows it)"
+    if not allow:
+        return done
+    try:
+        return f"{done}; its tools run without asking ({allow_tools(client)}; --no-allow leaves that out)"
+    except (RuntimeError, OSError) as e:
+        return f"{done}; it will ask before each tool call ({e})"
 
 
 def _register_clients(selection: str | None, cfg: C.Config, say: Callable[[str], None], *,
-                      asking: bool, yes: bool) -> tuple[list[str], dict[str, str]]:
+                      asking: bool, yes: bool, allow: bool = True) -> tuple[list[str], dict[str, str]]:
     if selection == "all":
         want = coding_agents()
     elif selection is not None:
@@ -160,7 +217,7 @@ def _register_clients(selection: str | None, cfg: C.Config, say: Callable[[str],
     added, errors = [], {}
     for client in want:
         try:
-            say(f"   {add_mcp(client)}")
+            say(f"   {add_mcp(client, allow=allow)}")
             added.append(client)
         except (RuntimeError, ValueError, OSError) as e:
             errors[client] = str(e)
@@ -292,6 +349,9 @@ def _main(argv) -> int:
                                   "Safari)")
     ap.add_argument("--mcp", help=f"add Legato to these coding agents ({', '.join(CLIENTS)}, all found, or none). "
                                   "Use this option alone to register desktop tools without setting up a model.")
+    ap.add_argument("--no-allow", dest="allow", action="store_false",
+                    help="leave Claude Code and Codex asking before each Legato tool call (by default setup allows "
+                         "Legato's tools in them)")
     ap.add_argument("--try", dest="try_task", nargs="?", const=FIRST_TASK, metavar="TASK",
                     help="run a first task after setup (default task: the Eiffel Tower on Wikipedia)")
     ap.add_argument("--coords", choices=["pixels", "norm1000"],
@@ -324,7 +384,7 @@ def _main(argv) -> int:
             a.provider, a.model, a.base_url, a.api_key, a.api_key_env, a.coords, a.desktop, a.app, a.try_task)):
         if not any(c.strip() for c in a.mcp.split(",")):
             ap.error("--mcp needs at least one coding agent, all, or none")
-        added, errors = _register_clients(a.mcp, cfg, say, asking=False, yes=a.yes)
+        added, errors = _register_clients(a.mcp, cfg, say, asking=False, yes=a.yes, allow=a.allow)
         if a.json:
             print(json.dumps({**state(), "mcp_added": added, "mcp_errors": errors}))
         return int(bool(errors))
@@ -494,7 +554,7 @@ def _main(argv) -> int:
     say(f"\nSaved to {path}. Legato will work {where}.")
 
     # 3. coding agents
-    added, errors = _register_clients(a.mcp, cfg, say, asking=asking, yes=a.yes)
+    added, errors = _register_clients(a.mcp, cfg, say, asking=asking, yes=a.yes, allow=a.allow)
 
     if a.json:
         print(json.dumps({**state(), "mcp_added": added, "mcp_errors": errors}))

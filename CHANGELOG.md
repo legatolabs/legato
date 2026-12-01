@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`legato setup --mcp claude` and `--mcp codex` stop the approval prompt on every action.** Setup now adds
+  `mcp__legato` to Claude Code's `permissions.allow` and sets `default_tools_approval_mode = "approve"` on Codex's
+  legato server. Before, Claude Code asked before each click (7 times for a simple Wikipedia search), and
+  `claude -p` and `codex exec` refused the tools. `--no-allow` keeps the old behaviour.
+
 ## 0.3.6
 
 - **Background mode on macOS 26 no longer works blind while the screen is recorded.** Once anything records the
