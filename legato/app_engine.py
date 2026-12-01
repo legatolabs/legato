@@ -126,7 +126,8 @@ _SHELL_C = re.compile(r"(?:^|[\s;&|(`'\"])(?:/bin/|/usr/bin/)?(?:sh|bash|zsh|das
 # a program written inline (python3 -c "...", node -e "...") that deletes, writes, runs programs or uses the network
 _INLINE = re.compile(r"(?:^|[\s;&|(`'\"])(?:python3?|perl|ruby|node|php)\s+(?:-\w+\s+)*-[ce]\b", re.I)
 _INLINE_RISK = re.compile(r"remove|unlink|rmtree|rmdir|truncate|subprocess|\bsystem\s*\(|popen|\bexec|\beval|spawn|"
-                          r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.", re.I)
+                          r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.|"
+                          r"\brm(?:Sync)?\s*\(|require\s*\(\s*['\"](?:node:)?fs\b", re.I)
 # the environment's secrets, which a command's output would carry to the model's provider
 # bare `set` prints the environment; `set x to ...` is AppleScript's everyday assignment (and `set -e` a shell option)
 _SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:(?:printenv|export\s+-p)\s*(?:$|[;&|)`'\"]|\s\w)|set\s*(?:$|[;&|)`]))"

@@ -495,6 +495,18 @@ def test_replacing_a_file_that_is_there_asks_and_making_a_new_one_does_not(tmp_p
     assert command_risk("ls ~/Documents 2>/dev/null") is None
 
 
+@pytest.mark.parametrize("cmd,ask", [
+    ("node -e \"require('fs').rmSync('x',{recursive:true})\"", True),
+    ("node -e \"require('node:fs').unlinkSync('a.txt')\"", True),
+    ("node -e \"const {rmSync}=require('fs'); rmSync('x')\"", True),
+    ("node -e \"console.log(1+1)\"", False), ("node -e \"console.log(require('path').join('a','b'))\"", False),
+])
+def test_an_inline_node_program_that_uses_fs_asks(cmd, ask):
+    """node -e "require('fs').rmSync(...)" deleted a folder unasked: `fs.` alone was matched, not require('fs')."""
+    from legato.app_engine import command_risk
+    assert (command_risk(cmd) is not None) is ask, cmd
+
+
 def test_the_shell_is_offered_only_when_the_app_allows_it_and_asks_before_other_commands(tmp_path, monkeypatch):
     import legato.app_engine as eng
     from legato.tools import ToolCall
