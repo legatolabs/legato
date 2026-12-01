@@ -510,7 +510,8 @@ def test_an_inline_node_program_that_uses_fs_asks(cmd, ask):
 @pytest.mark.parametrize("cmd,ask", [
     ("git restore .", True), ("git restore src/app.js", True), ("git restore --staged --worktree a.txt", True),
     ("git restore -W a.txt", True), ("git checkout .", True), ("git stash drop", True), ("git stash clear", True),
-    ("cd ~/proj && git restore .", True),
+    ("cd ~/proj && git restore .", True), ("git -C ~/proj restore .", True), ("git -c a.b=c stash drop", True),
+    ("git --git-dir=.git --work-tree=. checkout .", True), ("git -C ~/proj push", True), ("git -C ~/proj status", False),
     ("git restore --staged a.txt", False), ("git restore -S a.txt", False), ("git checkout main", False),
     ("git checkout -b fix", False), ("git stash", False), ("git stash list", False), ("git stash pop", False),
 ])
