@@ -26,10 +26,13 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import functools
 import logging
+import math
 import re
 import shlex
 import subprocess
+import threading
 import sys
 import time
 import uuid
@@ -38,14 +41,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, Literal
 
+from pydantic import StrictInt
 from typing_extensions import NotRequired, TypedDict
 
 from legato.actions import ALIASES, KINDS, Action, norm_keys
-from legato.env import Env
+from legato.env import Env, Obs
 from legato.harness import RunResult, _Limits
 from legato.safety import Denied, Stopped, Unavailable
 from legato.settle import Waiter, digest
 from legato.tools import local_shell
+from legato.visual_wait import LAUNCH_RULE, VisualWaitArgumentError, wait_visual
 
 try:                                   # mcp >= 2
     from mcp.server.mcpserver import Image
@@ -64,8 +69,6 @@ def _said(fn):
     """The tool's failure with its reason, for the client: the MCP library shows the model only "Error executing tool
     <name>" for any exception but ToolError, and the reason (a window that can't be captured, an app that won't open)
     stays in the server's log."""
-    import functools
-
     @functools.wraps(fn)
     def tool(*args, **kwargs):
         try:
@@ -77,7 +80,24 @@ def _said(fn):
     return tool
 
 
-LAUNCH_RULE = {"launch": {"floor": 0.5, "quiet": 1.0, "min_same": 2}}   # once the window starts drawing
+def _cancellable_tool(fn):
+    """Run polling work off the server loop so incoming cancellations reach its worker."""
+    handler = _said(fn)
+    if NEW_MCP:
+        return handler
+
+    import anyio
+
+    @functools.wraps(fn)
+    async def legacy_tool(*args, **kwargs):
+        try:
+            return await anyio.to_thread.run_sync(functools.partial(handler, *args, **kwargs))
+        finally:
+            # SDK 1 already answered a cancelled request. A second reply closes its session.
+            await anyio.lowlevel.checkpoint_if_cancelled()
+    return legacy_tool
+
+
 PAGE_RULE = {"page": {"floor": 0.1, "quiet": 0.3, "min_same": 2}}       # a page already loaded: until it is drawn
 
 
@@ -230,17 +250,25 @@ def e2b_factory(resolution: tuple[int, int]):
     return providers.e2b(*resolution)
 
 
-def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85) -> Image:
+def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85, *, desktop: dict | None = None) -> Image:
     """A screenshot for the agent: JPEG by default (the same pixels in about a fifth of the bytes, as the harness
     sends), PNG as it came with image_format="png" or when Pillow can't read it."""
     if image_format == "jpeg":
+        cacheable = desktop is not None and type(png) is bytes
+        previous = desktop.get("last_jpeg") if cacheable else None
+        if previous is not None and previous[0] == quality and previous[1] == png:
+            return Image(data=previous[2], format="jpeg")
         try:
             import io
 
             from PIL import Image as PILImage
             buf = io.BytesIO()
             PILImage.open(io.BytesIO(png)).convert("RGB").save(buf, format="JPEG", quality=quality)
-            return Image(data=buf.getvalue(), format="jpeg")
+            encoded = buf.getvalue()
+            if cacheable:
+                # A fresh capture produced the same immutable PNG. Only reuse the conversion.
+                desktop["last_jpeg"] = quality, png, encoded
+            return Image(data=encoded, format="jpeg")
         except Exception:  # noqa: BLE001 - never fail an action over the encoding
             pass
     return Image(data=png, format="png")
@@ -301,7 +329,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         f"checking what is on screen. Follow the user's choice of tool or desktop. {first_call} "
         "Reuse an open desktop for follow-up actions. Close desktops you opened when finished. "
         "desktop_act uses pixel coordinates of the latest screenshot and returns as soon as the screen "
-        f"has settled, so there is no need to wait or take extra screenshots. {shell_hint} desktop_read gives a "
+        "has settled, so there is no need to wait or take extra screenshots. For an independently updating panel, "
+        "desktop_wait(until='change', region=...) returns its first visible change. Inspect the image before acting. "
+        f"{shell_hint} desktop_read gives a "
         "window's text without a screenshot (a Mac background window, a Windows screen, or a desktop with a reader)."
         + (" " + about if about else "")))
     from legato import __version__
@@ -327,11 +357,19 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             f.write(json.dumps({"t": round(time.time() - d["opened"], 3), "step": d["n"], "event": event,
                                 "screenshot": name if png else None, **detail}) + "\n")
 
-    def shot(d: dict) -> Image:
+    def publish_frame(d: dict, obs: Obs) -> None:
+        # The caller holds the desktop's frame lock. A provider can reuse the same bytes across captures.
+        d["wh"], d["png"] = (obs.width, obs.height), obs.screenshot
+        d["frame_number"] = d.get("frame_number", 0) + 1
+
+    def capture(d: dict) -> bytes:
         obs = d["env"].observe()
-        d["wh"] = (obs.width, obs.height)
-        d["png"] = obs.screenshot
-        return to_image(obs.screenshot, image_format)
+        with d["frame_lock"]:
+            publish_frame(d, obs)
+        return obs.screenshot
+
+    def shot(d: dict) -> Image:
+        return to_image(capture(d), image_format, desktop=d)
 
     def get(desktop_id: str) -> dict:
         if desktop_id not in desks:
@@ -352,7 +390,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         with ExitStack() as opening:
             opening.callback(providers.close, sb)
             did = uuid.uuid4().hex[:12]
-            d = {"sb": sb, "env": env, "wh": (width, height), "opened": time.time()}
+            d = {"sb": sb, "env": env, "wh": (width, height), "opened": time.time(), "frame_lock": threading.Lock()}
             note, started, failed = "", None, None
             if url or app:
                 if not callable(getattr(env, "shell", None)):
@@ -413,7 +451,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     env.open_url(url)
                     Waiter(lambda: env.observe().screenshot, PAGE_RULE).settle("page", cap_s=5.0, poll_s=0.1)
                 did = uuid.uuid4().hex[:12]
-                d = {"sb": close, "env": env, "wh": (0, 0), "opened": time.time()}
+                d = {"sb": close, "env": env, "wh": (0, 0), "opened": time.time(), "frame_lock": threading.Lock()}
                 img = shot(d)
                 w, h = d["wh"]
                 what = env.describe() if hasattr(env, "describe") else f"{app}'s window"
@@ -435,12 +473,14 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     def desktop_act(desktop_id: str, action: str, x: int | None = None, y: int | None = None, text: str | None = None,
                     keys: str | None = None, direction: str | None = None, amount: int | None = None,
                     end_x: int | None = None, end_y: int | None = None,
-                    observation: Literal["screenshot", "text"] = "screenshot") -> list:
+                    observation: Literal["screenshot", "text", "immediate"] = "screenshot") -> list:
         """Act on the desktop and return the settled screen. action: click, double_click, triple_click, right_click
         (x, y); type (text); key (keys, e.g. "ctrl+s", "Return"); scroll (direction up/down/left/right, amount,
         optional x, y); drag (x, y to end_x, end_y); wait. Coordinates are pixels of the latest screenshot.
         Request observation="text" to read the resulting window in the same call. If the reader is unavailable,
-        the reply includes the settled screenshot. Use the default screenshot for canvases, drags and layout."""
+        the reply includes the settled screenshot. For continuously moving scenes on a local screen or a direct
+        input provider, observation="immediate" captures once after dispatch. This frame can precede the
+        application's reaction. Inspect again before repeating an input whose effect is unclear."""
         d = get(desktop_id)
         kind = ALIASES.get(action.strip().lower(), action.strip().lower())
         if kind not in KINDS or kind in ("done", "fail"):
@@ -462,9 +502,15 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 raise ToolError("scroll coordinates need both x and y")
         a = Action(kind, x=x, y=y, x2=end_x, y2=end_y, text=text, keys=norm_keys(keys) if keys else None,
                    direction=direction, amount=amount)
+        act = d["env"].act
+        if observation == "immediate":
+            if kind == "wait":
+                raise ToolError("Use desktop_screenshot for a fresh frame without input.")
+            if "settle" not in inspect.signature(act).parameters:
+                raise ToolError("This desktop does not support immediate observation. Use a settled screenshot.")
         t = time.monotonic()
         try:
-            obs = d["env"].act(a)
+            obs = act(a, settle=False) if observation == "immediate" else act(a)
         except Stopped as e:
             raise ToolError(f"The person at this computer stopped the agent ({e}). Do not act again until they "
                             "ask you to.") from None
@@ -477,11 +523,15 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                                 f"asked ({e}). Ask the user: they can allow them by starting `legato mcp --yes`.") \
                     from None
             raise ToolError(f"Not run: the person at this computer did not allow it ({e}).") from None
-        d["wh"], d["png"] = (obs.width, obs.height), obs.screenshot
+        with d["frame_lock"]:
+            publish_frame(d, obs)
         last = d["env"].last
         note = (f"{a.describe()}: done in {time.monotonic() - t:.2f} s "
                 f"(waited {last.get('settle_s', 0.0):.2f} s for the screen)")
-        keep(desktop_id, kind, obs.screenshot, action=a.describe(), settle_s=round(last.get("settle_s", 0.0), 3))
+        if observation == "immediate":
+            note = f"{a.describe()}: input sent. This is the first capture after dispatch. The app may still be drawing."
+        keep(desktop_id, kind, obs.screenshot, action=a.describe(), settle_s=round(last.get("settle_s", 0.0), 3),
+             **({"observation": "immediate"} if observation == "immediate" else {}))
         if observation == "text":
             # Input already ran. A reader failure must never invite the client to retry the action.
             try:
@@ -498,15 +548,16 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             except Exception:
                 logging.getLogger(__name__).debug("Could not read window after action", exc_info=True)
             note += "\nNo window text available. Showing the settled screenshot."
-        return [note, to_image(obs.screenshot, image_format)]
+        return [note, to_image(obs.screenshot, image_format, desktop=d)]
 
     @srv.tool()
     @_said
     def desktop_screenshot(desktop_id: str) -> Image:
         """The current screen of an open desktop."""
-        img = shot(get(desktop_id))
-        keep(desktop_id, "screenshot", desks[desktop_id]["png"])
-        return img
+        d = get(desktop_id)
+        png = capture(d)
+        keep(desktop_id, "screenshot", png, state=d)
+        return to_image(png, image_format, desktop=d)
 
     def read_text(d: dict, max_chars: int, timeout_s: float = 20.0, *, include_points: bool = False) -> str:
         env = d["env"]
@@ -541,61 +592,112 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         keep(desktop_id, "read", None, chars=len(text), seconds=round(time.monotonic() - t, 3))
         return text
 
-    @srv.tool()
-    @_said
-    def desktop_wait(desktop_id: str, text: str | None = None, timeout_s: float = 10.0) -> list:
-        """Wait for a window or page that is on its way, for example after desktop_shell started an app. text: wait
-        until the window's text (what desktop_read gives, so where desktop_read works) contains it, ignoring case;
-        returns the lines that have it, with no screenshot. Without text: wait until the screen differs from the
-        last screenshot you got and holds still, on any desktop; returns the new screenshot. timeout_s: 1 to 120
-        (default 10). Text that never came is an error that says what the window read instead."""
+    def desktop_wait(desktop_id: str, text: str | None = None, timeout_s: float = 10.0,
+                     until: Literal["settled", "change"] = "settled", region: list[StrictInt] | None = None) -> list:
+        """Wait for a page or window. With text, wait for a case-insensitive match and return matching lines as
+        desktop_read sees them. Without text, wait for the screen to change from the last screenshot and hold still.
+        Use until="change" for the first visible change, which can be mid-animation. Optionally watch a region
+        [left, top, right, bottom] in pixels of that screenshot, excluding the right and bottom edges. Visual waits
+        return the whole screenshot for inspection. timeout_s ranges from 1 to 120 seconds (default 10)."""
         d = get(desktop_id)
+        if text is not None and (until != "settled" or region is not None):
+            raise ToolError("text waits cannot use a region or until='change'")
+        if not math.isfinite(timeout_s):
+            raise ToolError("timeout_s must be finite")
         cap = min(max(float(timeout_s), 1.0), 120.0)
+        with d["frame_lock"]:
+            previous, frame_number = d["png"], d["frame_number"]
+        from anyio.from_thread import check_cancelled
+
+        pinned = until == "change" or region is not None
+
+        def check_active():
+            check_cancelled()
+            if desks.get(desktop_id) is not d:
+                raise ToolError("the desktop was closed during desktop_wait")
+            if pinned and d["frame_number"] != frame_number:
+                raise ToolError("another observation replaced the last screenshot during desktop_wait")
+
+        def on_desktop(fn, *args, **kwargs):
+            if NEW_MCP:
+                return fn(*args, **kwargs)
+            # SDK 1 opened the capture device on the server loop. Keep reads on its owning thread.
+            from anyio.from_thread import run_sync
+            return run_sync(functools.partial(fn, *args, **kwargs))
+
         t = time.monotonic()
         if text:
             want, seen = text.casefold(), ""
             wake = getattr(d["env"], "wait_for_text_change", None)
             while True:
+                check_active()
                 remaining = cap - (time.monotonic() - t)
                 if remaining <= 0:
                     break
                 try:
-                    seen = read_text(d, 100_000, timeout_s=min(20.0, remaining))
+                    seen = on_desktop(read_text, d, 100_000, timeout_s=min(20.0, remaining))
                 except RuntimeError as e:         # no window to read yet
                     seen, hit = f"(nothing: {e})", []
                 else:
                     hit = [line.strip() for line in seen.splitlines() if want in line.casefold()]
                 took = time.monotonic() - t
                 if hit:
-                    keep(desktop_id, "wait", None, text=text, seconds=round(took, 3), found=True)
+                    with d["frame_lock"]:
+                        check_active()
+                        keep(desktop_id, "wait", None, text=text, seconds=round(took, 3), found=True)
                     return [f"{text!r} is there after {took:.1f} s: {seen.splitlines()[0]}\n" + "\n".join(hit[:5])]
                 if took >= cap:
                     break
                 pause = min(0.3, cap - took)
                 if callable(wake):
-                    wake(pause)                 # a notification can wake a read; only the read can match
+                    on_desktop(wake, pause)                 # a notification can wake a read; only the read can match
                 else:
                     time.sleep(pause)
             took = time.monotonic() - t
-            keep(desktop_id, "wait", None, text=text, seconds=round(took, 3), found=False)
+            with d["frame_lock"]:
+                check_active()
+                keep(desktop_id, "wait", None, text=text, seconds=round(took, 3), found=False)
             raise ToolError(f"{text!r} was not in the window after {took:.0f} s. It reads:\n{seen[:800]}")
         env = d["env"]
+        try:
+            result = wait_visual(env, previous, until=until, region=region, timeout_s=cap,
+                                 check_cancel=check_active, capture_on=None if NEW_MCP else on_desktop,
+                                 clock=time.monotonic, sleep=time.sleep)
+        except VisualWaitArgumentError as e:
+            raise ToolError(str(e)) from None
+        obs, status, took = result.obs, result.status, result.elapsed_s
+        subject = "the watched region" if region is not None else "the screen"
+        if status == "settled":
+            message = f"{subject} changed and held still after {took:.1f} s"
+        elif status == "unsettled":
+            message = f"{subject} changed, but did not hold still long enough within {cap:g} s"
+        elif status == "changed":
+            message = f"{subject} changed after {took:.1f} s. The full screenshot may be mid-animation. Inspect it before acting."
+        elif status == "geometry_changed":
+            message = "the screenshot size changed. Inspect the new full screenshot before using coordinates."
+        else:
+            message = f"{subject} did not change in {took:.0f} s: it is as in your last screenshot"
+        # An ordinary whole-screen wait can coexist with a preview polling desktop_screenshot.
+        # If the preview published during the wait, refresh before returning, as the original waiter did.
+        version = d["frame_number"]
+        if not pinned and version != frame_number:
+            check_active()
+            obs = on_desktop(env.observe)
+        with d["frame_lock"]:
+            check_active()
+            # If yet another frame arrived during that final capture, use the one already published.
+            replaced = d["frame_number"] != version
+            png = d["png"] if replaced else obs.screenshot
+            img = to_image(png, image_format, desktop=d)
+            check_active()
+            if not replaced:
+                publish_frame(d, obs)
+            detail = {"until": until, "region": region, "status": status} if pinned else {}
+            keep(desktop_id, "wait", png, seconds=round(took, 3),
+                 changed=status != "unchanged", settled=status == "settled", **detail)
+        return [message, img]
 
-        def grab() -> bytes:
-            return env.observe().screenshot
-        before = digest(d["png"]) if d.get("png") else None
-        changed = before is None
-        while not changed and time.monotonic() - t < cap:
-            changed = digest(grab()) != before
-            if not changed:
-                time.sleep(0.15)
-        if changed:
-            Waiter(grab, LAUNCH_RULE).settle("launch", cap_s=max(cap - (time.monotonic() - t), 1.0), poll_s=0.15)
-        img = shot(d)
-        took = time.monotonic() - t
-        keep(desktop_id, "wait", d["png"], seconds=round(took, 3), changed=changed)
-        return [f"the screen changed and held still after {took:.1f} s" if changed else
-                f"the screen did not change in {took:.0f} s: it is as in your last screenshot", img]
+    srv.tool()(_cancellable_tool(desktop_wait))
 
     @_said
     def desktop_shell(desktop_id: str, command: str, timeout_s: float = 30.0) -> str:
@@ -663,7 +765,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         try:
             if limits.hit(initial):
                 initial.wall_s = time.monotonic() - start
-                return _task_result(initial, to_image(get(desktop_id)["png"], image_format))
+                d = get(desktop_id)
+                return _task_result(initial, to_image(d["png"], image_format, desktop=d))
             from legato.local import LocalEnv
             new_sandbox = close_after and background is None and not isinstance(get(desktop_id)["env"], LocalEnv)
             res, img = run_task(desktop_id, task, choice, max_steps, limits, start)
@@ -720,11 +823,19 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     desktop_run_task.__annotations__["return"] = RUN_RETURN
     srv.tool(description=f"{first_call}\n{inspect.getdoc(desktop_run_task)}")(_said(desktop_run_task))
 
+    def take_desktop(did: str) -> dict | None:
+        d = desks.get(did)
+        if d is not None:
+            with d["frame_lock"]:
+                if desks.get(did) is d:
+                    return desks.pop(did)
+        return None
+
     @srv.tool()
     @_said
     def desktop_close(desktop_id: str) -> str:
         """Stop a desktop. In the background, the window desktop_open(url=...) opened is closed; the app stays."""
-        d = desks.pop(desktop_id, None)
+        d = take_desktop(desktop_id)
         if d is None:
             return f"no open desktop {desktop_id!r}"
         try:
@@ -735,7 +846,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 
     def close_left() -> None:
         for did in list(desks):
-            d = desks.pop(did, None)
+            d = take_desktop(did)
             if d is not None:
                 try:
                     providers.close(d["sb"])
