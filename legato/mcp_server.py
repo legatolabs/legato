@@ -967,14 +967,21 @@ def _exit_on_hangup(close: Callable[[], None]) -> None:
     """On SIGTERM or SIGHUP, close the open desktops and exit. Python dies on them without running atexit, which left
     each open Docker desktop running for good and each E2B one billing for its hour. MCP clients send SIGTERM to a
     server that does not exit when they close its stdin, and a closed terminal sends SIGHUP. The exit is immediate
-    because a normal one waits for the thread reading stdin, which a client that keeps stdin open never ends."""
+    because a normal one waits for the thread reading stdin, which a client that keeps stdin open never ends. The
+    closing runs on a thread of its own: the handler interrupts the main thread, which may hold a lock it needs."""
     import signal
 
-    def leave(signum, frame):
+    stopping = threading.Lock()
+
+    def stop(code: int) -> None:
         try:
             close()
         finally:
-            os._exit(128 + signum)
+            os._exit(code)
+
+    def leave(signum, frame):
+        if stopping.acquire(blocking=False):  # a second signal while closing changes nothing
+            threading.Thread(target=stop, args=(128 + signum,), daemon=True).start()
     for name in ("SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), leave)
