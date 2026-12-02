@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.8
 
 - **On a Linux screen, the agent no longer types into the terminal that runs it.** Legato now minimises that terminal
   while it has the screen (as on Windows), and refuses keystrokes while it is in front: a model that clicked it in
@@ -9,6 +9,8 @@
 - A display with no access control (Xvfb, a container) works without a `~/.Xauthority` file: python-xlib refused to
   connect without one.
 - With no model set up, `legato run` and `legato.run` now say that a coding agent needs none.
+- `legato.hosted`: `Agent(model=...)` and `run(model=...)` choose the Legato Cloud model (`GET /v1/models` lists them;
+  none means the service default), and one connection is kept across a task's requests.
 
 ## 0.3.7
 
