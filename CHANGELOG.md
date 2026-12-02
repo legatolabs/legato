@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`legato setup --mcp codex` says how to finish when Codex's sandbox blocks it.** Asked to set up Legato, Codex
+  runs setup in its default sandbox, where `~/.codex` is read-only, and setup failed with a Rust backtrace. It now
+  shows the cause, says to run the command in a terminal or outside the sandbox, and prints the lines to put in
+  `config.toml`. The setup guide for coding agents says the same.
 - **A git checkout now says when E2B and shell sandboxes run without the native helper.** Release wheels carry
   `legato-step`; a git checkout has none, so actions there silently used the Python helper. On the same E2B
   desktop that costs 124-645 ms an action (a key press that changes nothing: 1,228 ms against 583 ms; a click 786
