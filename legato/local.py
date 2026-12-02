@@ -132,29 +132,40 @@ class MacMouse:
                 time.sleep(0.03)
 
 
-def _type_x11_with_less(gui: Any, text: str) -> None:
-    """PyAutoGUI adds Shift to '<' even when X11 maps it to a dedicated unshifted key."""
+def _type_x11_angles(gui: Any, text: str) -> None:
+    """Use the dedicated X11 angle-bracket key when the active layout produces < unshifted and > with Shift."""
     from Xlib import X
 
-    # Check the actual keycode and connection used by this input backend. The process's DISPLAY may have changed.
+    # Use the same display and keycode as the input backend, even if the process's DISPLAY changed.
     backend = getattr(gui, "platformModule", None)
     conn = getattr(backend, "_display", None)
-    code = getattr(backend, "keyboardMapping", {}).get("<")
-    if conn is not None and code:
-        # The first two XKB groups occupy adjacent pairs in the core keymap. Read the live mapping.
-        group = (conn.screen().root.query_pointer().mask >> 13) & 3
-        row = conn.get_keyboard_mapping(code, 1)[0]
-        if group < 2 and 2 * group < len(row) and row[2 * group] == ord("<"):
-            for chunk in re.split("(<)", text):
-                if chunk == "<":
-                    gui.failSafeCheck()
-                    conn.xtest_fake_input(X.KeyPress, code)
-                    conn.xtest_fake_input(X.KeyRelease, code)
-                    conn.sync()
-                elif chunk:
-                    gui.write(chunk, interval=0.005)
-            return
-    gui.write(text, interval=0.005)
+    mapping = getattr(backend, "keyboardMapping", {})
+    code, shift = mapping.get("<"), mapping.get("shift")
+    if conn is None or not code or not shift:
+        gui.write(text, interval=0.005)
+        return
+    root = conn.screen().root
+    # The first two XKB groups occupy adjacent unshifted/shifted pairs in the core keymap.
+    group = (root.query_pointer().mask >> 13) & 3
+    row = conn.get_keyboard_mapping(code, 1)[0]
+    if group >= 2 or tuple(row[2 * group:2 * group + 2]) != (ord("<"), ord(">")):
+        gui.write(text, interval=0.005)
+        return
+    for chunk in re.findall(r"[<>]|[^<>]+", text):
+        if chunk not in ("<", ">"):
+            gui.write(chunk, interval=0.005)
+            continue
+        gui.failSafeCheck()
+        press_shift = chunk == ">" and not (root.query_pointer().mask & X.ShiftMask)
+        if press_shift:
+            conn.xtest_fake_input(X.KeyPress, shift)
+        try:
+            conn.xtest_fake_input(X.KeyPress, code)
+            conn.xtest_fake_input(X.KeyRelease, code)
+        finally:
+            if press_shift:
+                conn.xtest_fake_input(X.KeyRelease, shift)
+            conn.sync()
 
 
 def find_x11_display(env: dict | None = None, sockets: str = "/tmp/.X11-unix") -> dict[str, str]:
@@ -690,8 +701,8 @@ class LocalEnv(Env):
                 self._chord(["enter"])
             return
         if text.isascii():
-            if self._x11_gui and "<" in text:
-                _type_x11_with_less(self.gui, text)
+            if self._x11_gui and ("<" in text or ">" in text):
+                _type_x11_angles(self.gui, text)
             else:
                 self.gui.write(text, interval=0.005)
             return
