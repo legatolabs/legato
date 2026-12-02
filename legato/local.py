@@ -136,7 +136,7 @@ def find_x11_display(env: dict | None = None, sockets: str = "/tmp/.X11-unix") -
     """The X11 variables to add when they are missing: an MCP client may start Legato with a trimmed environment
     (Codex passes no DISPLAY or XAUTHORITY). DISPLAY: the only X server on this machine (its socket in
     /tmp/.X11-unix), none when there are several. XAUTHORITY: a display manager's cookie file (GDM keeps it in
-    /run/user/UID/gdm), only when ~/.Xauthority is missing."""
+    /run/user/UID/gdm), only when ~/.Xauthority is missing, else an empty one (os.devnull)."""
     env = os.environ if env is None else env
     add: dict[str, str] = {}
     if not env.get("DISPLAY"):
@@ -153,6 +153,8 @@ def find_x11_display(env: dict | None = None, sockets: str = "/tmp/.X11-unix") -
             if os.path.exists(f):
                 add["XAUTHORITY"] = f
                 break
+        else:          # no cookie anywhere: a display with no access control (Xvfb, a container); python-xlib
+            add["XAUTHORITY"] = os.devnull  # refuses to connect at all when ~/.Xauthority is missing
     return add
 
 
@@ -166,8 +168,9 @@ def _need(name: str):
             raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
         _without_mouseinfo()
     try:
-        with warnings.catch_warnings():                 # pyautogui's X11 module has an invalid '\e' escape: Python 3.12+
-            warnings.simplefilter("ignore", SyntaxWarning)  # prints a SyntaxWarning on its first import
+        # pyautogui's X11 module has an invalid '\e' escape: Python 3.12+ warns on its first import
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
             return __import__(name)
     except ImportError as e:
         raise ImportError(f'driving this computer needs {name}: pip install "legatolabs[local]"') from e
@@ -252,12 +255,96 @@ def hide_console() -> Callable[[], None]:
         return lambda: None
 
 
+# WM_CLASS words of terminal emulators: the window in front is hidden only when it is one of these
+_TERMINALS = ("terminal", "xterm", "konsole", "kitty", "alacritty", "wezterm", "tilix", "terminator", "urxvt",
+              "rxvt", "foot", "ghostty", "warp", "tabby", "hyper", "guake", "yakuake", "st-256color", "terminology")
+
+
+def _ancestors(pid: int) -> list[int]:
+    out = []
+    while pid > 1 and len(out) < 64:
+        out.append(pid)
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                pid = int(f.read().rpartition(")")[2].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return out
+
+
+def hide_x11_terminal() -> Callable[[], None]:
+    """Linux (X11): minimise the terminal window this program runs in, as hide_console does on Windows, and give
+    back a function that shows it again. The window is the one whose _NET_WM_PID is this process or a parent
+    (GNOME Terminal, Konsole, xterm), else the terminal's WINDOWID, else the window in front when it is a terminal
+    emulator (a terminal multiplexer hides the parent). None found, or no X server: nothing to do."""
+    if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
+        return lambda: None
+    try:
+        from Xlib import X, display, protocol
+        d = display.Display()
+        root = d.screen().root
+        atom = d.intern_atom
+        pids = set(_ancestors(os.getpid()))
+
+        def prop(w, name):
+            p = w.get_full_property(atom(name), X.AnyPropertyType)
+            return p.value if p is not None else []
+
+        win = None
+        for wid in prop(root, "_NET_CLIENT_LIST"):
+            w = d.create_resource_object("window", wid)
+            pid = prop(w, "_NET_WM_PID")
+            if len(pid) and int(pid[0]) in pids:
+                win = w
+                break
+        if win is None and os.environ.get("WINDOWID", "").isdigit():
+            win = d.create_resource_object("window", int(os.environ["WINDOWID"]))
+        if win is None:
+            active = prop(root, "_NET_ACTIVE_WINDOW")
+            if len(active) and active[0]:
+                w = d.create_resource_object("window", int(active[0]))
+                cls = " ".join(w.get_wm_class() or ()).lower()
+                if any(t in cls for t in _TERMINALS):
+                    win = w
+        if win is None:
+            return lambda: None
+        mask = X.SubstructureRedirectMask | X.SubstructureNotifyMask
+        root.send_event(protocol.event.ClientMessage(window=win, client_type=atom("WM_CHANGE_STATE"),
+                                                     data=(32, [3, 0, 0, 0, 0])), event_mask=mask)   # IconicState
+        d.sync()
+        released = False
+
+        def restore() -> None:
+            nonlocal released
+            if released:
+                return
+            released = True
+            try:
+                root.send_event(protocol.event.ClientMessage(window=win, client_type=atom("_NET_ACTIVE_WINDOW"),
+                                                             data=(32, [2, X.CurrentTime, 0, 0, 0])), event_mask=mask)
+                win.map()
+                d.sync()
+                d.close()
+            except Exception:  # noqa: BLE001 - the terminal may be gone
+                pass
+        def in_front() -> bool:
+            """Is the hidden terminal back in front (the model clicked it in the taskbar)?"""
+            try:
+                return bool(not released and int((prop(root, "_NET_ACTIVE_WINDOW") or [0])[0]) == win.id)
+            except Exception:  # noqa: BLE001
+                return False
+        restore.in_front = in_front                 # type: ignore[attr-defined]
+        return restore
+    except Exception:  # noqa: BLE001 - never a reason not to run the task
+        return lambda: None
+
+
 class LocalEnv(Env):
     """This computer's primary screen. `mac_cmd` sends Ctrl shortcuts as Cmd on macOS, since models learn Linux and
     Windows shortcuts (ctrl+c, ctrl+s). `confirm(description) -> bool` is asked before a risky action
     (`legato.safety`): "auto" asks in the terminal when there is one, None never asks. `wait_scope` is what the wait
     for the screen watches: "screen" (all of it) or, on macOS, "app" (only the front app's windows; elsewhere it falls
-    back to the screen). `hide_terminal` (Windows): the console window this program runs in is minimised while the
+    back to the screen). `hide_terminal` (Windows, Linux X11): the terminal this program runs in is minimised while the
     agent has the screen, so it does not click and type into it; `show_terminal()` brings it back, as the program's
     exit does. False leaves it in front."""
 
@@ -331,8 +418,8 @@ class LocalEnv(Env):
                 self.mon = next((m for m in monitors if (m.get("left"), m.get("top")) == (0, 0)), self.mon)
             self.size = tuple(self.gui.size())            # the coordinates pyautogui clicks in
             self.show_terminal: Callable[[], None] = lambda: None
-            if hide_terminal and self._windows_gui:
-                self.show_terminal = hide_console()
+            if hide_terminal and (self._windows_gui or (sys.platform.startswith("linux") and gui is None)):
+                self.show_terminal = hide_console() if self._windows_gui else hide_x11_terminal()
                 atexit.register(self.show_terminal)
                 opening.callback(atexit.unregister, self.show_terminal)
                 opening.callback(self.show_terminal)
@@ -515,6 +602,9 @@ class LocalEnv(Env):
             raise safety.Stopped(why)
         if action.type != "wait" and (problem := self.input_permission_problem()):
             raise DesktopError(problem)
+        if action.type in ("type", "key") and getattr(getattr(self, "show_terminal", None), "in_front", bool)():
+            raise safety.Unavailable("typing into the terminal that runs this agent (it would type into the agent, or "
+                                     "stop it); open the app from the desktop, its launcher or taskbar instead")
         ask, typed = self._risk(action)
         if ask and self.confirm is not None:
             front = self._front()
@@ -701,7 +791,7 @@ def local(mac_cmd: bool = True, fixed_wait_s: float | None = None, *,
     asks nothing in an unattended run; `confirm=None` never asks; `confirm=legato.safety.deny` refuses them all.
     wait_scope="app" (macOS): the wait for the screen watches only the front app's windows. `options` go to LocalEnv
     (wait="screen" | "cells" | "ax" | "ax|cells": what decides that the screen has settled; hide_terminal=False:
-    on Windows, leave this program's console window in front instead of minimising it until the program ends).
+    on Windows and Linux (X11), leave the terminal this program runs in, in front, instead of minimising it).
     background="TextEdit" (macOS): work in that app's window only, without moving the mouse or taking the screen, so
     the person can keep using the Mac (`legato.background`). Raises legato.DesktopStartError when it can't be opened
     (an app that is not installed, no screen to capture), legato.DesktopError when it fails later."""

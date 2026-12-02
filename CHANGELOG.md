@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **On a Linux screen, the agent no longer types into the terminal that runs it.** Legato now minimises that terminal
+  while it has the screen (as on Windows), and refuses keystrokes while it is in front: a model that clicked it in
+  the taskbar typed `libreoffice --calc` and Ctrl+C into it, which stopped the coding agent that had handed it the
+  task. The model is told to open the app another way.
+- A display with no access control (Xvfb, a container) works without a `~/.Xauthority` file: python-xlib refused to
+  connect without one.
+- With no model set up, `legato run` and `legato.run` now say that a coding agent needs none.
+
 ## 0.3.7
 
 - **Starting a program in the background no longer counts as overwriting a file.** `google-chrome URL >/dev/null
