@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Legato works on a stock Linux desktop.** pyautogui loads MouseInfo, which exits the process when tkinter is
+  missing, and Ubuntu ships without it: the first task failed until you ran `apt install python3-tk`. Legato now
+  loads pyautogui without MouseInfo, which it never used.
+- **Codex can use Legato on Linux.** Codex starts MCP servers without `DISPLAY`, so every desktop call failed with
+  "DISPLAY is unset" and Codex fell back to a browser of its own. `legato setup --mcp codex` now forwards `DISPLAY`
+  and `XAUTHORITY` (Codex's `env_vars`), and a server started without `DISPLAY` uses the machine's only X display.
+- **opencode:** `legato setup --mcp opencode` adds Legato to opencode, and `legato setup` finds it.
+- **Setup says up front that a coding agent needs no key.** With nothing saved, `legato setup` first asks how you
+  will use Legato: with your coding agent (the default when one is installed: no provider, no key, it adds Legato to
+  the agents it finds) or with a model of yours for `legato run` and Python.
+- **Setup's first task explains a desktop that can't start** in one line with the fix, not a traceback.
+- **Install with `uv tool install legatolabs` (or `pipx`).** The docs and site led with `pip install legatolabs`,
+  which Ubuntu, Debian and Homebrew refuse outside a virtualenv.
 - **`--preset planner` plans with your model.** The planner is the model you name (`--model`, `model=`), else the
   saved one, else GPT-6.1 Terra as before; UI-TARS-1.5-7B on OpenRouter still points. Before, the preset always
   planned with Terra and refused `--model`. The published Windows runs used Terra: pass

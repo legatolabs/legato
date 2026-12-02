@@ -1,13 +1,15 @@
-# Computer use in Claude Code, Codex and Cursor
+# Computer use in Claude Code, Codex, opencode and Cursor
 
 Legato gives your coding agent a desktop. Ask it to operate an app, fill a form, or check what a window shows.
 
 ## Try a first task in Claude Code
 
 ```bash
-pip install legatolabs
+uv tool install legatolabs     # or: pipx install legatolabs
 legato setup --mcp claude
 ```
+
+No API key is needed: Claude drives the desktop with its own model.
 
 Start a new session, check that `/mcp` lists **legato**, then ask *“Open example.com in a browser window and tell me the page's title.”* Look for a Legato tool call and the answer **Example Domain**.
 
@@ -54,7 +56,7 @@ runs with `--yes`.
 
 ## Connect another client
 
-- **Codex or Cursor:** run `legato setup --mcp codex` or `legato setup --mcp cursor`. Codex also accepts `codex mcp add legato -- legato mcp`. Run it outside Codex's sandbox, which can't write `~/.codex`.
+- **Codex, opencode or Cursor:** run `legato setup --mcp codex`, `--mcp opencode` or `--mcp cursor`. For Codex, setup also forwards `DISPLAY` and `XAUTHORITY` (`env_vars`), which Codex otherwise withholds from MCP servers, so Legato can see a Linux screen. Run it outside Codex's sandbox, which can't write `~/.codex`.
 - **Claude Desktop:** `legato setup --mcp claude-desktop` uses the saved desktop or the OS default. If you install the [Claude Desktop extension](https://github.com/legatolabs/legato/releases/latest/download/legato.mcpb) instead, its own desktop setting defaults to Docker. Start Docker, or choose `local` for your whole screen or `e2b` for a cloud desktop.
 - **Claude Code plugin:** `/plugin install legato --marketplace legatolabs/legato` adds the server, with the desktop `legato setup` saved as above, and two skills.
 - **One click:** [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=legato&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsZWdhdG9sYWJzW21jcF0iLCJsZWdhdG8iLCJtY3AiXX0%3D) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Legato-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522legato%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522--from%2522%252C%2522legatolabs%255Bmcp%255D%2522%252C%2522legato%2522%252C%2522mcp%2522%255D%257D) [![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=legato&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22legatolabs%5Bmcp%5D%22%2C%22legato%22%2C%22mcp%22%5D%2C%22disabled%22%3Afalse%2C%22autoApprove%22%3A%5B%5D%7D)
