@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`desktop_screenshot`, `desktop_read` and `desktop_wait` are marked read-only** (the MCP `readOnlyHint`), so
+  a client that treats tools that only look differently, for example by not asking before them, can.
+
 ## 0.3.10
 
 - **Linux installs build nothing and take a third of the time.** On Linux, Legato drives the mouse and keyboard

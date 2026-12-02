@@ -63,6 +63,11 @@ except ImportError:                    # mcp 1.x
         from mcp.server.fastmcp.exceptions import ToolError
     except ImportError as e:           # pragma: no cover
         raise ImportError('the MCP server needs the mcp package: pip install "legatolabs[mcp]"') from e
+try:                                   # mcp >= 1.9; clients that skip prompts for tools that only look honor it
+    from mcp.types import ToolAnnotations
+    _LOOKS: dict[str, Any] = {"annotations": ToolAnnotations(readOnlyHint=True)}
+except ImportError:                    # pragma: no cover
+    _LOOKS = {}
 
 
 def _said(fn):
@@ -550,7 +555,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             note += "\nNo window text available. Showing the settled screenshot."
         return [note, to_image(obs.screenshot, image_format, desktop=d)]
 
-    @srv.tool()
+    @srv.tool(**_LOOKS)
     @_said
     def desktop_screenshot(desktop_id: str) -> Image:
         """The current screen of an open desktop."""
@@ -576,7 +581,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                         "(the window's Accessibility tree) and a Windows screen (the foreground window's UI Automation "
                         "tree). A custom desktop can implement read(max_chars=...). Use desktop_screenshot to see it.")
 
-    @srv.tool()
+    @srv.tool(**_LOOKS)
     @_said
     def desktop_read(desktop_id: str, max_chars: int = 8000, include_points: bool = False) -> str:
         """The text of the window, without a screenshot: an outline with one line per element, such as
@@ -697,7 +702,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                  changed=status != "unchanged", settled=status == "settled", **detail)
         return [message, img]
 
-    srv.tool()(_cancellable_tool(desktop_wait))
+    srv.tool(**_LOOKS)(_cancellable_tool(desktop_wait))
 
     @_said
     def desktop_shell(desktop_id: str, command: str, timeout_s: float = 30.0) -> str:
