@@ -392,7 +392,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         """Operate a GUI yourself with Legato computer use. Open the requested app or URL on the configured desktop
         and get its first screenshot and desktop_id. Use that ID with desktop_act to click, type or scroll.
         Direct control needs no Legato model key. width and height size a new sandbox, up to 3840x2160 pixels. On
-        macOS, app takes an app name. On Linux and Windows it takes a command. If the app fails to start, the error includes the open ID."""
+        macOS, app takes an app name. On Linux and Windows it takes a command. If the app fails to start, the error
+        includes the open ID."""
         if background is not None:
             return open_background(url, app)
         asked = (width, height) if width or height else None
