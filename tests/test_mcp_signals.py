@@ -67,28 +67,85 @@ def test_sighup_closes_the_open_desktop(tmp_path):
     assert _open_then_signal(tmp_path, signal.SIGHUP).read_text() == "yes"
 
 
-def test_the_handlers_close_the_desktops_then_exit_with_the_signals_status(monkeypatch):
+def _handlers(monkeypatch, close):
+    import threading
     from legato import mcp_server
 
-    installed, done = {}, []
+    installed, exits, exited = {}, [], threading.Event()
     monkeypatch.setattr(signal, "signal", lambda sig, handler: installed.setdefault(sig, handler))
-    monkeypatch.setattr(os, "_exit", lambda code: done.append(("exit", code)))
-    mcp_server._exit_on_hangup(lambda: done.append(("close", None)))
+    monkeypatch.setattr(os, "_exit", lambda code: (exits.append(code), exited.set()))
+    mcp_server._exit_on_hangup(close)
     assert set(installed) == {signal.SIGTERM, signal.SIGHUP}
+    return installed, exits, exited
+
+
+def test_the_handlers_close_the_desktops_then_exit_with_the_signals_status(monkeypatch):
+    closed = []
+    installed, exits, exited = _handlers(monkeypatch, lambda: closed.append(True))
     installed[signal.SIGTERM](signal.SIGTERM, None)
-    assert done == [("close", None), ("exit", 128 + signal.SIGTERM)]
+    assert exited.wait(5) and closed == [True] and exits == [128 + signal.SIGTERM]
 
 
 def test_the_handlers_exit_even_when_closing_fails(monkeypatch):
-    from legato import mcp_server
-
-    installed, codes = {}, []
-    monkeypatch.setattr(signal, "signal", lambda sig, handler: installed.setdefault(sig, handler))
-    monkeypatch.setattr(os, "_exit", codes.append)
-
     def close():
         raise RuntimeError("docker is gone")
-    mcp_server._exit_on_hangup(close)
-    with pytest.raises(RuntimeError):
-        installed[signal.SIGHUP](signal.SIGHUP, None)
-    assert codes == [128 + signal.SIGHUP]
+    monkeypatch.setattr("threading.excepthook", lambda args: None)
+    installed, exits, exited = _handlers(monkeypatch, close)
+    installed[signal.SIGHUP](signal.SIGHUP, None)
+    assert exited.wait(5) and exits == [128 + signal.SIGHUP]
+
+
+def test_a_signal_during_a_screenshot_does_not_deadlock_on_the_frame_lock(monkeypatch):
+    """SDK 1 runs tools on the main thread, so the signal can arrive while it holds a desktop's frame lock, which
+    closing that desktop takes too."""
+    import threading
+    frame_lock, closed = threading.Lock(), []
+
+    def close():
+        with frame_lock:
+            closed.append(True)
+    installed, exits, exited = _handlers(monkeypatch, close)
+    with frame_lock:                              # the interrupted capture
+        installed[signal.SIGTERM](signal.SIGTERM, None)   # returns, so the capture can go on and release it
+        assert not exited.is_set()
+    assert exited.wait(5) and closed == [True] and exits == [128 + signal.SIGTERM]
+
+
+def test_a_second_signal_while_closing_closes_once(monkeypatch):
+    import threading
+    release, calls = threading.Event(), []
+
+    def close():
+        calls.append(True)
+        release.wait(5)
+    installed, exits, exited = _handlers(monkeypatch, close)
+    installed[signal.SIGTERM](signal.SIGTERM, None)
+    installed[signal.SIGHUP](signal.SIGHUP, None)
+    release.set()
+    assert exited.wait(5) and calls == [True] and exits == [128 + signal.SIGTERM]
+
+
+def test_closing_releases_a_desktop_that_is_still_opening():
+    """A signal during desktop_open: its desktop is started but not open yet, and exiting skips its own cleanup."""
+    import threading
+    from legato.mcp_server import build_server
+
+    first_shot, go_on, killed = threading.Event(), threading.Event(), []
+
+    class Box:
+        def kill(self):
+            killed.append(True)
+
+    def screenshot():
+        first_shot.set()
+        go_on.wait(5)
+        return _png()
+    srv = build_server(lambda res: (Box(), legato.attach(screenshot=screenshot, execute=lambda a: None,
+                                                          fixed_wait_s=0.0)))
+    opening = threading.Thread(target=lambda: asyncio.run(srv.call_tool("desktop_open", {})), daemon=True)
+    opening.start()
+    assert first_shot.wait(5)
+    srv.close_left()
+    assert killed == [True]
+    go_on.set()
+    opening.join(5)
