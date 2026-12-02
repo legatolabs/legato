@@ -25,7 +25,8 @@ Or in a terminal, one command installs it and adds it to your coding agents:
 curl -LsSf https://legato.computer/install.sh | sh       # Windows: irm https://legato.computer/install.ps1 | iex
 ```
 
-Then `legato setup` to run tasks from the terminal or Python with a model of yours.
+Then `legato setup` to run tasks from the terminal or Python with a model of yours. If legato.computer shows a "Security Checkpoint" page instead of the script (some cloud machines get one), use
+`curl -LsSf https://raw.githubusercontent.com/legatolabs/legato/main/site/install.sh | sh`.
 
 Or on a Mac, with no code: [download Legato for Mac](https://github.com/legatolabs/legato/releases/latest/download/Legato.dmg),
 hold Fn and say what to do.

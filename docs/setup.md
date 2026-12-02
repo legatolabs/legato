@@ -10,7 +10,7 @@ One command installs Legato and adds it to the coding agents on this computer (C
 curl -LsSf https://legato.computer/install.sh | sh
 ```
 
-On Windows, in PowerShell: `irm https://legato.computer/install.ps1 | iex`. It uses [uv](https://docs.astral.sh/uv/), installing it first if needed, so the Python on your computer doesn't matter. No API key is needed: your coding agent drives Legato's desktop with its own model.
+On Windows, in PowerShell: `irm https://legato.computer/install.ps1 | iex`. If legato.computer answers with a "Security Checkpoint" page (some cloud machines get one), use the same script from GitHub: `curl -LsSf https://raw.githubusercontent.com/legatolabs/legato/main/site/install.sh | sh`. It uses [uv](https://docs.astral.sh/uv/), installing it first if needed, so the Python on your computer doesn't matter. No API key is needed: your coding agent drives Legato's desktop with its own model.
 
 Start a new session of your coding agent and ask:
 
