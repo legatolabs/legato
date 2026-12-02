@@ -476,3 +476,40 @@ def test_pyautogui_loads_without_tkinter(monkeypatch):
     with pytest.raises(ImportError):
         import mouseinfo  # noqa: F401
     monkeypatch.delitem(sys.modules, "mouseinfo")
+
+
+def test_no_xauthority_anywhere_means_an_empty_one(tmp_path, monkeypatch):
+    # python-xlib will not connect when ~/.Xauthority is missing, even to a display with no access control
+    from legato.local import find_x11_display
+    monkeypatch.setattr("os.path.exists", lambda p: False)
+    got = find_x11_display({"HOME": str(tmp_path), "DISPLAY": ":0"}, str(tmp_path))
+    assert got == {"XAUTHORITY": __import__("os").devnull}
+
+
+def test_the_terminal_is_found_among_this_programs_parents(monkeypatch):
+    import os
+    from legato.local import _ancestors, hide_x11_terminal
+    if sys.platform.startswith("linux"):
+        chain = _ancestors(os.getpid())
+        assert chain[0] == os.getpid() and os.getppid() in chain
+    monkeypatch.delenv("DISPLAY", raising=False)
+    restore = hide_x11_terminal()                  # no X server: nothing hidden, nothing to restore
+    restore()
+
+
+def test_no_typing_into_the_terminal_that_runs_the_agent():
+    """A model on a Linux screen clicked the hidden terminal in the taskbar and typed `libreoffice --calc` and
+    Ctrl+C into it, which stopped the coding agent that had started it."""
+    import pytest
+    from legato import safety
+    e = env()
+    front = {"yes": True}
+    show = lambda: None  # noqa: E731
+    show.in_front = lambda: front["yes"]
+    e.show_terminal = show
+    for a in (Action("type", text="libreoffice --calc\n"), Action("key", keys="ctrl+c")):
+        with pytest.raises(safety.Unavailable, match="terminal that runs this agent"):
+            e.act(a)
+    e.act(Action("click", x=10, y=10))                  # a click is fine: it can take the focus away
+    front["yes"] = False
+    e.act(Action("type", text="hello"))
