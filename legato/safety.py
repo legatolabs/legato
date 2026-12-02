@@ -78,6 +78,8 @@ TEXT_RULES: list[tuple[re.Pattern, str]] = [(re.compile(p), why) for p, why in [
 
 # `> path`: asked about as an overwrite, unless the path is plainly a file that is not there yet (new_file)
 _REDIRECT = re.compile(r"(^|\s)>\s*(?=[\w~./$%\"'])(\"[^\"]*\"|'[^']*'|\S+)")
+# output thrown away or shown, never a file: `cmd >/dev/null 2>&1 &` is how a program is started in the background
+_SINKS = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "nul", "$null"}
 _VAR = re.compile(r"(?i)\$env:(\w+)|\$\{(\w+)\}|\$(\w+)|%(\w+)%")
 _PRIVATE = ("appdata", "library")       # with dot folders: where programs that start by themselves are kept
 
@@ -125,7 +127,8 @@ def text_risk(text: str) -> str | None:
         for pat, why in TEXT_RULES:
             if pat.search(line):
                 return why
-        if any(not new_file(m.group(2)) for m in _REDIRECT.finditer(line)):
+        if any(not new_file(m.group(2)) and m.group(2).strip("\"'").lower() not in _SINKS
+               for m in _REDIRECT.finditer(line)):
             return "overwrites a file"
     return None
 
