@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.10
 
 - **Linux installs build nothing and take a third of the time.** On Linux, Legato drives the mouse and keyboard
   through python-xlib's XTEST (`legato/x11input.py`) instead of pyautogui. pyautogui needed five packages published
