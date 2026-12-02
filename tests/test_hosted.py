@@ -11,6 +11,30 @@ from legato import hosted
 from legato.env import Obs
 
 
+@pytest.mark.parametrize("kind,text", [("done", "Réf. 71\nSaved"), ("fail", "The file is read-only."), ("done", None)])
+def test_run_returns_terminal_text_without_applying_it(monkeypatch, kind, text):
+    def respond(request):
+        if request.url.path.endswith("/sessions"):
+            return httpx.Response(200, json={"session_id": "one"})
+        if request.url.path.endswith("/step"):
+            action = {"type": kind}
+            if text is not None:
+                action["text"] = text
+            return httpx.Response(200, json={"action": action, "step": 1})
+        return httpx.Response(200, json={})
+
+    client = httpx.Client(transport=httpx.MockTransport(respond), base_url="https://test.invalid")
+    monkeypatch.setattr(hosted, "_client", lambda *args: (client, "https://test.invalid"))
+    image = io.BytesIO()
+    Image.new("RGB", (12, 10)).save(image, "PNG")
+    env = SimpleNamespace(observe=lambda: Obs(image.getvalue(), 12, 10))
+    result = hosted.run("Read the reference.", env=env, api_key="fixture")
+    assert result.done == (kind == "done")
+    assert result.answer == (text or "")
+    assert result.actions == [kind]
+    assert result.steps == 1
+
+
 @pytest.mark.parametrize("fused", [False, True])
 @pytest.mark.parametrize("model", [None, "example/desktop"])
 @pytest.mark.parametrize("entry", ["agent", "run"])
