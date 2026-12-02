@@ -53,6 +53,7 @@ claude mcp add legato -s user -- legato mcp --sandbox my_desktop.py:desktop
 without asking each time: the `mcp__legato` rule in `~/.claude/settings.json` (`permissions.allow`) and
 `default_tools_approval_mode = "approve"` on Codex's legato server. Without them, Claude Code asks before every
 click, and `claude -p` and `codex exec` refuse the tools. `legato setup --no-allow` leaves the client asking.
+The Kiro link below sets `"autoApprove": ["*"]` for the same reason.
 To undo, delete those lines. On your own screen, Legato still refuses risky shell commands unless the server
 runs with `--yes`.
 
