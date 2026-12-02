@@ -602,7 +602,7 @@ class LocalEnv(Env):
             raise safety.Stopped(why)
         if action.type != "wait" and (problem := self.input_permission_problem()):
             raise DesktopError(problem)
-        if action.type in ("type", "key") and getattr(self.show_terminal, "in_front", lambda: False)():
+        if action.type in ("type", "key") and getattr(getattr(self, "show_terminal", None), "in_front", bool)():
             raise safety.Unavailable("typing into the terminal that runs this agent (it would type into the agent, or "
                                      "stop it); open the app from the desktop, its launcher or taskbar instead")
         ask, typed = self._risk(action)
