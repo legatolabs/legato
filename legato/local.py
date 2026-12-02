@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 from contextlib import ExitStack
 from typing import Any, Callable
 
@@ -165,7 +166,9 @@ def _need(name: str):
             raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
         _without_mouseinfo()
     try:
-        return __import__(name)
+        with warnings.catch_warnings():                 # pyautogui's X11 module has an invalid '\e' escape: Python 3.12+
+            warnings.simplefilter("ignore", SyntaxWarning)  # prints a SyntaxWarning on its first import
+            return __import__(name)
     except ImportError as e:
         raise ImportError(f'driving this computer needs {name}: pip install "legatolabs[local]"') from e
     except SystemExit as e:                       # pyautogui exits on import on Linux without tkinter
