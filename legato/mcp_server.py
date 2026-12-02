@@ -29,6 +29,7 @@ import inspect
 import functools
 import logging
 import math
+import os
 import re
 import shlex
 import subprocess
@@ -957,19 +958,23 @@ def main(argv=None) -> int:
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None)
     except ValueError as e:
         ap.error(str(e))
-    _exit_on_hangup()
+    _exit_on_hangup(getattr(server, "close_left", lambda: None))
     server.run()
     return 0
 
 
-def _exit_on_hangup() -> None:
-    """Exit, closing the open desktops (atexit), on SIGTERM or SIGHUP. Python dies on them without running atexit,
-    which left each open Docker desktop running for good and each E2B one billing for its hour. MCP clients send
-    SIGTERM to a server that does not exit when they close its stdin, and a closed terminal sends SIGHUP."""
+def _exit_on_hangup(close: Callable[[], None]) -> None:
+    """On SIGTERM or SIGHUP, close the open desktops and exit. Python dies on them without running atexit, which left
+    each open Docker desktop running for good and each E2B one billing for its hour. MCP clients send SIGTERM to a
+    server that does not exit when they close its stdin, and a closed terminal sends SIGHUP. The exit is immediate
+    because a normal one waits for the thread reading stdin, which a client that keeps stdin open never ends."""
     import signal
 
     def leave(signum, frame):
-        raise SystemExit(128 + signum)
+        try:
+            close()
+        finally:
+            os._exit(128 + signum)
     for name in ("SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), leave)
