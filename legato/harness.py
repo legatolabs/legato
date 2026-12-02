@@ -635,7 +635,10 @@ class Harness:
             sys_text += "\n" + self._tools_prompt()
         n_img = sum(len(t.get("pngs") or [t["png_b64"]]) for t in turns if t["role"] == "user")
         excess = max(0, n_img - self.image_max) if self.image_max is not None else 0
-        drop = -(-excess // self.fold) * self.fold if excess else 0     # round up to a whole chunk
+        # round up to a whole chunk, but never past the newest screenshot: with image_max below fold a whole chunk
+        # used to drop every screenshot on some turns, and the model spent those turns asking for one
+        chunk = max(1, min(self.fold, self.image_max or 1))
+        drop = min(-(-excess // chunk) * chunk, n_img - 1) if excess else 0
         msgs, seen, first = [{"role": "system", "content": sys_text}], 0, True
         users = sum(1 for t in turns if t["role"] == "user")
         u = 0

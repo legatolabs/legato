@@ -86,6 +86,21 @@ def test_text_json_fallback_and_batch_cap(server):
     assert res.done and [a.type for a in log] == ["click", "type"] and "tools" not in server["bodies"][0]
 
 
+def test_every_turn_keeps_the_newest_screenshot_whatever_image_max_and_fold():
+    """image_max below fold (the default 4) used to drop every screenshot on some turns: image_max=2 sent none on
+    turns 3, 4, 7 and 8, and the model spent those turns asking for one."""
+    for image_max, fold in ((1, 4), (2, 4), (3, 4), (2, 2), (8, 4), (1, 1)):
+        h = legato.Harness("m", "http://x/v1", image_max=image_max, fold=fold)
+        turns = []
+        for i in range(12):
+            turns.append({"role": "user", "png_b64": "AAAA"})
+            msgs = h._messages("task", 100, 100, turns)
+            imgs = [m for m in msgs if m["role"] == "user" and any(p.get("type") == "image_url" for p in m["content"])]
+            assert imgs and imgs[-1] is msgs[-1], (image_max, fold, i)
+            assert len(imgs) <= image_max + min(fold, image_max) - 1, (image_max, fold, i)
+            turns.append({"role": "assistant", "text": f"step {i}"})
+
+
 def test_history_drops_screenshots_in_chunks_keeping_the_prefix():
     h = legato.Harness("m", "http://x/v1", image_max=2, fold=2)
     turns = []

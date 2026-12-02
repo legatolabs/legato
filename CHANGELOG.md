@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Every turn now carries the newest screenshot, whatever `image_max` is.** Old screenshots go `fold` (4) at a time
+  so the prompt prefix stays cached; with `image_max` below `fold` a whole chunk took the newest one too, so
+  `image_max=2` sent no screenshot on turns 3, 4, 7 and 8. In tests the model spent those turns asking for one (48 of
+  153 calls). A chunk is now at most `image_max` screenshots and never the newest.
 - **`legato setup --mcp codex` says how to finish when Codex's sandbox blocks it.** Asked to set up Legato, Codex
   runs setup in its default sandbox, where `~/.codex` is read-only, and setup failed with a Rust backtrace. It now
   shows the cause, says to run the command in a terminal or outside the sandbox, and prints the lines to put in
