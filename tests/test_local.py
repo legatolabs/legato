@@ -438,3 +438,41 @@ def test_linux_screen_without_x11_display_fails_before_input(monkeypatch):
     monkeypatch.delenv("DISPLAY", raising=False)
     with pytest.raises(DesktopStartError, match="X11 display.*--desktop docker"):
         LocalEnv()
+
+
+def test_a_trimmed_environment_still_finds_the_only_x_display(tmp_path):
+    # Codex starts MCP servers without DISPLAY: the one X server's socket names it
+    from legato.local import find_x11_display
+    sockets = tmp_path / "x11"
+    sockets.mkdir()
+    (sockets / "X0").touch()
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".Xauthority").touch()
+    assert find_x11_display({"HOME": str(home)}, str(sockets)) == {"DISPLAY": ":0"}
+    assert find_x11_display({"HOME": str(home), "DISPLAY": ":5"}, str(sockets)) == {}
+    (sockets / "X1").touch()                        # two servers: which one is the person's is unknown
+    assert find_x11_display({"HOME": str(home)}, str(sockets)) == {}
+    assert find_x11_display({"HOME": str(home)}, str(tmp_path / "none")) == {}
+
+
+def test_pyautogui_loads_without_tkinter(monkeypatch):
+    """MouseInfo exits the process without tkinter (a stock Ubuntu has none): Legato makes its import an
+    ImportError, which pyautogui skips."""
+    import builtins
+    import importlib
+    L = importlib.import_module("legato.local")      # legato.local is also the function
+    real = builtins.__import__
+
+    def no_tk(name, *a, **kw):
+        if name == "tkinter":
+            raise ImportError("No module named 'tkinter'")
+        return real(name, *a, **kw)
+    monkeypatch.setattr(builtins, "__import__", no_tk)
+    monkeypatch.delitem(sys.modules, "mouseinfo", raising=False)
+    L._without_mouseinfo()
+    assert "mouseinfo" in sys.modules and sys.modules["mouseinfo"] is None
+    import pytest
+    with pytest.raises(ImportError):
+        import mouseinfo  # noqa: F401
+    monkeypatch.delitem(sys.modules, "mouseinfo")

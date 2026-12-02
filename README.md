@@ -13,15 +13,17 @@ enters them into a desktop app that has no API.</sub>
 
 ## Start
 
-Tell Claude Code, Codex or Cursor:
+Tell Claude Code, Codex, opencode or Cursor:
 
 > Set up Legato for me: https://legato.computer/setup
+
+No API key needed: your coding agent drives the desktop with its own model.
 
 Or in a terminal:
 
 ```bash
-pip install legatolabs
-legato setup          # your model, where it works, your coding agents; offers a first task
+uv tool install legatolabs     # or: pipx install legatolabs
+legato setup                   # with your coding agent (no key), or with a model of yours; offers a first task
 ```
 
 Or on a Mac, with no code: [download Legato for Mac](https://github.com/legatolabs/legato/releases/latest/download/Legato.dmg),
@@ -38,7 +40,7 @@ The CLI, Python and delegated MCP tasks share the model saved by `legato setup`.
 |---|---|---|
 | **Mac app** | Hold Fn, say the task | Your own apps, no code ([docs](https://legato.computer/docs/mac)) |
 | **Terminal** | `legato run "On Wikipedia, look up the Eiffel Tower and tell me how tall it is"` | One task at a time, scripts, cron |
-| **Your coding agent** | Claude Code, Codex or Cursor gets a computer (MCP); `legato setup` adds it | Test the app you are building, do the GUI part of a task ([docs](https://legato.computer/docs/mcp)) |
+| **Your coding agent** | Claude Code, Codex, opencode or Cursor gets a computer (MCP), with its own model; `legato setup` adds it | Test the app you are building, do the GUI part of a task ([docs](https://legato.computer/docs/mcp)) |
 | **Python** | `legato.run("...")`, or `legato.Harness(...).run(task, desktop)` | Your own agent ([docs](https://legato.computer/docs/python)) |
 
 **Any model** with an OpenAI-compatible API and vision: Qwen, Claude, GPT, Gemini, Grok, through OpenRouter or the

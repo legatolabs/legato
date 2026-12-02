@@ -131,12 +131,39 @@ class MacMouse:
                 time.sleep(0.03)
 
 
+def find_x11_display(env: dict | None = None, sockets: str = "/tmp/.X11-unix") -> dict[str, str]:
+    """The X11 variables to add when they are missing: an MCP client may start Legato with a trimmed environment
+    (Codex passes no DISPLAY or XAUTHORITY). DISPLAY: the only X server on this machine (its socket in
+    /tmp/.X11-unix), none when there are several. XAUTHORITY: a display manager's cookie file (GDM keeps it in
+    /run/user/UID/gdm), only when ~/.Xauthority is missing."""
+    env = os.environ if env is None else env
+    add: dict[str, str] = {}
+    if not env.get("DISPLAY"):
+        try:
+            found = sorted(n[1:] for n in os.listdir(sockets) if n[:1] == "X" and n[1:].isdigit())
+        except OSError:
+            found = []
+        if len(found) == 1:
+            add["DISPLAY"] = f":{found[0]}"
+    if not env.get("XAUTHORITY") and not os.path.exists(os.path.join(env.get("HOME") or os.path.expanduser("~"),
+                                                                     ".Xauthority")):
+        uid = os.getuid() if hasattr(os, "getuid") else -1
+        for f in (f"/run/user/{uid}/gdm/Xauthority", f"/run/user/{uid}/Xauthority"):
+            if os.path.exists(f):
+                add["XAUTHORITY"] = f
+                break
+    return add
+
+
 def _need(name: str):
     linux_input = name == "pyautogui" and sys.platform.startswith("linux")
     display_help = ("Run Legato inside a logged-in X11 session with access to its display, or select "
                     "--desktop docker or your own sandbox on a headless host.")
-    if linux_input and not os.environ.get("DISPLAY"):
-        raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
+    if linux_input:
+        os.environ.update(find_x11_display())
+        if not os.environ.get("DISPLAY"):
+            raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
+        _without_mouseinfo()
     try:
         return __import__(name)
     except ImportError as e:
@@ -147,6 +174,18 @@ def _need(name: str):
         if linux_input and type(e).__module__.startswith("Xlib."):
             raise DesktopStartError(f"Cannot connect to the configured X11 display: {e}. {display_help}") from e
         raise
+
+
+def _without_mouseinfo() -> None:
+    """pyautogui imports MouseInfo (a tkinter app Legato never uses), and MouseInfo exits the process when tkinter
+    is missing, which it is on a stock Ubuntu. Without tkinter, `import mouseinfo` is made to fail as an ImportError
+    instead, which pyautogui expects and skips."""
+    if "mouseinfo" in sys.modules:
+        return
+    try:
+        import tkinter  # noqa: F401
+    except ImportError:
+        sys.modules["mouseinfo"] = None  # type: ignore[assignment]   # None in sys.modules: an ImportError
 
 
 def no_dock_icon() -> bool:

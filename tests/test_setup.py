@@ -193,7 +193,8 @@ def test_setup_lets_claude_and_codex_call_legato_without_asking(no_machine, monk
     assert json.loads(claude.read_text()) == {"theme": "dark", "permissions": {"allow": ["Bash(ls)", "mcp__legato"]}}
     text = codex.read_text()
     assert text.count("default_tools_approval_mode") == 1
-    assert '[mcp_servers.legato]\ndefault_tools_approval_mode = "approve"\ncommand' in text
+    assert '[mcp_servers.legato]\ndefault_tools_approval_mode = "approve"\nenv_vars = ["DISPLAY", "XAUTHORITY", ' in text
+    assert text.count("env_vars") == 1                       # Codex passes the server no display otherwise
     assert text.index("default_tools_approval_mode") < text.index("[mcp_servers.legato.env]")
 
 
@@ -231,7 +232,7 @@ def test_codex_sandbox_says_how_to_finish_and_what_to_paste(monkeypatch, tmp_pat
     assert "`legato setup --mcp codex` in your own terminal" in msg and str(tmp_path / "config.toml") in msg
     toml = msg.split("\n\n")[-1]
     assert toml == ('[mcp_servers.legato]\ncommand = "/venv/bin/legato"\nargs = ["mcp"]\n'
-                    'default_tools_approval_mode = "approve"')
+                    'env_vars = ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]\ndefault_tools_approval_mode = "approve"')
     if sys.version_info >= (3, 11):
         import tomllib
         assert tomllib.loads(toml)["mcp_servers"]["legato"]["args"] == ["mcp"]
@@ -821,3 +822,56 @@ def test_config_requires_private_acl_before_writing_key(own_config, monkeypatch)
     with pytest.raises(PermissionError):
         saved(model="second")
     assert json.loads(own_config.read_text())["model"] == "first"
+
+
+def test_with_a_coding_agent_setup_asks_for_no_key(no_machine, monkeypatch, own_config, capsys):
+    """Nothing saved and a coding agent here: the first question says it can use its own model, and taking it adds
+    Legato to the agents found without asking for a provider or a key."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(setup, "coding_agents", lambda: ["claude", "opencode"])
+    added = []
+    monkeypatch.setattr(setup, "add_mcp", lambda c, **kw: added.append(c) or f"{c}: added")
+    monkeypatch.setattr(setup, "first_task", lambda *a: pytest.fail("ran a task"))
+    asked = []
+    at_a_terminal(monkeypatch, lambda prompt="": asked.append(prompt) or "")
+    assert main(["setup", "--no-check"]) == 0
+    out = capsys.readouterr().out
+    assert "How will you use Legato?" in out and "No key needed (found: claude, opencode)  (default)" in out
+    assert "Which model provider" not in out and not any("key" in p for p in asked)
+    assert added == ["claude", "opencode"] and "Start a new Claude Code session" in out
+    cfg = config.load()
+    assert cfg.desktop == "screen" and not cfg.model
+
+
+def test_with_a_key_and_no_coding_agent_setup_offers_the_model_first(no_machine, monkeypatch, own_config, capsys):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setattr(setup, "first_task", lambda *a: 0)
+    at_a_terminal(monkeypatch, lambda prompt="": "")
+    assert main(["setup", "--no-check"]) == 0
+    out = capsys.readouterr().out
+    assert "Needs a key (OpenRouter, Anthropic, OpenAI...) or a model server on this machine (found your " \
+           "OpenRouter key)  (default)" in out and "Which model provider" in out
+
+
+def test_setup_adds_legato_to_opencode_from_home(monkeypatch, tmp_path):
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+    monkeypatch.setattr(setup.Path, "home", lambda: tmp_path)
+    out = setup.add_mcp("opencode", ["/venv/bin/legato"], run=lambda argv, **kw: calls.append((argv, kw)) or Done())
+    assert calls[0][0] == ["opencode", "mcp", "add", "legato", "--", "/venv/bin/legato", "mcp"]
+    assert calls[0][1]["cwd"] == str(tmp_path)          # its global config, not the project's
+    assert out == "opencode: added (`opencode mcp list` shows it)"
+
+
+def test_a_desktop_that_cannot_start_is_one_line_with_the_fix(monkeypatch, capsys):
+    from legato import agent
+    from legato.env import DesktopStartError
+
+    def fail(*a, **kw):
+        raise DesktopStartError("The Linux screen desktop needs an X11 display (DISPLAY is unset).")
+    monkeypatch.setattr(agent, "open_desktop", fail)
+    assert setup.first_task(config.Config()) == 1
+    err = capsys.readouterr().err
+    assert "The desktop could not start: The Linux screen desktop needs" in err and "Traceback" not in err
