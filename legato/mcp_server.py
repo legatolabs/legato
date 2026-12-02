@@ -345,6 +345,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if low is not None:
             low.version = __version__             # serverInfo.version, which the library leaves empty
     desks: dict[str, dict] = {}
+    starting: dict[int, Any] = {}           # started desktops whose desktop_open has not returned yet
 
     def keep(did: str, event: str, png: bytes | Path | None, *, state: dict | None = None, **detail: Any) -> None:
         if not record:
@@ -395,6 +396,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         sb, env = factory((width, height))
         with ExitStack() as opening:
             opening.callback(providers.close, sb)
+            starting[id(sb)] = sb
+            opening.callback(starting.pop, id(sb), None)
             did = uuid.uuid4().hex[:12]
             d = {"sb": sb, "env": env, "wh": (width, height), "opened": time.time(), "frame_lock": threading.Lock()}
             note, started, failed = "", None, None
@@ -425,6 +428,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             result = open_result(f"desktop_id: {did} ({w}x{h}){note}", img,
                                {"desktop_id": did, "width": w, "height": h, "started": started, "start_error": failed}, env)
             desks[did] = d
+            starting.pop(id(sb), None)
             opening.pop_all()
             return result
 
@@ -453,6 +457,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 close = getattr(env, "close", None)
                 if callable(close):
                     opening.callback(close)
+                    starting[id(close)] = close
+                    opening.callback(starting.pop, id(close), None)
                 if url:
                     env.open_url(url)
                     Waiter(lambda: env.observe().screenshot, PAGE_RULE).settle("page", cap_s=5.0, poll_s=0.1)
@@ -469,6 +475,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     "drags and clicks on nothing pressable are not possible here, so use the keyboard for those.", img,
                     {"desktop_id": did, "width": w, "height": h, "started": url or app, "start_error": None}, env)
                 desks[did] = d
+                starting.pop(id(close), None)
                 opening.pop_all()
                 return result
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
@@ -851,13 +858,13 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         return f"closed {desktop_id} after {time.time() - d['opened']:.0f} s"
 
     def close_left() -> None:
-        for did in list(desks):
-            d = take_desktop(did)
-            if d is not None:
-                try:
-                    providers.close(d["sb"])
-                except Exception:  # continue releasing other desktops if a provider fails
-                    logging.getLogger(__name__).exception("Could not release desktop %s", did)
+        left = [(did, d["sb"]) for did in list(desks) if (d := take_desktop(did)) is not None]
+        left += [("(opening)", sb) for key in list(starting) if (sb := starting.pop(key, None)) is not None]
+        for did, sb in left:
+            try:
+                providers.close(sb)
+            except Exception:  # continue releasing other desktops if a provider fails
+                logging.getLogger(__name__).exception("Could not release desktop %s", did)
 
     import atexit
     atexit.register(close_left)
