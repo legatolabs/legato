@@ -149,3 +149,27 @@ def test_closing_releases_a_desktop_that_is_still_opening():
     assert killed == [True]
     go_on.set()
     opening.join(5)
+
+
+def test_a_second_close_waits_for_the_first_to_finish():
+    """atexit's close after a signal's: it finds the desktops already taken, and returning early would let the process
+    exit while the first is still closing them."""
+    import threading
+    from legato.mcp_server import build_server
+
+    closing, closed = threading.Event(), []
+
+    class Box:
+        def kill(self):
+            closing.set()
+            time.sleep(0.5)
+            closed.append(True)
+
+    srv = build_server(lambda res: (Box(), legato.attach(screenshot=_png, execute=lambda a: None, fixed_wait_s=0.0)))
+    asyncio.run(srv.call_tool("desktop_open", {}))
+    first = threading.Thread(target=srv.close_left, daemon=True)
+    first.start()
+    assert closing.wait(5)
+    srv.close_left()
+    assert closed == [True]
+    first.join(5)
