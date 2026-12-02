@@ -56,28 +56,38 @@ class Agent:
     the next request while your screen settles."""
 
     def __init__(self, task: str, api_key: str | None = None, base_url: str | None = None, max_steps: int = 50,
-                 timeout: float = 120.0, *, model: str | None = None):
+                 timeout: float = 120.0, *, model: str | None = None, first_step_on_open: bool = False):
         self.task, self.max_steps = task, max_steps
         self.model = model
+        self.first_step_on_open = first_step_on_open
         self.http, self.base = _client(base_url, api_key, timeout)
         self.session_id: str | None = None
         self.steps = 0
         self.model_s: list[float] = []
 
-    def _open(self, width: int, height: int) -> None:
+    def _open(self, width: int, height: int, first_step: dict) -> dict:
         body = {"task": self.task, "screen": {"width": width, "height": height}, "max_steps": self.max_steps}
+        if self.first_step_on_open:
+            body["first_step"] = first_step
         if self.model is not None:
             body["model"] = self.model
-        d = _check(self.http.post("/v1/sessions", json=body))
+        response = self.http.post("/v1/sessions", json=body)
+        if self.first_step_on_open and response.is_error:
+            # The gateway may have allocated the session before first-step inference failed.
+            self.session_id = response.headers.get("X-Legato-Session-Id")
+        d = _check(response)
         self.session_id = d["session_id"]
+        return d
 
     def step(self, screenshot: bytes, result: str | None = None) -> Action:
-        if self.session_id is None:
-            self._open(*png_size(screenshot))
         body = {"screenshot": base64.b64encode(screenshot).decode()}
         if result is not None:
             body["result"] = result
-        d = _check(self.http.post(f"/v1/sessions/{self.session_id}/step", json=body))
+        opened = self._open(*png_size(screenshot), body) if self.session_id is None else {}
+        if self.first_step_on_open and "first_step" in opened:
+            d = opened["first_step"]
+        else:  # older servers return only the session ID
+            d = _check(self.http.post(f"/v1/sessions/{self.session_id}/step", json=body))
         self.steps = d.get("step", self.steps + 1)
         self.model_s.append(float((d.get("timing") or {}).get("model_s") or 0.0))
         return Action.from_dict(d["action"])
@@ -113,12 +123,14 @@ class Result:
 
 
 def run(task: str, sandbox=None, *, env: Env | None = None, api_key: str | None = None, base_url: str | None = None,
-        max_steps: int = 30, on_step=None, model: str | None = None) -> Result:
-    """Run a task to completion on an attached sandbox. on_step(i, action, timing) is called after each step."""
+        max_steps: int = 30, on_step=None, model: str | None = None, first_step_on_open: bool = False) -> Result:
+    """Run a task on an attached sandbox. Set first_step_on_open to send the first screenshot at session creation.
+    Older gateways ignore that field and receive the screenshot again on the first step."""
     env = env or attach(sandbox)
     t0 = time.monotonic()
     res = Result(False, 0, 0.0)
-    with Agent(task, api_key=api_key, base_url=base_url, max_steps=max_steps, model=model) as agent:
+    with Agent(task, api_key=api_key, base_url=base_url, max_steps=max_steps, model=model,
+               first_step_on_open=first_step_on_open) as agent:
         obs, said = env.observe(), None
         for i in range(max_steps):
             t = time.monotonic()
