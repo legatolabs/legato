@@ -65,6 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -86,6 +87,13 @@ jobs:
           npx -y @anthropic-ai/mcpb validate mcpb/manifest.json
           npx -y @anthropic-ai/mcpb pack mcpb legato.mcpb
           gh release upload "v$V" legato.mcpb --clobber
+      - name: Legato for Mac on the release
+        # A tag pushed with this workflow's token starts no other workflow, so mac-app.yml (which builds the
+        # notarized .dmg for each v* tag) is started here; a workflow_dispatch from this token does start it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ inputs.version }}
+        run: gh workflow run mac-app.yml --ref "v$V" -f version="$V"
   mcp-registry:
     # Lists the MCP server (server.json) on registry.modelcontextprotocol.io as io.github.legatolabs/legato.
     # GitHub OIDC proves the repo owner; the registry checks the `mcp-name:` line in the README on PyPI.
