@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.7
 
 - **Starting a program in the background no longer counts as overwriting a file.** `google-chrome URL >/dev/null
   2>&1 &`, how a coding agent opens a browser on Linux, was refused as "overwrites a file" when nobody was there to
