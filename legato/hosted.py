@@ -53,14 +53,18 @@ def _check(r: httpx.Response) -> dict:
 
 class Agent:
     """One task = one server-side session. The server keeps the model's view of the history on the GPU and prepares
-    the next request while your screen settles."""
+    the next request while your screen settles. first_step_on_open controls whether to send the initial screenshot
+    when creating the session. By default only the official Legato Cloud endpoint uses this shortcut."""
 
     def __init__(self, task: str, api_key: str | None = None, base_url: str | None = None, max_steps: int = 50,
-                 timeout: float = 120.0, *, model: str | None = None, first_step_on_open: bool = False):
+                 timeout: float = 120.0, *, model: str | None = None, first_step_on_open: bool | None = None):
         self.task, self.max_steps = task, max_steps
         self.model = model
-        self.first_step_on_open = first_step_on_open
         self.http, self.base = _client(base_url, api_key, timeout)
+        if first_step_on_open is None:
+            endpoint = httpx.URL(self.base)
+            first_step_on_open = endpoint.port in (None, 443) and endpoint.copy_with(port=None) == httpx.URL(DEFAULT_BASE)
+        self.first_step_on_open = first_step_on_open
         self.session_id: str | None = None
         self.steps = 0
         self.model_s: list[float] = []
@@ -123,9 +127,11 @@ class Result:
 
 
 def run(task: str, sandbox=None, *, env: Env | None = None, api_key: str | None = None, base_url: str | None = None,
-        max_steps: int = 30, on_step=None, model: str | None = None, first_step_on_open: bool = False) -> Result:
-    """Run a task on an attached sandbox. Set first_step_on_open to send the first screenshot at session creation.
-    Older gateways ignore that field and receive the screenshot again on the first step."""
+        max_steps: int = 30, on_step=None, model: str | None = None, first_step_on_open: bool | None = None) -> Result:
+    """Run a task on an attached sandbox. on_step(i, action, timing) is called after each applied action.
+    The official Legato Cloud endpoint receives the first screenshot at session creation. Set first_step_on_open
+    to False to disable this, or True for a compatible private endpoint. Older gateways receive the image again
+    in the first ordinary step."""
     env = env or attach(sandbox)
     t0 = time.monotonic()
     res = Result(False, 0, 0.0)

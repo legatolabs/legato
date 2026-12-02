@@ -108,3 +108,62 @@ def test_uncertain_fused_response_does_not_retry_a_request_or_act(monkeypatch):
     with pytest.raises(httpx.ReadTimeout):
         hosted.run("test", env=env, api_key="fixture", first_step_on_open=True)
     assert paths == ["/api/v1/sessions"]
+
+
+@pytest.mark.parametrize("base,override,combined", [
+    (None, None, True),
+    ("HTTPS://LEGATO.COMPUTER:443/api/", None, True),
+    ("https://legato.computer/api", False, False),
+    ("http://legato.computer/api", None, False),
+    ("https://legato.computer:8443/api", None, False),
+    ("https://legato.computer/private", None, False),
+    ("https://legato.computer/api?tenant=local", None, False),
+    ("https://legato.computer.evaluation.invalid/api", None, False),
+    ("https://legato.computer@replica.invalid/api", None, False),
+    ("https://replica.invalid/api", True, True),
+])
+def test_first_step_endpoint_selection(monkeypatch, base, override, combined):
+    monkeypatch.delenv("LEGATO_BASE_URL", raising=False)
+    monkeypatch.setenv("LEGATO_API_KEY", "environment-key")
+    kwargs = {} if override is None else {"first_step_on_open": override}
+    # Exercise both constructor and environment-based endpoint selection.
+    if base:
+        monkeypatch.setenv("LEGATO_BASE_URL", base)
+    with hosted.Agent("test", **kwargs) as agent:
+        assert agent.first_step_on_open is combined
+        assert agent.http.headers["Authorization"] == "Bearer environment-key"
+    if base:
+        with hosted.Agent("test", api_key="argument-key", base_url="https://other.invalid/api") as agent:
+            assert not agent.first_step_on_open
+            assert agent.http.headers["Authorization"] == "Bearer argument-key"
+
+
+@pytest.mark.parametrize("old_gateway", [True, False])
+def test_canonical_run_delivers_each_returned_action_once(monkeypatch, old_gateway):
+    calls, applied = [], []
+    first = {"action": {"type":"click", "x":4, "y":6}, "step":1}
+    def respond(request):
+        path = request.url.path
+        body = json.loads(request.content) if request.content else {}
+        calls.append((path, body))
+        if path.endswith("/sessions"):
+            return httpx.Response(200, json={"session_id":"only", **({} if old_gateway else {"first_step":first})})
+        if path.endswith("/step") and old_gateway and len(calls) == 2:
+            return httpx.Response(200, json=first)
+        if path.endswith("/step"):
+            return httpx.Response(200, json={"action":{"type":"done"}, "step":2})
+        return httpx.Response(200, json={"ok":True})
+    client = httpx.Client(transport=httpx.MockTransport(respond), base_url=hosted.DEFAULT_BASE)
+    monkeypatch.setattr(hosted, "_client", lambda *args: (client, hosted.DEFAULT_BASE))
+    shot = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + (120).to_bytes(4, "big") * 2
+    obs = Obs(shot, 120, 120)
+    def act(action):
+        applied.append((action.type, action.x, action.y))
+        return obs
+    env = SimpleNamespace(observe=lambda: obs, act=act, last={})
+    result = hosted.run("test", env=env, api_key="fixture", max_steps=2)
+    assert result.done and result.steps == 2 and applied == [("click", 4, 6)]
+    assert len(calls) == (4 if old_gateway else 3)
+    assert calls[0][1]["first_step"]["screenshot"] == base64.b64encode(shot).decode()
+    if old_gateway:
+        assert calls[1][1] == calls[0][1]["first_step"]
