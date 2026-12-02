@@ -230,33 +230,6 @@ def test_an_unreadable_tool_call_is_not_counted_as_saying_it_is_done(server, mon
     assert res.failed and not res.done and res.steps == 3
 
 
-def test_the_change_log_says_what_text_came_and_went():
-    before = [("Inbox", 10, 10), ("Sam", 20, 40), ("Draft", 20, 60)]
-    now = [("Inbox", 10, 10), ("Sam", 20, 45), ("goodnight", 300, 500)]
-    text = plans.describe_changes(before, now)
-    assert 'appeared: "goodnight" (300, 500)' in text and 'went: "Draft" (20, 60)' in text
-    assert "unchanged: 2 lines" in text and '"Sam"' not in text          # moved, not new
-    assert plans.describe_changes(before, before).endswith("unchanged.")
-
-
-def test_change_log_sends_one_screenshot_and_the_text_instead(server, monkeypatch):
-    shots = iter([[("Messages", 100, 20)], [("Messages", 100, 20), ("Sam", 200, 300)],
-                  [("Messages", 100, 20), ("Sam", 200, 300), ("goodnight", 400, 450)]] * 3)
-    monkeypatch.setattr(plans, "screen_lines", lambda png: next(shots))
-    labels(monkeypatch, {})
-    server["script"] = [{"tool_calls": [call("plan", {"steps": [{"action": "key", "keys": "cmd+n"}]})]},
-                        {"tool_calls": [call("plan", {"steps": [{"action": "type", "text": "goodnight"}]})]},
-                        {"tool_calls": [call("plan", {"steps": [{"action": "done"}]})]}]
-    res = legato.Harness("m", server["url"], plan=True, change_log=True, image_max=1).run("t", fake_env([]))
-    assert res.done and res.steps == 3
-    third = server["bodies"][2]["messages"]
-    images = [p for m in third if isinstance(m["content"], list) for p in m["content"] if p["type"] == "image_url"]
-    texts = [p["text"] for m in third if isinstance(m["content"], list) for p in m["content"] if p["type"] == "text"]
-    assert len(images) == 1                                                  # only the newest screenshot
-    assert any('appeared: "Sam" (200, 600)' in t for t in texts)          # norm1000 on the fake 1000x500 screen
-    assert any('appeared: "goodnight"' in t for t in texts)
-
-
 def test_a_stalled_call_is_sent_again_and_the_first_reply_wins(monkeypatch):
     import threading
     import time as _t
@@ -278,18 +251,6 @@ def test_a_stalled_call_is_sent_again_and_the_first_reply_wins(monkeypatch):
     assert h._chat([])["content"] == "fast"
 
 
-def test_the_first_labelled_click_can_skip_reading_the_screen(server, monkeypatch):
-    seen = labels(monkeypatch, {"OK": (10, 10)})
-    acts = []
-    server["script"] = [{"tool_calls": [call("plan", {"steps": [
-        {"action": "left_click", "coordinate": [500, 500], "text": "Save"},
-        {"action": "left_click", "coordinate": [100, 100], "text": "OK"}, {"action": "done"}]})]},
-        {"tool_calls": [call("plan", {"steps": [{"action": "done"}]})]}]
-    res = legato.Harness("m", server["url"], plan=True, plan_trust_first_click=True).run("t", fake_env(acts))
-    assert [(a.x, a.y) for a in acts] == [(500, 250), (10, 10)] and [t for t, _ in seen] == ["OK"]
-    assert res.timings[0]["label_trusted"] == 1
-
-
 def test_ocr_cache_reads_a_still_screen_once(monkeypatch):
     reads = []
     monkeypatch.setattr(plans, "_read_lines", lambda png: reads.append(png) or [("OK", lambda sub: (1, 2))])
@@ -301,39 +262,6 @@ def test_ocr_cache_reads_a_still_screen_once(monkeypatch):
     monkeypatch.setattr(plans, "OCR_CACHE", False)
     plans.find_text(b"a", "OK")
     assert reads == [b"a", b"b", b"a"]
-
-
-def test_ocr_near_reads_the_box_around_the_click_first(monkeypatch):
-    from PIL import Image
-    buf = io.BytesIO()
-    Image.new("RGB", (1000, 800), "white").save(buf, "PNG")
-    sizes = []
-
-    def read(png):
-        size = Image.open(io.BytesIO(png)).size
-        sizes.append(size)
-        return [("OK", lambda sub: (5, 7))] if size == (640, 280) else []
-    monkeypatch.setattr(plans, "_read_lines", read)
-    monkeypatch.setattr(plans, "OCR_CACHE", False)
-    assert plans.find_text_near(buf.getvalue(), "OK", (500, 400)) == (5 + 180, 7 + 260)
-    assert plans.find_text_near(buf.getvalue(), "OK", (10, 10)) is None      # the box at a corner is 330x150
-    assert sizes == [(640, 280), (330, 150)]
-
-
-def test_ocr_near_falls_back_to_the_whole_screen(server, monkeypatch):
-    seen = labels(monkeypatch, {"Cancel": (40, 40)})
-    near = []
-    monkeypatch.setattr(plans, "find_text_near",
-                        lambda png, text, xy: near.append((text, xy)) or {"OK": (12, 34)}.get(text))
-    acts = []
-    server["script"] = [{"tool_calls": [call("plan", {"steps": [
-        {"action": "left_click", "coordinate": [500, 500], "text": "OK"},
-        {"action": "left_click", "coordinate": [100, 100], "text": "Cancel"}, {"action": "done"}]})]},
-        {"tool_calls": [call("plan", {"steps": [{"action": "done"}]})]}]
-    res = legato.Harness("m", server["url"], plan=True, ocr_near=True).run("t", fake_env(acts))
-    assert [(a.x, a.y) for a in acts] == [(12, 34), (40, 40)]
-    assert [t for t, _ in near] == ["OK", "Cancel"] and [t for t, _ in seen] == ["Cancel"]
-    assert res.timings[0]["found_near"] == 1
 
 
 def test_strict_done_needs_a_check_that_prints(server, monkeypatch):

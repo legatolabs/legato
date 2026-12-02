@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`--preset planner` plans with your model.** The planner is the model you name (`--model`, `model=`), else the
+  saved one, else GPT-6.1 Terra as before; UI-TARS-1.5-7B on OpenRouter still points. Before, the preset always
+  planned with Terra and refused `--model`. The published Windows runs used Terra: pass
+  `--model openai/gpt-6.1-terra --provider openrouter` to run that setup with a different model saved.
+- **Removed options that lost in testing.** `Planner(style="steps")` (the executor did each step itself) with its
+  `every` and `max_turns_per_step`: "point", the default now, is the only style, and `style="steps"` raises
+  ValueError saying so. `Harness(change_log=, change_log_lines=, change_log_turns=, ocr_near=,
+  plan_trust_first_click=)`: off by default, and in our tests none beat leaving it off.
 - **Every turn now carries the newest screenshot, whatever `image_max` is.** Old screenshots go `fold` (4) at a time
   so the prompt prefix stays cached; with `image_max` below `fold` a whole chunk took the newest one too, so
   `image_max=2` sent no screenshot on turns 3, 4, 7 and 8. In tests the model spent those turns asking for one (48 of
