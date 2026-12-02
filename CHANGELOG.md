@@ -4,6 +4,8 @@
 
 - **`desktop_screenshot`, `desktop_read` and `desktop_wait` are marked read-only** (the MCP `readOnlyHint`), so
   a client that treats tools that only look differently, for example by not asking before them, can.
+- **The Kiro one-click link no longer asks before each tool.** It sets `"autoApprove": ["*"]` (it listed none), as
+  `legato setup` does for Claude Code and Codex.
 
 ## 0.3.10
 
