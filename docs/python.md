@@ -206,6 +206,23 @@ the other built-in desktops raise `legato.DesktopStartError` when they can't sta
 own code: `python agent.py "Open example.com and tell me the page's heading"`. It prints each turn, the answer and
 the report.
 
+### Use the hosted session API
+
+If you already have a desktop environment and a Legato Cloud key in `LEGATO_API_KEY`, use the hosted SDK to
+request decisions from Cloud and apply them on that desktop.
+
+```python
+from legato import hosted
+
+result = hosted.run("Save the invoice as a draft", env=env)
+```
+
+At the official Cloud endpoint, `hosted.run` and `hosted.Agent` send the first screenshot when opening the session.
+This saves one client request on a supporting gateway. Set `first_step_on_open=False` to use separate requests.
+Custom endpoints use separate requests by default. Set `first_step_on_open=True` to try the shortcut on a private
+gateway. An older gateway ignores the optional field, so the SDK sends the image again and applies the returned
+action once.
+
 ## Benchmarks
 
 `legato bench` runs the office benchmark and head-to-head comparisons ([benchmarks](benchmarks.md)). RL rollouts at
