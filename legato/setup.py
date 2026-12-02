@@ -247,7 +247,8 @@ def add_mcp(client: str, cmd: list[str] | None = None, run=None, *, allow: bool 
     if not allow or client not in ("claude", "codex"):      # opencode runs MCP tools without asking already
         return done
     try:
-        return f"{done}; its tools run without asking ({allow_tools(client)}; --no-allow leaves that out)"
+        allow_tools(client)
+        return f"{done}; its tools run without asking (--no-allow: ask each time)"
     except (RuntimeError, OSError) as e:
         return f"{done}; it will ask before each tool call ({e})"
 
@@ -271,7 +272,8 @@ def _register_clients(selection: str | None, cfg: C.Config, say: Callable[[str],
             errors[client] = str(e)
             say(f"   {client}: {e}")
     if added and hint:
-        say("   Ask your coding agent to use a desktop app or check something on screen. It can drive Legato directly.")
+        say(f'\nStart a new {_client_name(added[0])} session and ask: "{FIRST_ASK}"\nIt drives the desktop with its '
+            "own model: no key needed.")
         if cfg.api_key_env and not cfg.api_key:
             save = f"--add-key {cfg.provider}" if cfg.provider in C.KEYED else "--api-key -"
             say(f"   For delegation to a separate model, your key is read from {C.env_name(cfg.api_key_env)}, "
@@ -393,15 +395,14 @@ FIRST_ASK = "Open example.com in a browser window and tell me the page's title."
 def _agent_only(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None], agents: list[str]) -> int:
     """Setup for a coding agent's own model: where it works, then add Legato to the coding agents found. No model,
     no key."""
-    say("")
-    rc = _desktop_step(a, cfg, say, True, "1.")
+    rc = _desktop_step(a, cfg, say, False)          # the default desktop, no question: it says where and how to change
     if rc is not None:
         return rc
     if not agents:
-        say("\n2. No coding agent found here. Install one (Claude Code, Codex, opencode, Cursor), then run "
+        say("\nNo coding agent found here. Install one (Claude Code, Codex, opencode, Cursor), then run "
             "`legato setup --mcp NAME`.")
         return 0
-    say("\n2. Adding Legato to your coding agents:")
+    say("Adding Legato to your coding agents:")
     added, errors = _register_clients(a.mcp or ",".join(agents), cfg, say, asking=False, yes=True, allow=a.allow,
                                       hint=False)
     if added:
@@ -468,7 +469,7 @@ def _desktop_step(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None]
     where = (f"in the background, in {cfg.app or 'the app each task names, else ' + C.pick_app('', cfg)}"
              if desktop == "background" else f"in your sandbox ({desktop})" if C.is_own(desktop)
              else C.DESKTOPS.get(desktop, desktop).split(":")[0])
-    say(f"\nSaved to {path}. Legato will work {where}.")
+    say(f"\nSaved to {path}. Legato will work {where}." + ("" if asking else " `legato setup --desktop` changes it."))
     return None
 
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **One command installs Legato and connects your coding agents:** `curl -LsSf https://legato.computer/install.sh | sh`
+  (Windows: `irm https://legato.computer/install.ps1 | iex`). It installs uv if needed (uv brings its own Python, so
+  the computer's Python doesn't matter), installs Legato with it, and adds it to every coding agent found. A coding
+  agent asked to "Set up Legato for me" now runs one command instead of finding a Python, a virtualenv and pip:
+  installing with uv took 3.8 s from a cold cache against 23.3 s for pip in a new virtualenv.
+- Setup's no-key path asks nothing after "How will you use Legato?": it uses the default desktop and says how to
+  change it. Each agent line is shorter, and setup ends with the first request to try.
+
 ## 0.3.8
 
 - **On a Linux screen, the agent no longer types into the terminal that runs it.** Legato now minimises that terminal
