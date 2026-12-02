@@ -358,7 +358,8 @@ class LocalEnv(Env):
         except Exception:  # noqa: BLE001 - the whole screen still works
             return None
 
-    def _png(self) -> bytes:
+    def _screen_image(self):
+        """Capture pixels in the logical coordinates that the input driver uses."""
         from PIL import Image
         g = self._grab()
         bgra = getattr(g, "bgra", None)
@@ -369,9 +370,16 @@ class LocalEnv(Env):
             im = Image.frombytes("RGB", g.size, bgra, "raw", "BGRX")
         if im.size != self.size:
             im = im.resize(self.size, Image.BILINEAR)
+        return im
+
+    @staticmethod
+    def _encode_png(im) -> bytes:
         buf = io.BytesIO()
         im.save(buf, "PNG", compress_level=1)
         return buf.getvalue()
+
+    def _png(self) -> bytes:
+        return self._encode_png(self._screen_image())
 
     # ------------------------------------------------------------ the person's stop and yes
     def permission_warnings(self) -> list[str]:
@@ -456,10 +464,10 @@ class LocalEnv(Env):
             except (OSError, subprocess.SubprocessError):
                 pass
 
-    def act(self, action: Action) -> Obs:
+    def act(self, action: Action, *, settle: bool = True) -> Obs:
         """Run `action`, unless the person has asked to stop (`safety.Stopped`) or says no to it (`safety.Denied`)."""
         if action.done:
-            return super().act(action)
+            return super().act(action, settle=settle)
         if why := self.stop_requested():
             self._restore_clipboard()
             raise safety.Stopped(why)
@@ -479,7 +487,7 @@ class LocalEnv(Env):
                 raise safety.Denied(ask)
         self._typed = typed
         try:
-            return super().act(action)
+            return super().act(action, settle=settle)
         except self._failsafe:
             self._restore_clipboard()
             raise safety.Stopped("the mouse was moved into a corner of the screen") from None
