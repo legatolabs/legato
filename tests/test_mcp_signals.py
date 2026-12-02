@@ -52,6 +52,7 @@ def _open_then_signal(tmp_path: Path, sig: int) -> Path:
                 if (tmp_path / "closed").exists():
                     break
                 await asyncio.sleep(0.05)
+            assert (tmp_path / "closed").exists(), "the desktop was not closed while the client kept stdin open"
     asyncio.run(asyncio.wait_for(run(), 30))
     return tmp_path / "closed"
 
@@ -66,13 +67,28 @@ def test_sighup_closes_the_open_desktop(tmp_path):
     assert _open_then_signal(tmp_path, signal.SIGHUP).read_text() == "yes"
 
 
-def test_the_handlers_exit_with_the_signals_status(monkeypatch):
+def test_the_handlers_close_the_desktops_then_exit_with_the_signals_status(monkeypatch):
     from legato import mcp_server
 
-    installed = {}
+    installed, done = {}, []
     monkeypatch.setattr(signal, "signal", lambda sig, handler: installed.setdefault(sig, handler))
-    mcp_server._exit_on_hangup()
+    monkeypatch.setattr(os, "_exit", lambda code: done.append(("exit", code)))
+    mcp_server._exit_on_hangup(lambda: done.append(("close", None)))
     assert set(installed) == {signal.SIGTERM, signal.SIGHUP}
-    with pytest.raises(SystemExit) as e:
-        installed[signal.SIGTERM](signal.SIGTERM, None)
-    assert e.value.code == 128 + signal.SIGTERM
+    installed[signal.SIGTERM](signal.SIGTERM, None)
+    assert done == [("close", None), ("exit", 128 + signal.SIGTERM)]
+
+
+def test_the_handlers_exit_even_when_closing_fails(monkeypatch):
+    from legato import mcp_server
+
+    installed, codes = {}, []
+    monkeypatch.setattr(signal, "signal", lambda sig, handler: installed.setdefault(sig, handler))
+    monkeypatch.setattr(os, "_exit", codes.append)
+
+    def close():
+        raise RuntimeError("docker is gone")
+    mcp_server._exit_on_hangup(close)
+    with pytest.raises(RuntimeError):
+        installed[signal.SIGHUP](signal.SIGHUP, None)
+    assert codes == [128 + signal.SIGHUP]
