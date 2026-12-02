@@ -9,7 +9,7 @@ pip install legatolabs
 legato setup --mcp claude
 ```
 
-Start a new session, check that `/mcp` lists **legato**, then ask *“Open example.com in a browser window and tell me the main heading you see on screen.”* Look for a Legato tool call and the answer **Example Domain**.
+Start a new session, check that `/mcp` lists **legato**, then ask *“Open example.com in a browser window and tell me the page's title.”* Look for a Legato tool call and the answer **Example Domain**.
 
 The server recommends `desktop_run_task` first when its configured model is available. Claude passes the goal in one call and gets the answer and final screen. Without a Legato model, Claude uses `desktop_open` and `desktop_act` with its own model. Registering the server works either way. To turn on delegation, run `legato setup` and reconnect Claude. For a particular Mac background app, the client can open that app first and delegate on its ID.
 
