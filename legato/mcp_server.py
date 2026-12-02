@@ -346,6 +346,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             low.version = __version__             # serverInfo.version, which the library leaves empty
     desks: dict[str, dict] = {}
     starting: dict[int, Any] = {}           # started desktops whose desktop_open has not returned yet
+    releasing = threading.Lock()            # held while closing what is left, and while a desktop moves into desks
 
     def keep(did: str, event: str, png: bytes | Path | None, *, state: dict | None = None, **detail: Any) -> None:
         if not record:
@@ -858,13 +859,14 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         return f"closed {desktop_id} after {time.time() - d['opened']:.0f} s"
 
     def close_left() -> None:
-        left = [(did, d["sb"]) for did in list(desks) if (d := take_desktop(did)) is not None]
-        left += [("(opening)", sb) for key in list(starting) if (sb := starting.pop(key, None)) is not None]
-        for did, sb in left:
-            try:
-                providers.close(sb)
-            except Exception:  # continue releasing other desktops if a provider fails
-                logging.getLogger(__name__).exception("Could not release desktop %s", did)
+        with releasing:                     # a second caller (atexit after a signal) waits for the first to finish
+            left = [(did, d["sb"]) for did in list(desks) if (d := take_desktop(did)) is not None]
+            left += [("(opening)", sb) for key in list(starting) if (sb := starting.pop(key, None)) is not None]
+            for did, sb in left:
+                try:
+                    providers.close(sb)
+                except Exception:  # continue releasing other desktops if a provider fails
+                    logging.getLogger(__name__).exception("Could not release desktop %s", did)
 
     import atexit
     atexit.register(close_left)
