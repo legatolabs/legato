@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.7
 
+- **Starting a program in the background no longer counts as overwriting a file.** `google-chrome URL >/dev/null
+  2>&1 &`, how a coding agent opens a browser on Linux, was refused as "overwrites a file" when nobody was there to
+  approve it. Output sent to `/dev/null`, `NUL` or `$null` overwrites nothing.
+- pyautogui's first import on Python 3.12+ no longer prints a SyntaxWarning.
 - **Legato works on a stock Linux desktop.** pyautogui loads MouseInfo, which exits the process when tkinter is
   missing, and Ubuntu ships without it: the first task failed until you ran `apt install python3-tk`. Legato now
   loads pyautogui without MouseInfo, which it never used.
