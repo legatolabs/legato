@@ -1019,3 +1019,21 @@ def test_open_exposes_missing_screen_recording_to_an_mcp_client(monkeypatch):
         assert "screen recording" in opened.structured_content["warnings"][0]
         assert not opened.is_error
     asyncio.run(go())
+
+
+def _hints(srv) -> dict[str, bool | None]:
+    tools = asyncio.run(srv.list_tools())
+    return {t.name: t.annotations.model_dump(by_alias=True).get("readOnlyHint") if t.annotations else None
+            for t in tools}
+
+
+def test_tools_that_only_look_are_marked_read_only():
+    """Clients that skip the prompt for read-only tools (or let a user allow them once) then do so for these."""
+    hints = _hints(build_server(lambda res: (None, legato.attach(screenshot=lambda: png(*res), fixed_wait_s=0.0))))
+    assert {n for n, h in hints.items() if h} == {"desktop_screenshot", "desktop_read", "desktop_wait"}
+
+
+def test_tools_that_change_the_desktop_are_not_marked_read_only():
+    hints = _hints(build_server(lambda res: (None, legato.attach(screenshot=lambda: png(*res), fixed_wait_s=0.0))))
+    for name in ("desktop_open", "desktop_act", "desktop_shell", "desktop_run_task", "desktop_close"):
+        assert not hints[name], name
