@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.9
 
 - **One command installs Legato and connects your coding agents:** `curl -LsSf https://legato.computer/install.sh | sh`
   (Windows: `irm https://legato.computer/install.ps1 | iex`). It installs uv if needed (uv brings its own Python, so
