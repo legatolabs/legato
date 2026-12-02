@@ -132,6 +132,42 @@ class MacMouse:
                 time.sleep(0.03)
 
 
+def _type_x11_angles(gui: Any, text: str) -> None:
+    """Use the dedicated X11 angle-bracket key when the active layout produces < unshifted and > with Shift."""
+    from Xlib import X
+
+    # Use the same display and keycode as the input backend, even if the process's DISPLAY changed.
+    backend = getattr(gui, "platformModule", None)
+    conn = getattr(backend, "_display", None)
+    mapping = getattr(backend, "keyboardMapping", {})
+    code, shift = mapping.get("<"), mapping.get("shift")
+    if conn is None or not code or not shift:
+        gui.write(text, interval=0.005)
+        return
+    root = conn.screen().root
+    # The first two XKB groups occupy adjacent unshifted/shifted pairs in the core keymap.
+    group = (root.query_pointer().mask >> 13) & 3
+    row = conn.get_keyboard_mapping(code, 1)[0]
+    if group >= 2 or tuple(row[2 * group:2 * group + 2]) != (ord("<"), ord(">")):
+        gui.write(text, interval=0.005)
+        return
+    for chunk in re.findall(r"[<>]|[^<>]+", text):
+        if chunk not in ("<", ">"):
+            gui.write(chunk, interval=0.005)
+            continue
+        gui.failSafeCheck()
+        press_shift = chunk == ">" and not (root.query_pointer().mask & X.ShiftMask)
+        if press_shift:
+            conn.xtest_fake_input(X.KeyPress, shift)
+        try:
+            conn.xtest_fake_input(X.KeyPress, code)
+            conn.xtest_fake_input(X.KeyRelease, code)
+        finally:
+            if press_shift:
+                conn.xtest_fake_input(X.KeyRelease, shift)
+            conn.sync()
+
+
 def find_x11_display(env: dict | None = None, sockets: str = "/tmp/.X11-unix") -> dict[str, str]:
     """The X11 variables to add when they are missing: an MCP client may start Legato with a trimmed environment
     (Codex passes no DISPLAY or XAUTHORITY). DISPLAY: the only X server on this machine (its socket in
@@ -360,6 +396,7 @@ class LocalEnv(Env):
         if sys.platform == "darwin" and gui is None:
             no_dock_icon()
         self._windows_gui = sys.platform == "win32" and gui is None
+        self._x11_gui = sys.platform.startswith("linux") and gui is None
         self.gui = gui or _need("pyautogui")
         self.gui.PAUSE = 0.02                     # pyautogui sleeps 0.1 s after every call by default
         self.mac = sys.platform == "darwin"
@@ -664,7 +701,10 @@ class LocalEnv(Env):
                 self._chord(["enter"])
             return
         if text.isascii():
-            self.gui.write(text, interval=0.005)
+            if self._x11_gui and ("<" in text or ">" in text):
+                _type_x11_angles(self.gui, text)
+            else:
+                self.gui.write(text, interval=0.005)
             return
         try:                                      # pyautogui types ASCII only; paste anything else
             import pyperclip
