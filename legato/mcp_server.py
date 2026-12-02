@@ -428,8 +428,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             keep(did, "open", d["png"], state=d, width=w, height=h, url=url, app=app)
             result = open_result(f"desktop_id: {did} ({w}x{h}){note}", img,
                                {"desktop_id": did, "width": w, "height": h, "started": started, "start_error": failed}, env)
-            desks[did] = d
-            starting.pop(id(sb), None)
+            with releasing:                 # in desks or in starting, never neither, for close_left
+                desks[did] = d
+                starting.pop(id(sb), None)
             opening.pop_all()
             return result
 
@@ -475,8 +476,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     "returns control centers. Clicks press, focus or select what is under them; "
                     "drags and clicks on nothing pressable are not possible here, so use the keyboard for those.", img,
                     {"desktop_id": did, "width": w, "height": h, "started": url or app, "start_error": None}, env)
-                desks[did] = d
-                starting.pop(id(close), None)
+                with releasing:
+                    desks[did] = d
+                    starting.pop(id(close), None)
                 opening.pop_all()
                 return result
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
