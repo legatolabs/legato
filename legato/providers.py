@@ -145,6 +145,45 @@ def _ensure_image(image: str, clock: _Clock) -> None:
         raise DesktopStartError(f"could not pull or build {image}: {out.stderr.strip()[-300:]}")
 
 
+OWNER = "computer.legato.owner"              # Docker label on each desktop: "host:pid" of the process that started it
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:                           # someone else's live process
+        return True
+    return True
+
+
+def reap_orphans(run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[str]:
+    """Remove the Docker desktops whose Legato process on this machine is gone, and return their ids. A process
+    closes its desktops when it exits, but not when it is killed with SIGKILL or crashes, and those ran for good.
+    Desktops started on another machine, or by a process that is alive, are left alone. Not on Windows, where
+    os.kill(pid, 0) ends the process."""
+    import socket
+    import sys
+    if sys.platform == "win32":
+        return []
+    try:
+        out = run(["docker", "ps", "-q", "--filter", f"label={OWNER}", "--format",
+                   f'{{{{.ID}}}} {{{{.Label "{OWNER}"}}}}'], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    host = socket.gethostname()
+    gone = []
+    for line in (out.stdout or "").splitlines() if out.returncode == 0 else ():
+        cid, _, owner = line.strip().partition(" ")
+        on, _, pid = owner.rpartition(":")
+        if cid and on == host and pid.isdigit() and int(pid) != os.getpid() and not _alive(int(pid)):
+            gone.append(cid)
+    if gone:
+        subprocess.Popen(["docker", "rm", "-f", *gone], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return gone
+
+
 def docker(width: int, height: int, image: str | None = None, *, timeout_s: float | None = None) -> tuple[Any, Env]:
     """A fresh desktop container on this machine (needs Docker). The image needs an X display on :0 with python3,
     xdotool and scrot; ghcr.io/legatolabs/desktop has them, plus a terminal and Firefox. Apps running on your machine
@@ -156,8 +195,11 @@ def docker(width: int, height: int, image: str | None = None, *, timeout_s: floa
     _ensure_within(image, clock)
     import shlex
     extra = shlex.split(os.environ.get("LEGATO_DOCKER_ARGS", ""))   # e.g. -v "$PWD:/home/user/project"
+    import socket
+    threading.Thread(target=reap_orphans, daemon=True).start()
     out = clock.run(["docker", "run", "-d", "--rm", "--shm-size", "512m", "-e", f"RESOLUTION={width}x{height}x24",
                      "--add-host", "host.docker.internal:host-gateway",   # reach apps on your machine
+                     "--label", f"{OWNER}={socket.gethostname()}:{os.getpid()}",
                      *extra, image], capture_output=True, text=True)
     if out.returncode != 0:
         raise DesktopStartError(f"docker run {image} failed: {out.stderr.strip()[-300:]}")
