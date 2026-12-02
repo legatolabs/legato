@@ -280,6 +280,9 @@ def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85, *, deskt
     return Image(data=png, format="png")
 
 
+MAX_PIXELS = 3840 * 2160                  # desktop_open's largest desktop, 4K
+
+
 def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory, about: str = "",
                  record: str | None = None, image_format: str = "jpeg",
                  background: Callable[[str], Env] | None = None, allowed_apps: tuple[str, ...] | None = None,
@@ -388,12 +391,16 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                      app: str | None = None) -> Any:
         """Operate a GUI yourself with Legato computer use. Open the requested app or URL on the configured desktop
         and get its first screenshot and desktop_id. Use that ID with desktop_act to click, type or scroll.
-        Direct control needs no Legato model key. width and height size a new sandbox. On macOS, app takes an app
-        name. On Linux and Windows it takes a command. If the app fails to start, the error includes the open ID."""
+        Direct control needs no Legato model key. width and height size a new sandbox, up to 3840x2160 pixels. On
+        macOS, app takes an app name. On Linux and Windows it takes a command. If the app fails to start, the error includes the open ID."""
         if background is not None:
             return open_background(url, app)
         asked = (width, height) if width or height else None
         width, height = width or 1280, height or 800
+        if width < 1 or height < 1 or width * height > MAX_PIXELS:
+            raise ToolError(f"a desktop can be at most {MAX_PIXELS:,} pixels (3840x2160) and at least 1x1, not "
+                            f"{width}x{height}: each screenshot grows with it and a much bigger one fills the "
+                            "model's context")
         sb, env = factory((width, height))
         with ExitStack() as opening:
             opening.callback(providers.close, sb)
