@@ -303,6 +303,33 @@ def test_a_desktop_failure_reaches_the_client_with_its_reason():
     asyncio.run(go())
 
 
+def test_a_desktop_that_cannot_start_says_why():
+    """On Linux without tkinter, pyautogui exits on import and Legato turns that into an ImportError naming the fix;
+    the client saw only "Error executing tool desktop_open"."""
+    def no_input(res):
+        raise ImportError("pyautogui could not start: You must install tkinter on Linux")
+
+    srv = build_server(no_input)
+
+    async def go():
+        with pytest.raises(Exception, match="desktop_open failed: pyautogui could not start: You must install tkinter"):
+            await srv.call_tool("desktop_open", {"width": 64, "height": 40})
+    asyncio.run(go())
+
+
+def test_a_missing_extra_names_the_install_command():
+    """`legato mcp --local` without the [local] extra: the client gets the pip command, not a bare error."""
+    def missing(res):
+        raise ImportError('driving this computer needs pyautogui: pip install "legatolabs[local]"')
+
+    srv = build_server(missing)
+
+    async def go():
+        with pytest.raises(Exception, match=r'pip install "legatolabs\[local\]"'):
+            await srv.call_tool("desktop_open", {"width": 64, "height": 40})
+    asyncio.run(go())
+
+
 def a_model(monkeypatch):
     """A model set up for desktop_run_task: one on this machine, which needs no key."""
     monkeypatch.setenv("LEGATO_MODEL", "m")
