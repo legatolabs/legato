@@ -27,7 +27,6 @@ import subprocess
 import sys
 import threading
 import time
-import warnings
 from contextlib import ExitStack
 from typing import Any, Callable
 
@@ -202,32 +201,18 @@ def _need(name: str):
         os.environ.update(find_x11_display())
         if not os.environ.get("DISPLAY"):
             raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
-        _without_mouseinfo()
     try:
-        # pyautogui's X11 module has an invalid '\e' escape: Python 3.12+ warns on its first import
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", SyntaxWarning)
-            return __import__(name)
+        if linux_input:                           # Linux: python-xlib's XTEST, not pyautogui (legato/x11input.py)
+            from legato.x11input import X11Input
+            return X11Input()
+        return __import__(name)
     except ImportError as e:
-        raise ImportError(f'driving this computer needs {name}: pip install "legatolabs[local]"') from e
-    except SystemExit as e:                       # pyautogui exits on import on Linux without tkinter
-        raise ImportError(f"{name} could not start: {e}") from None
+        need = "python-xlib" if linux_input else name
+        raise ImportError(f'driving this computer needs {need}: pip install --upgrade legatolabs') from e
     except Exception as e:
-        if linux_input and type(e).__module__.startswith("Xlib."):
+        if linux_input and (type(e).__module__.startswith("Xlib.") or "XTEST" in str(e)):
             raise DesktopStartError(f"Cannot connect to the configured X11 display: {e}. {display_help}") from e
         raise
-
-
-def _without_mouseinfo() -> None:
-    """pyautogui imports MouseInfo (a tkinter app Legato never uses), and MouseInfo exits the process when tkinter
-    is missing, which it is on a stock Ubuntu. Without tkinter, `import mouseinfo` is made to fail as an ImportError
-    instead, which pyautogui expects and skips."""
-    if "mouseinfo" in sys.modules:
-        return
-    try:
-        import tkinter  # noqa: F401
-    except ImportError:
-        sys.modules["mouseinfo"] = None  # type: ignore[assignment]   # None in sys.modules: an ImportError
 
 
 def no_dock_icon() -> bool:

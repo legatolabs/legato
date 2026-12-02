@@ -40,8 +40,13 @@ For the menu bar app, [download Legato for Mac](https://github.com/legatolabs/le
 
 If someone sends you *“Set up Legato for me”*, run the following steps in their environment.
 
-1. **Install and connect with the one script.** Download it, read it if you like (a short sh script: it installs uv if missing, runs `uv tool install legatolabs`, then `legato setup --mcp all`), and run it:
-   `curl -LsSf https://legato.computer/install.sh -o legato-install.sh && sh legato-install.sh` (Windows PowerShell: `irm https://legato.computer/install.ps1 -OutFile legato-install.ps1; .\legato-install.ps1`). For only the current client, run it as `LEGATO_MCP=claude sh legato-install.sh` (or `codex`, `opencode`, `cursor`). It needs no API key: don't ask the user for one unless they want `legato run`, Python or delegation. **In Codex,** it needs the network and writes outside the project, so run it with the user's approval outside the sandbox.
+1. **Install and connect.** Use the first that applies, in one command:
+   - `uv` on PATH: `uv tool install legatolabs && legato setup --mcp claude`
+   - else `pipx` on PATH: `pipx install legatolabs && legato setup --mcp claude`
+   - else: `python3 -m venv ~/.local/share/legato/venv && ~/.local/share/legato/venv/bin/pip install legatolabs && ~/.local/share/legato/venv/bin/legato setup --mcp claude`
+     (Windows: `py -m venv %LOCALAPPDATA%\legato\venv`, then that folder's `Scripts\pip` and `Scripts\legato`)
+
+   Replace `claude` with `codex`, `opencode` or `cursor` for the current client, or `all`. Or run the script that does the same and installs uv first: `curl -LsSf https://legato.computer/install.sh -o legato-install.sh && sh legato-install.sh` (Windows PowerShell: `irm https://legato.computer/install.ps1 -OutFile legato-install.ps1; .\legato-install.ps1`). It needs no API key: don't ask the user for one unless they want `legato run`, Python or delegation. **In Codex,** it needs the network and writes outside the project, so run it with the user's approval outside the sandbox.
 2. **Tell the user how to try it.** A client loads a new MCP server only in a new session, so ask the user to start one and send the browser prompt above. Say where input goes: with no saved desktop, a background Safari window on macOS, or the real mouse and keyboard on Windows and Linux (X11). A headless runner needs Docker, E2B or a custom sandbox ([desktops](sandboxes.md)).
 3. **Only if the user asked for a terminal, Python or delegation:** configure a model as described below. If `legato setup --json` shows a working model, keep it.
 4. **Grant local Mac access if needed.** For a local Mac window or screen, the user grants the app that launches Legato (terminal, editor, or MCP client) Accessibility for input and Screen Recording for capture in System Settings → Privacy & Security. `legato doctor` identifies the app and the settings panes. Restart the host app if macOS asks.

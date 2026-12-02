@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Linux installs build nothing and take a third of the time.** On Linux, Legato drives the mouse and keyboard
+  through python-xlib's XTEST (`legato/x11input.py`) instead of pyautogui. pyautogui needed five packages published
+  only as source, which pip built on every install (and failed to build where the system's setuptools was old), and
+  it needed tkinter. `pip install legatolabs` in a new virtualenv took 6.3-7.4 s against about 18 s. Shift now
+  follows the keyboard's keymap, so `<` and `>` type correctly where `<` is its own key. macOS and Windows still use
+  pyautogui.
+- The setup guide gives a coding agent the fastest install it can run: uv, else pipx, else a virtualenv, each one
+  command with `legato setup --mcp`.
+
 ## 0.3.9
 
 - **One command installs Legato and connects your coding agents:** `curl -LsSf https://legato.computer/install.sh | sh`
