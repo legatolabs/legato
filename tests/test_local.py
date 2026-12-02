@@ -487,28 +487,6 @@ def test_a_trimmed_environment_still_finds_the_only_x_display(tmp_path):
     assert find_x11_display({"HOME": str(home)}, str(tmp_path / "none")) == {}
 
 
-def test_pyautogui_loads_without_tkinter(monkeypatch):
-    """MouseInfo exits the process without tkinter (a stock Ubuntu has none): Legato makes its import an
-    ImportError, which pyautogui skips."""
-    import builtins
-    import importlib
-    L = importlib.import_module("legato.local")      # legato.local is also the function
-    real = builtins.__import__
-
-    def no_tk(name, *a, **kw):
-        if name == "tkinter":
-            raise ImportError("No module named 'tkinter'")
-        return real(name, *a, **kw)
-    monkeypatch.setattr(builtins, "__import__", no_tk)
-    monkeypatch.delitem(sys.modules, "mouseinfo", raising=False)
-    L._without_mouseinfo()
-    assert "mouseinfo" in sys.modules and sys.modules["mouseinfo"] is None
-    import pytest
-    with pytest.raises(ImportError):
-        import mouseinfo  # noqa: F401
-    monkeypatch.delitem(sys.modules, "mouseinfo")
-
-
 def test_no_xauthority_anywhere_means_an_empty_one(tmp_path, monkeypatch):
     # python-xlib will not connect when ~/.Xauthority is missing, even to a display with no access control
     from legato.local import find_x11_display

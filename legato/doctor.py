@@ -149,7 +149,7 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
     most); a model server on this machine is always asked whether it answers (1.5 s at most). model: also try that
     model ("" for the saved one) with legato.config.check_model, at base_url or the saved server ("model_check")."""
     from legato import __version__
-    local_ok = _has("mss") and _has("pyautogui")
+    local_ok = _has("mss") and _has("Xlib" if sys.platform.startswith("linux") else "pyautogui")
     display = sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY"))
     from legato import safety
     perms = safety.permissions()                 # macOS: Accessibility and Screen Recording (read-only checks)
