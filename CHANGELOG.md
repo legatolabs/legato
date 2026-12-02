@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`legato mcp` closes its desktops when stopped with SIGTERM or SIGHUP**, as it already did when its stdin
+  closed. Before, each open Docker desktop kept running until removed by hand, and each E2B one for the rest of its
+  hour. An MCP client sends SIGTERM to a server that hasn't exited after it closes stdin. Closing a terminal sends SIGHUP.
 - **`desktop_screenshot`, `desktop_read` and `desktop_wait` are marked read-only** (the MCP `readOnlyHint`), so
   a client that treats tools that only look differently, for example by not asking before them, can.
 - **The Kiro one-click link no longer asks before each tool.** It sets `"autoApprove": ["*"]` (it listed none), as
