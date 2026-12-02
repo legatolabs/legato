@@ -7,7 +7,13 @@
   desktop that costs 124-645 ms an action (a key press that changes nothing: 1,228 ms against 583 ms; a click 786
   against 662; typing one letter 589 against 444, medians of 20). `attach` now prints a one-line note once, and
   `legato doctor` shows a `native helper` line with the fix (`pip install legatolabs`, or `native/build.sh`).
-
+- **More commands that can't be undone now wait for a yes on this computer.** Running a script just downloaded
+  (`curl -o a.sh … && sh a.sh`, `sh <(curl …)`), `git restore .`, `git checkout .`, `git stash drop`/`clear` and
+  `node -e "require('fs').rmSync(…)"` ran at once in the Mac app and under `legato mcp --local`. They now ask, and
+  `legato mcp` refuses them unless started with `--yes`, like `rm -rf`.
+- **`desktop_open` says why the desktop couldn't start.** When `legato mcp --local` couldn't load its input library
+  (Linux without tkinter, or no `legatolabs[local]` extra), the client saw only "Error executing tool desktop_open".
+  It now gets the reason and the fix, e.g. `pip install "legatolabs[local]"`.
 - **`legato setup --mcp claude` and `--mcp codex` stop the approval prompt on every action.** Setup now adds
   `mcp__legato` to Claude Code's `permissions.allow` and sets `default_tools_approval_mode = "approve"` on Codex's
   legato server. Before, Claude Code asked before each click (7 times for a simple Wikipedia search), and

@@ -13,7 +13,7 @@ legato setup --mcp claude
 
 Start a new Claude Code session. In `/mcp`, look for **legato**. Then ask:
 
-> Open example.com in a browser window and tell me the main heading you see on screen.
+> Open example.com in a browser window and tell me the page's title.
 
 You should see a Legato tool call and the answer **Example Domain**. When Legato has a model configured, it asks Claude to delegate the task with `desktop_run_task`. On a fresh install without a model, Claude uses its own model with Legato’s desktop tools. Both routes start from an ordinary request.
 
@@ -41,7 +41,7 @@ If someone sends you *“Set up Legato for me”*, run the following steps in th
 2. **Inspect the configuration.** Run `legato setup --json` for the saved desktop, model and any missing prerequisites. A missing model key still allows direct MCP use. Keep the current desktop unless the user wants another. For a local desktop, tell them where input will go. A headless runner needs Docker, E2B or a custom sandbox. [Desktop requirements](sandboxes.md).
 3. **Register the current client.** Run `legato setup --mcp claude` for Claude Code or substitute the client name above. This works without a provider key or model call. It also lets Claude Code and Codex call Legato's tools without asking before each one (`--no-allow` leaves that out). If the user requested a whole-task delegate or a terminal/Python setup, configure a model as described below. If an existing Legato model works, keep it.
 4. **Grant local Mac access if needed.** For a local Mac window or screen, the user grants the app that launches Legato (terminal, editor, or MCP client) Accessibility for input and Screen Recording for capture in System Settings → Privacy & Security. `legato doctor` identifies the app and the settings panes. Restart the host app if macOS asks.
-5. **Verify through the requested interface.** For MCP, reconnect the client and try the browser prompt above. A terminal or Python setup can be checked with `legato run "Open example.com in a browser and read the main heading" --json`. Look for `done: true` and the heading in `answer`. Report which desktop and model drove the task.
+5. **Verify through the requested interface.** For MCP, reconnect the client and try the browser prompt above. A terminal or Python setup can be checked with `legato run "Open example.com in a browser and read the page's title" --json`. Look for `done: true` and **Example Domain** in `answer`. Report which desktop and model drove the task.
 
 ### Configure a model without prompts
 

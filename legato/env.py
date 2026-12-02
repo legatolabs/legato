@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from legato.actions import Action
+from legato.safety import Stopped
 from legato.settle import LOCAL_RULES, Waiter, _ScreenSample, digest, rule_kind
 from legato.tools import wrap_command
 
@@ -302,9 +303,28 @@ class Env:
         self.last = {"obs_s": time.monotonic() - t}
         return Obs(b, w, h)
 
-    def act(self, action: Action) -> Obs:
+    def act(self, action: Action, *, settle: bool = True) -> Obs:
+        """Dispatch once and return a fresh observation. A direct input provider can skip the visual settle
+        for a moving scene. The first capture after dispatch can precede the application's next paint."""
         if action.done:
             return self.observe()
+        if not settle:
+            if self._step is not None or self._execute is None:
+                raise DesktopError("Immediate observation requires a direct input provider")
+            if action.type == "wait":
+                raise DesktopError("Immediate observation needs an input action")
+            start = time.monotonic()
+            self._execute(action)
+            elapsed = time.monotonic() - start
+            try:
+                obs = self.observe()
+            except Stopped:
+                raise
+            except Exception as exc:
+                raise DesktopError(f"Input was sent. The next screenshot failed ({exc}). "
+                                   "Inspect the desktop before sending more input.") from exc
+            self.last = {**self.last, "act_s": elapsed, "settle_s": 0.0}
+            return obs
         timing = {}
         if self.fixed_wait_s is not None:
             t = time.monotonic()
