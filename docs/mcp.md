@@ -5,9 +5,11 @@ Legato gives your coding agent a desktop. Ask it to operate an app, fill a form,
 ## Try a first task in Claude Code
 
 ```bash
-uv tool install legatolabs     # or: pipx install legatolabs
-legato setup --mcp claude
+curl -LsSf https://legato.computer/install.sh | sh      # Windows: irm https://legato.computer/install.ps1 | iex
 ```
+
+It installs Legato and adds it to Claude Code and the other coding agents found here. By hand:
+`uv tool install legatolabs`, then `legato setup --mcp claude`.
 
 No API key is needed: Claude drives the desktop with its own model.
 

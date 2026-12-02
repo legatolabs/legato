@@ -19,12 +19,13 @@ Tell Claude Code, Codex, opencode or Cursor:
 
 No API key needed: your coding agent drives the desktop with its own model.
 
-Or in a terminal:
+Or in a terminal, one command installs it and adds it to your coding agents:
 
 ```bash
-uv tool install legatolabs     # or: pipx install legatolabs
-legato setup                   # with your coding agent (no key), or with a model of yours; offers a first task
+curl -LsSf https://legato.computer/install.sh | sh       # Windows: irm https://legato.computer/install.ps1 | iex
 ```
+
+Then `legato setup` to run tasks from the terminal or Python with a model of yours.
 
 Or on a Mac, with no code: [download Legato for Mac](https://github.com/legatolabs/legato/releases/latest/download/Legato.dmg),
 hold Fn and say what to do.

@@ -2,28 +2,29 @@
 
 Legato gives a coding agent a desktop. You can also run a task from a terminal, from Python, or by speaking to the Mac app.
 
-## Start with Claude Code
+## Start
 
-With Claude Code installed, run:
+One command installs Legato and adds it to the coding agents on this computer (Claude Code, Codex, opencode, Cursor, Claude Desktop):
 
 ```bash
-uv tool install legatolabs     # or: pipx install legatolabs
-legato setup --mcp claude
+curl -LsSf https://legato.computer/install.sh | sh
 ```
 
-No uv? `pipx install legatolabs`, or `pip install legatolabs` inside a virtualenv (Ubuntu, Debian and Homebrew refuse it outside one). No API key is needed: Claude drives Legato's desktop with its own model.
+On Windows, in PowerShell: `irm https://legato.computer/install.ps1 | iex`. It uses [uv](https://docs.astral.sh/uv/), installing it first if needed, so the Python on your computer doesn't matter. No API key is needed: your coding agent drives Legato's desktop with its own model.
 
-Start a new Claude Code session. In `/mcp`, look for **legato**. Then ask:
+Start a new session of your coding agent and ask:
 
 > Open example.com in a browser window and tell me the page's title.
 
-You should see a Legato tool call and the answer **Example Domain**. When Legato has a model configured, it asks Claude to delegate the task with `desktop_run_task`. On a fresh install without a model, Claude uses its own model with Legato’s desktop tools. Both routes start from an ordinary request.
+You should see a Legato tool call and the answer **Example Domain**. When Legato has a model configured, it asks your agent to delegate the task with `desktop_run_task`; without one, your agent uses its own model with Legato's desktop tools.
+
+**By hand.** `uv tool install legatolabs` (or `pipx install legatolabs`), then `legato setup --mcp claude` (or `codex`, `opencode`, `cursor`, `claude-desktop`). `pip install legatolabs` works inside a virtualenv; Ubuntu, Debian and Homebrew refuse it outside one.
 
 **Where the browser opens.** Legato uses the desktop saved by `legato setup`. With no saved desktop, it uses a background Safari window on macOS or your real mouse and keyboard on Windows and Linux (X11). To work off your screen, start Docker and run `legato setup --yes --desktop docker --mcp claude` before opening the new session. The first Docker task pulls the desktop image. [Compare desktops](sandboxes.md).
 
 **How to tell it’s working.** Watch the Legato tool call in Claude. On a Mac, the target window can sit behind your work while your pointer stays still. A delegated task appears as one call and returns its answer and final screen when it finishes. The on-screen progress pill belongs to the [standalone Mac app](mac.md#using-it).
 
-**Other clients.** Replace `claude` with `codex`, `opencode`, `cursor`, or `claude-desktop` to register the same server. For the Claude Desktop extension, one-click installs, or manual configuration, see [Coding agents (MCP)](mcp.md#connect-another-client).
+**Other ways in.** For the Claude Desktop extension, one-click installs, or manual configuration, see [Coding agents (MCP)](mcp.md#connect-another-client).
 
 ## Choose a model for delegation, the terminal or Python
 
@@ -39,13 +40,11 @@ For the menu bar app, [download Legato for Mac](https://github.com/legatolabs/le
 
 If someone sends you *“Set up Legato for me”*, run the following steps in their environment.
 
-1. **Install the CLI.** Use `uv tool install legatolabs` or `pipx install legatolabs`. `pip install legatolabs` works only inside a virtualenv on Ubuntu, Debian and Homebrew Python, and needs Python 3.10 or newer. On Windows, `py -m pip install legatolabs` also works. Verify with `legato --version`. If the executable is outside PATH, use the same Python interpreter with `-m legato` in the commands below.
-2. **Inspect the configuration.** Run `legato setup --json` for the saved desktop, model and any missing prerequisites. A missing model key still allows direct MCP use. Keep the current desktop unless the user wants another. For a local desktop, tell them where input will go. A headless runner needs Docker, E2B or a custom sandbox. [Desktop requirements](sandboxes.md).
-3. **Register the current client.** Run `legato setup --mcp claude` for Claude Code or substitute the client name above. This needs no provider key: the client drives the desktop with its own model. Don't ask the user for a key unless they want `legato run` or delegation. It also lets Claude Code and Codex call Legato's tools without asking before each one (`--no-allow` leaves that out). If the user requested a whole-task delegate or a terminal/Python setup, configure a model as described below. If an existing Legato model works, keep it.
-
-   **In Codex,** steps 1 and 3 write outside the project, and step 1 needs the network. Codex's default sandbox allows neither, so run them with the user's approval outside the sandbox, or ask the user to run them in a terminal. If setup reports a read-only file system, it prints the lines to put in `~/.codex/config.toml` instead.
+1. **Install and connect in one command.** Run `curl -LsSf https://legato.computer/install.sh | sh` (Windows PowerShell: `irm https://legato.computer/install.ps1 | iex`). It installs Legato and adds it to every coding agent found here, including you. To add it to only the current client, run `curl -LsSf https://legato.computer/install.sh | LEGATO_MCP=claude sh` (or `codex`, `opencode`, `cursor`). It needs no API key: don't ask the user for one unless they want `legato run`, Python or delegation. **In Codex,** it needs the network and writes outside the project, so run it with the user's approval outside the sandbox.
+2. **Tell the user how to try it.** A client loads a new MCP server only in a new session, so ask the user to start one and send the browser prompt above. Say where input goes: with no saved desktop, a background Safari window on macOS, or the real mouse and keyboard on Windows and Linux (X11). A headless runner needs Docker, E2B or a custom sandbox ([desktops](sandboxes.md)).
+3. **Only if the user asked for a terminal, Python or delegation:** configure a model as described below. If `legato setup --json` shows a working model, keep it.
 4. **Grant local Mac access if needed.** For a local Mac window or screen, the user grants the app that launches Legato (terminal, editor, or MCP client) Accessibility for input and Screen Recording for capture in System Settings → Privacy & Security. `legato doctor` identifies the app and the settings panes. Restart the host app if macOS asks.
-5. **Verify through the requested interface.** For MCP, reconnect the client and try the browser prompt above. A terminal or Python setup can be checked with `legato run "Open example.com in a browser and read the page's title" --json`. Look for `done: true` and **Example Domain** in `answer`. Report which desktop and model drove the task.
+5. **Verify a terminal or Python setup** with `legato run "Open example.com in a browser and read the page's title" --json`. Look for `done: true` and **Example Domain** in `answer`, and report which desktop and model drove the task.
 
 ### Configure a model without prompts
 

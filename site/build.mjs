@@ -137,7 +137,7 @@ const FOOTER = shell.match(/<footer>[\s\S]*?<\/footer>/)[0];
 
 rmSync(DIST, { recursive: true, force: true });
 mkdirSync(DIST, { recursive: true });
-for (const f of ["index.html", "mac.html", "styles.css", "site.js", "demo.js", "favicon.svg"]) cpSync(join(SITE, f), join(DIST, f));
+for (const f of ["index.html", "mac.html", "styles.css", "site.js", "demo.js", "favicon.svg", "install.sh", "install.ps1"]) cpSync(join(SITE, f), join(DIST, f));
 // IndexNow key (Bing and others): https://www.indexnow.org/documentation
 for (const f of readdirSync(SITE).filter((n) => /^[0-9a-f]{32}\.txt$/.test(n))) cpSync(join(SITE, f), join(DIST, f));
 cpSync(join(SITE, "brand"), join(DIST, "brand"), { recursive: true });
