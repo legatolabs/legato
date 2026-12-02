@@ -29,6 +29,7 @@ import inspect
 import functools
 import logging
 import math
+import os
 import re
 import shlex
 import subprocess
@@ -344,6 +345,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if low is not None:
             low.version = __version__             # serverInfo.version, which the library leaves empty
     desks: dict[str, dict] = {}
+    starting: dict[int, Any] = {}           # started desktops whose desktop_open has not returned yet
+    releasing = threading.Lock()            # held while closing what is left, and while a desktop moves into desks
 
     def keep(did: str, event: str, png: bytes | Path | None, *, state: dict | None = None, **detail: Any) -> None:
         if not record:
@@ -394,6 +397,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         sb, env = factory((width, height))
         with ExitStack() as opening:
             opening.callback(providers.close, sb)
+            starting[id(sb)] = sb
+            opening.callback(starting.pop, id(sb), None)
             did = uuid.uuid4().hex[:12]
             d = {"sb": sb, "env": env, "wh": (width, height), "opened": time.time(), "frame_lock": threading.Lock()}
             note, started, failed = "", None, None
@@ -423,7 +428,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             keep(did, "open", d["png"], state=d, width=w, height=h, url=url, app=app)
             result = open_result(f"desktop_id: {did} ({w}x{h}){note}", img,
                                {"desktop_id": did, "width": w, "height": h, "started": started, "start_error": failed}, env)
-            desks[did] = d
+            with releasing:                 # in desks or in starting, never neither, for close_left
+                desks[did] = d
+                starting.pop(id(sb), None)
             opening.pop_all()
             return result
 
@@ -452,6 +459,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 close = getattr(env, "close", None)
                 if callable(close):
                     opening.callback(close)
+                    starting[id(close)] = close
+                    opening.callback(starting.pop, id(close), None)
                 if url:
                     env.open_url(url)
                     Waiter(lambda: env.observe().screenshot, PAGE_RULE).settle("page", cap_s=5.0, poll_s=0.1)
@@ -467,7 +476,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     "returns control centers. Clicks press, focus or select what is under them; "
                     "drags and clicks on nothing pressable are not possible here, so use the keyboard for those.", img,
                     {"desktop_id": did, "width": w, "height": h, "started": url or app, "start_error": None}, env)
-                desks[did] = d
+                with releasing:
+                    desks[did] = d
+                    starting.pop(id(close), None)
                 opening.pop_all()
                 return result
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
@@ -850,11 +861,12 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         return f"closed {desktop_id} after {time.time() - d['opened']:.0f} s"
 
     def close_left() -> None:
-        for did in list(desks):
-            d = take_desktop(did)
-            if d is not None:
+        with releasing:                     # a second caller (atexit after a signal) waits for the first to finish
+            left = [(did, d["sb"]) for did in list(desks) if (d := take_desktop(did)) is not None]
+            left += [("(opening)", sb) for key in list(starting) if (sb := starting.pop(key, None)) is not None]
+            for did, sb in left:
                 try:
-                    providers.close(d["sb"])
+                    providers.close(sb)
                 except Exception:  # continue releasing other desktops if a provider fails
                     logging.getLogger(__name__).exception("Could not release desktop %s", did)
 
@@ -957,5 +969,30 @@ def main(argv=None) -> int:
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None)
     except ValueError as e:
         ap.error(str(e))
+    _exit_on_hangup(getattr(server, "close_left", lambda: None))
     server.run()
     return 0
+
+
+def _exit_on_hangup(close: Callable[[], None]) -> None:
+    """On SIGTERM or SIGHUP, close the open desktops and exit. Python dies on them without running atexit, which left
+    each open Docker desktop running for good and each E2B one billing for its hour. MCP clients send SIGTERM to a
+    server that does not exit when they close its stdin, and a closed terminal sends SIGHUP. The exit is immediate
+    because a normal one waits for the thread reading stdin, which a client that keeps stdin open never ends. The
+    closing runs on a thread of its own: the handler interrupts the main thread, which may hold a lock it needs."""
+    import signal
+
+    stopping = threading.Lock()
+
+    def stop(code: int) -> None:
+        try:
+            close()
+        finally:
+            os._exit(code)
+
+    def leave(signum, frame):
+        if stopping.acquire(blocking=False):  # a second signal while closing changes nothing
+            threading.Thread(target=stop, args=(128 + signum,), daemon=True).start()
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), leave)
