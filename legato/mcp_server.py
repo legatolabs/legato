@@ -957,5 +957,19 @@ def main(argv=None) -> int:
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None)
     except ValueError as e:
         ap.error(str(e))
+    _exit_on_hangup()
     server.run()
     return 0
+
+
+def _exit_on_hangup() -> None:
+    """Exit, closing the open desktops (atexit), on SIGTERM or SIGHUP. Python dies on them without running atexit,
+    which left each open Docker desktop running for good and each E2B one billing for its hour. MCP clients send
+    SIGTERM to a server that does not exit when they close its stdin, and a closed terminal sends SIGHUP."""
+    import signal
+
+    def leave(signum, frame):
+        raise SystemExit(128 + signum)
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), leave)
