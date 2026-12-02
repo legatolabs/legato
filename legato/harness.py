@@ -302,8 +302,6 @@ class Episode:
     mw: int
     mh: int
     turns: list = field(default_factory=list)   # {"role": "user", "pngs": [b64...]} / {"role": "assistant", "text"}
-    last_png: bytes | None = None               # change_log: the screen the model saw last, and its text lines
-    last_lines: list | None = None
 
 
 @dataclass
@@ -475,10 +473,9 @@ class Harness:
                  screenshot_action: bool = False, model_size: str | tuple | None = "auto",
                  cache_breakpoints: bool | None = None, extra_body: dict | None = None, profile: str = "legato",
                  tools: list[Tool] | None = None, plan: bool = False, plan_max_steps: int = 12,
-                 end_fix: bool = False, change_log: bool = False, hedge_after_s: float | None = None,
-                 plan_trust_first_click: bool = False, ocr_cache: bool = False,
-                 ocr_near: bool = False, strict_done: bool = False, image_format: str = "jpeg", jpeg_quality: int = 85,
-                 change_log_lines: int = 15, change_log_turns: int | None = None, progress_note: bool = False,
+                 end_fix: bool = False, hedge_after_s: float | None = None, ocr_cache: bool = False,
+                 strict_done: bool = False, image_format: str = "jpeg", jpeg_quality: int = 85,
+                 progress_note: bool = False,
                  history_scale: float | None = None, planner: "Planner | None" = None, ask_answer: bool | None = None,
                  on_auth_handoff: Callable[[], bool] | None = None):
         """plan: one `plan` tool whose steps (screen actions, click_text, shell through the `bash` tool in `tools`,
@@ -537,12 +534,6 @@ class Harness:
         self._labels: bool | None = None              # plan mode: whether the screen's text can be read here
         self.image_format, self.jpeg_quality = image_format, jpeg_quality
         self._jpeg: dict[str, str] = {}               # PNG b64 -> JPEG b64: each kept screenshot is encoded once
-        # change_log: each turn carries the text that appeared and went on the screen (macOS Vision), so the history
-        # holds earlier screens as text and image_max can be 1. Older screenshots then go one at a time (fold=1).
-        self.change_log = change_log
-        # change_log_lines: at most this many appeared and gone lines a turn; change_log_turns: only the newest N
-        # turns keep their change text (older ones say it was left out), so a long task's prompt stops growing
-        self.change_log_lines, self.change_log_turns = max(1, change_log_lines), change_log_turns
         # progress_note: each plan carries `progress`, one line of what is done and what is left; it stays in the
         # history as the model's own memory when older screenshots go
         self.progress_note = progress_note
@@ -550,26 +541,17 @@ class Harness:
         # quarter of the image tokens); clicks are on the newest, so they are unaffected
         self.history_scale = history_scale
         self._scaled: dict[tuple, str] = {}
-        # planner: a stronger model plans and checks, this harness's model executes one step at a time with a short
-        # context (legato/delegate.py); run() then delegates
+        # planner: a stronger model names the actions and this harness's model points (legato/point.py)
         self.planner = planner
         self.on_usage = None                  # called with each pointer call's usage (legato/point.py), for a cost meter
         # hedge_after_s: a call with no reply after this many seconds is sent again, and the first reply wins (the
         # provider stalls now and then: 25 calls of 12-66 s with short replies in our tests)
         self.hedge_after_s = hedge_after_s
-        # plan_trust_first_click: a labelled click before any step of its plan has acted clicks where the model
-        # aimed, without reading the screen (it is the screen the model just saw)
-        self.plan_trust_first_click = plan_trust_first_click
         if ocr_cache:                         # a still screen is read once (the VM's reader takes ~1 s a read)
             plans.OCR_CACHE = True
-        # ocr_near: a labelled click reads the box around the model's coordinate first, the whole screen only when
-        # the label is not in it
-        self.ocr_near = ocr_near
         # strict_done: done in the same plan counts only after a shell or applescript step that exits 0 and printed
         # what it checked; a wait_for does not count (plans.STRICT_DONE_SWAPS says so in the prompt)
         self.strict_done = strict_done
-        if change_log:
-            self.fold = 1
         self.max_batch = max(1, max_batch) if max_batch else None
         self.temperature, self.max_tokens, self.native_tools, self.system = temperature, max_tokens, native_tools, system
         self.screenshot_each_action, self.end_on_text, self.screenshot_action = (screenshot_each_action, end_on_text,
@@ -635,31 +617,26 @@ class Harness:
             sys_text += "\n" + self._tools_prompt()
         n_img = sum(len(t.get("pngs") or [t["png_b64"]]) for t in turns if t["role"] == "user")
         excess = max(0, n_img - self.image_max) if self.image_max is not None else 0
-        drop = -(-excess // self.fold) * self.fold if excess else 0     # round up to a whole chunk
+        # round up to a whole chunk, but never past the newest screenshot: with image_max below fold a whole chunk
+        # used to drop every screenshot on some turns, and the model spent those turns asking for one
+        chunk = max(1, min(self.fold, self.image_max or 1))
+        drop = min(-(-excess // chunk) * chunk, n_img - 1) if excess else 0
         msgs, seen, first = [{"role": "system", "content": sys_text}], 0, True
-        users = sum(1 for t in turns if t["role"] == "user")
-        u = 0
         for t in turns:
             if t["role"] == "user":
-                u += 1
                 parts = [{"type": "text", "text": f"Task: {task}"}] if first else []
                 first = False
                 if t.get("note"):
                     parts.append({"type": "text", "text": t["note"]})
                 for text in t.get("results") or []:
                     parts.append({"type": "text", "text": text})
-                if t.get("change"):
-                    keep_change = self.change_log_turns is None or users - u < self.change_log_turns
-                    parts.append({"type": "text", "text": t["change"] if keep_change else
-                                  "(what changed on this older screen is left out)"})
                 pngs = t.get("pngs") or [t["png_b64"]]
                 for j, b64 in enumerate(pngs):
                     seen += 1
                     if len(pngs) > 1:
                         parts.append({"type": "text", "text": f"(screenshot after action {j + 1})"})
                     if seen <= drop:
-                        parts.append({"type": "text", "text": "(older screenshot omitted)" if not self.change_log else
-                                      "(older screenshot omitted: what changed is in the text)"})
+                        parts.append({"type": "text", "text": "(older screenshot omitted)"})
                     elif self.history_scale and seen < n_img:
                         parts.append({"type": "image_url", "image_url": {"url": self._scaled_url(b64)}})
                     else:
@@ -731,29 +708,7 @@ class Harness:
         mw, mh = self._size(w, h)
         ep = Episode(task, w, h, mw, mh)
         ep.turns.append({"role": "user", "pngs": [self._png(ep, png)]})
-        ep.last_png = png
         return ep
-
-    def _changes(self, ep: Episode, png: bytes) -> str | None:
-        """change_log: the text that appeared and went on the screen since the model last saw it, or None when the
-        screen's text cannot be read here."""
-        t = time.monotonic()
-        try:
-            if ep.last_lines is None and ep.last_png is not None:
-                ep.last_lines = plans.screen_lines(ep.last_png)
-            now = plans.screen_lines(png)
-        except Exception:  # noqa: BLE001 - no text reader (not macOS): the screenshot alone
-            return None
-        finally:
-            ep.change_s = getattr(ep, "change_s", 0.0) + time.monotonic() - t
-        before = ep.last_lines or []
-        ep.last_png, ep.last_lines = png, now
-        w, h = png_size(png)
-        sx, sy = (1000.0 / w, 1000.0 / h) if self.coords == "norm1000" else (ep.mw / w, ep.mh / h)
-
-        def place(ls):                            # where the model would click: its own coordinates
-            return [(t, round(x * sx), round(y * sy)) for t, x, y in ls]
-        return plans.describe_changes(place(before), place(now), most=self.change_log_lines)
 
     def _parse(self, args: dict, ep: Episode) -> tuple[Action | None, str]:
         if self.coords == "norm1000":
@@ -961,11 +916,6 @@ class Harness:
             t = time.monotonic()
             try:
                 png = look()
-                if self.ocr_near and near is not None:
-                    xy = plans.find_text_near(png, label, near)
-                    if xy:
-                        timing["found_near"] = timing.get("found_near", 0) + 1
-                        return xy, png
                 return plans.find_text(png, label, near), png
             finally:
                 timing["find_s"] = timing.get("find_s", 0.0) + time.monotonic() - t
@@ -1001,11 +951,7 @@ class Harness:
                         stop = f'step {i}: "{st.text}" did not appear within {st.timeout_s:g} s'
                         break
                 elif isinstance(st, plans.FindClick):
-                    if self.plan_trust_first_click and not changed and st.fallback is not None:
-                        xy = st.fallback                # nothing has acted yet: the screen is the one the model saw
-                        timing["label_trusted"] = timing.get("label_trusted", 0) + 1
-                    else:
-                        xy, _ = find(st.text, st.near or last_xy)
+                    xy, _ = find(st.text, st.near or last_xy)
                     if xy and st.fallback is not None:
                         timing["label_found"] = timing.get("label_found", 0) + 1
                     if not xy and st.fallback is not None:   # not there: the click the model aimed, if still safe
@@ -1076,10 +1022,6 @@ class Harness:
         turn = {"role": "user", "pngs": encoded}
         if results:
             turn["results"] = list(results)
-        if self.change_log and pngs:
-            change = self._changes(ep, pngs[-1])
-            if change:
-                turn["change"] = change
         if plan.cut_off:            # a thinking model ran out of tokens mid-reasoning on 22% of turns (docs/benchmarks.md)
             turn["note"] = CUT_OFF_NOTE
         if note:
@@ -1143,12 +1085,9 @@ class Harness:
             with awake_for_run(env):
                 if lim.hit(res):                        # cancelled or out of time before it started
                     pass
-                elif self.planner is not None and self.planner.style == "point":
+                elif self.planner is not None:
                     from legato.point import run_pointed
                     run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
-                elif self.planner is not None:
-                    from legato.delegate import run_delegated
-                    run_delegated(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
                 else:
                     self._loop(task, env, max_steps, step, res, lim)
         except Exception as e:  # noqa: BLE001 - the desktop failed: returned with what was done so far, if asked

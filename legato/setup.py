@@ -14,6 +14,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -167,6 +168,30 @@ def allow_tools(client: str) -> str:
     raise ValueError(f"{client} has no setting to allow Legato's tools")
 
 
+def in_agent_sandbox() -> bool:
+    """True inside a coding agent's sandbox (Codex sets CODEX_SANDBOX and CODEX_SANDBOX_NETWORK_DISABLED), where
+    files outside the project are read-only and the network is off."""
+    return bool(os.environ.get("CODEX_SANDBOX") or os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED"))
+
+
+def codex_toml(cmd: list[str], allow: bool = True) -> str:
+    """The lines `legato setup --mcp codex` writes to Codex's config.toml, for adding by hand."""
+    lines = ["[mcp_servers.legato]", f"command = {json.dumps(cmd[0])}", f"args = {json.dumps(cmd[1:] + ['mcp'])}"]
+    return "\n".join(lines + (['default_tools_approval_mode = "approve"'] if allow else []))
+
+
+def _sandboxed_hint(client: str, err: str, cmd: list[str], allow: bool) -> str:
+    """When a coding agent ran setup inside its own sandbox, its config folder is read-only: say how to finish."""
+    if not (in_agent_sandbox() or "Read-only file system" in err or "os error 30" in err):
+        return ""
+    hint = (f"\n   This ran inside a sandbox that can't write {client}'s settings. Run `legato setup --mcp {client}` "
+            f"in your own terminal, or let the agent run it outside its sandbox.")
+    if client == "codex":
+        hint += (f" Or put these lines in {_codex_config_file()}, in place of any [mcp_servers.legato] there:"
+                 f"\n\n{codex_toml(cmd, allow)}")
+    return hint
+
+
 def add_mcp(client: str, cmd: list[str] | None = None, run=None, *, allow: bool = True) -> str:
     """Add Legato's MCP server to one coding agent (user-wide where it has that), replacing an older entry, and with
     `allow` let Claude Code and Codex call its tools without asking each time (`allow_tools`). Returns what was
@@ -194,7 +219,9 @@ def add_mcp(client: str, cmd: list[str] | None = None, run=None, *, allow: bool 
     else:
         raise ValueError(f"unknown coding agent {client!r}: one of {', '.join(CLIENTS)}")
     if r.returncode != 0:
-        raise RuntimeError(f"{client} mcp add failed: {(r.stderr or r.stdout).strip()[-300:]}")
+        err = (r.stderr or r.stdout).split("Stack backtrace:")[0].strip()   # Codex appends a Rust backtrace
+        cause = re.sub(r"^\d+: ", "", (err.splitlines() or [""])[-1].strip())  # and its root cause comes last
+        raise RuntimeError(f"{client} mcp add failed: {cause[-300:]}{_sandboxed_hint(client, err, cmd, allow)}")
     done = f"{client}: added (`{client} mcp list` shows it)"
     if not allow:
         return done

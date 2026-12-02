@@ -313,26 +313,6 @@ def find_text(png: bytes, text: str, near: tuple[int, int] | None = None) -> tup
     return min(hits, key=key)[1]
 
 
-NEAR_HALF = (320, 140)       # Harness(ocr_near=True): the box read first around a labelled click, in screenshot pixels
-
-
-def find_text_near(png: bytes, text: str, near: tuple[int, int], half: tuple[int, int] = NEAR_HALF):
-    """find_text on the part of the screenshot around `near` (2*half wide and high): the reader's time grows with
-    the area it reads (0.09 s for 640x280 against 0.29 s for 1024x768 on an M-series Mac; ~3 s a whole read in the
-    task VMs). None if the label is not in that box."""
-    from PIL import Image
-    im = Image.open(io.BytesIO(png))
-    w, h = im.size
-    x0, y0 = max(0, near[0] - half[0]), max(0, near[1] - half[1])
-    x1, y1 = min(w, near[0] + half[0]), min(h, near[1] + half[1])
-    if x1 - x0 < 16 or y1 - y0 < 16:
-        return None
-    buf = io.BytesIO()
-    im.crop((x0, y0, x1, y1)).save(buf, "PNG")
-    xy = find_text(buf.getvalue(), text, (near[0] - x0, near[1] - y0))
-    return (xy[0] + x0, xy[1] + y0) if xy else None
-
-
 OCR_CACHE = False            # Harness(ocr_cache=True): a screenshot read before is not read again
 _READ: "dict[bytes, list]" = {}
 
@@ -472,40 +452,4 @@ def target_moved(before_png: bytes, after_png: bytes, x: int, y: int) -> bool:
         return False
     d = ImageChops.difference(b0.crop(box), b1.crop(box)).point(lambda v: 255 if v > TOL_DELTA else 0)
     return d.histogram()[255] > TARGET_PIXELS
-
-
-# ---------------------------------------------------------------- the screen's text, for a log of what changed
-def screen_lines(png: bytes) -> list[tuple[str, int, int]]:
-    """[(line, x, y)] of the text on the screenshot, top to bottom (macOS Vision)."""
-    out = []
-    for line, box_of in read_lines(png):
-        x, y = box_of(None)
-        out.append((line.strip(), x, y))
-    return sorted((l for l in out if l[0]), key=lambda l: (l[2] // 8, l[1]))
-
-
-def describe_changes(before: list, now: list, most: int = 15, width: int = 60) -> str:
-    """The text that appeared and went between two screens, for the model: what its steps changed, so older
-    screenshots can be left out. Lines are matched by their text; a line that moved is neither new nor gone."""
-    from collections import Counter
-    def words(ls):                                # icons read as one letter ("Q", "X") are noise
-        return [l for l in ls if sum(c.isalnum() for c in l[0]) >= 2]
-    before, now = words(before), words(now)
-    b, n = Counter(l[0] for l in before), Counter(l[0] for l in now)
-    new = [l for l in now if n[l[0]] > b.get(l[0], 0)]
-    gone = [l for l in before if b[l[0]] > n.get(l[0], 0)]
-    if not new and not gone:
-        return "Text on the screen after your steps: unchanged."
-
-    def fmt(ls):
-        shown = [f'"{l[0][:width]}" ({l[1]}, {l[2]})' for l in ls[:most]]
-        more = f" ... and {len(ls) - most} more" if len(ls) > most else ""
-        return "; ".join(shown) + more
-    parts = ["Text on the screen after your steps (at x, y as you click):"]
-    if new:
-        parts.append(f"appeared: {fmt(new)}")
-    if gone:
-        parts.append(f"went: {fmt(gone)}")
-    parts.append(f"unchanged: {sum((n & b).values())} lines.")
-    return "\n".join(parts)
 

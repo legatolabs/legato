@@ -1,6 +1,6 @@
 """Planner and pointer: a strong model says what to do, a fast model finds where.
 
-    planner = Planner("openai/gpt-6.1-terra", "https://openrouter.ai/api/v1", key, style="point")
+    planner = Planner("openai/gpt-6.1-terra", "https://openrouter.ai/api/v1", key)
     harness = Harness("qwen/qwen3.8-27b", base_url, key, planner=planner)
     harness.run(task, env)
 

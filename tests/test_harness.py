@@ -86,6 +86,21 @@ def test_text_json_fallback_and_batch_cap(server):
     assert res.done and [a.type for a in log] == ["click", "type"] and "tools" not in server["bodies"][0]
 
 
+def test_every_turn_keeps_the_newest_screenshot_whatever_image_max_and_fold():
+    """image_max below fold (the default 4) used to drop every screenshot on some turns: image_max=2 sent none on
+    turns 3, 4, 7 and 8, and the model spent those turns asking for one."""
+    for image_max, fold in ((1, 4), (2, 4), (3, 4), (2, 2), (8, 4), (1, 1)):
+        h = legato.Harness("m", "http://x/v1", image_max=image_max, fold=fold)
+        turns = []
+        for i in range(12):
+            turns.append({"role": "user", "png_b64": "AAAA"})
+            msgs = h._messages("task", 100, 100, turns)
+            imgs = [m for m in msgs if m["role"] == "user" and any(p.get("type") == "image_url" for p in m["content"])]
+            assert imgs and imgs[-1] is msgs[-1], (image_max, fold, i)
+            assert len(imgs) <= image_max + min(fold, image_max) - 1, (image_max, fold, i)
+            turns.append({"role": "assistant", "text": f"step {i}"})
+
+
 def test_history_drops_screenshots_in_chunks_keeping_the_prefix():
     h = legato.Harness("m", "http://x/v1", image_max=2, fold=2)
     turns = []
@@ -360,17 +375,6 @@ def _noise_png(w=320, h=200) -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def test_change_log_keeps_only_the_newest_turns_text():
-    h = legato.Harness("m", "http://x/v1", plan=True, change_log=True, image_max=1, change_log_turns=2)
-    turns = []
-    for i in range(4):
-        turns += [{"role": "user", "png_b64": "AAAA", "change": f"change {i}"}, {"role": "assistant", "text": "x"}]
-    texts = [p["text"] for m in h._messages("task", 100, 100, turns[:-1]) if m["role"] == "user"
-             for p in m["content"] if p.get("type") == "text"]
-    assert "change 3" in texts and "change 2" in texts and "change 1" not in texts and "change 0" not in texts
-    assert sum("left out" in t for t in texts) == 2
-
-
 def test_history_scale_shrinks_older_screenshots_only():
     import base64
     from PIL import Image
@@ -463,9 +467,8 @@ def test_every_ending_has_a_status(server):
 
 def test_harness_run_and_legato_run_default_to_40_steps():
     import inspect
-    from legato.delegate import run_delegated
     from legato.point import run_pointed
-    for fn in (legato.Harness.run, legato.run, run_pointed, run_delegated):
+    for fn in (legato.Harness.run, legato.run, run_pointed):
         assert inspect.signature(fn).parameters["max_steps"].default == 40, fn
 
 
@@ -916,12 +919,10 @@ def test_timed_out_request_is_not_refunded(server):
     assert (result.status, result.usage["complete"], len(server["bodies"])) == ("max_requests", False, 1)
 
 
-@pytest.mark.parametrize("style", ["steps", "point"])
-def test_planner_and_executor_share_one_request_limit(server, style):
+def test_planner_and_pointer_share_one_request_limit(server):
     from legato.delegate import Planner
-    p = Planner("planner", server["url"], style=style)
-    args = ({"status": "continue", "steps": [{"do": "click it", "expect": "open"}]} if style == "steps"
-            else {"status": "continue", "actions": [{"click": "the icon"}]})
+    p = Planner("planner", server["url"])
+    args = {"status": "continue", "actions": [{"click": "the icon"}]}
     server["script"] = [{"content": json.dumps(args)}]
     res = legato.Harness("pointer", server["url"], planner=p).run("t", fake_env([]), max_requests=1)
     assert res.status == "max_requests" and res.steps == 1 and res.usage["prompt"] == 10
@@ -932,6 +933,12 @@ def test_planner_and_executor_share_one_request_limit(server, style):
 def test_invalid_request_limit_rejected_before_desktop(value):
     with pytest.raises(ValueError, match="nonnegative integer"):
         legato.run("t", max_requests=value)
+
+
+def test_the_removed_steps_style_says_so():
+    from legato.delegate import Planner
+    with pytest.raises(ValueError, match="was removed"):
+        Planner("p", "", client=object(), style="steps")
 
 
 def test_custom_client_cannot_run_with_a_request_limit():

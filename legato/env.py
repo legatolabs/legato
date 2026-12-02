@@ -27,6 +27,7 @@ import json
 import os
 import shlex
 import struct
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -142,6 +143,21 @@ def native_available() -> bool:
     if os.environ.get("LEGATO_HELPER", "").lower() == "python":
         return False
     return bool(os.environ.get("LEGATO_HELPER_BIN")) or any(NATIVE_DIR.glob("legato-step-*"))
+
+
+SLOW_HELPER_NOTE = ("legato: this install has no native helper (a git checkout has none; release wheels carry it), so "
+                    "each action on this desktop runs about 0.1-0.6 s slower. `pip install legatolabs` gets it, or build "
+                    "it with native/build.sh. LEGATO_HELPER=python keeps the Python helper without this note.")
+_slow_noted = False
+
+
+def note_slow_helper() -> None:
+    """Say once, on stderr, that actions use the Python helper because this install has no native one."""
+    global _slow_noted
+    if _slow_noted or native_available() or os.environ.get("LEGATO_HELPER", "").lower() == "python":
+        return
+    _slow_noted = True
+    print(SLOW_HELPER_NOTE, file=sys.stderr)
 
 
 def native_path(b: bytes) -> str:
@@ -358,6 +374,7 @@ class E2BEnv(Env):
             if native:
                 self.helper_cmd, self.helper = native, True
             else:
+                note_slow_helper()
                 sb.files.write(HELPER_PATH, HELPER)
                 r = sb.commands.run(f"{self.helper_cmd} " + shlex.quote(json.dumps(PROBE)), timeout=20)
                 self.helper = '"settle_s"' in (r.stdout or "")
@@ -439,6 +456,7 @@ class ShellEnv(Env):
         if native:
             self.helper_cmd = native
         else:
+            note_slow_helper()
             run(f"echo {base64.b64encode(HELPER.encode()).decode()} | base64 -d > {HELPER_PATH}")
             self.helper_cmd = f"python3 {HELPER_PATH}"
         super().__init__(self._screenshot, self._execute_only, self._helper_step, fixed_wait_s=fixed_wait_s)

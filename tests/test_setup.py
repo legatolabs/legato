@@ -215,6 +215,41 @@ def test_a_codex_config_without_legato_is_left_alone(monkeypatch, tmp_path):
     assert (tmp_path / "config.toml").read_text() == 'model = "o3"\n'
 
 
+def test_codex_sandbox_says_how_to_finish_and_what_to_paste(monkeypatch, tmp_path):
+    # Inside Codex's own sandbox ~/.codex is read-only, so `codex mcp add` fails with a Rust backtrace.
+    class Failed:
+        returncode, stdout = 1, ""
+        stderr = ("Error: failed to write config\n\nCaused by:\n    0: failed to persist config\n"
+                  "    1: Read-only file system (os error 30) at path \"/h/.codex/.tmpX\"\n\n"
+                  "Stack backtrace:\n   0: <unknown>\n")
+    monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    with pytest.raises(RuntimeError) as e:
+        setup.add_mcp("codex", ["/venv/bin/legato"], run=lambda cmd, **kw: Failed())
+    msg = str(e.value)
+    assert "failed: Read-only file system (os error 30)" in msg and "backtrace" not in msg
+    assert "`legato setup --mcp codex` in your own terminal" in msg and str(tmp_path / "config.toml") in msg
+    toml = msg.split("\n\n")[-1]
+    assert toml == ('[mcp_servers.legato]\ncommand = "/venv/bin/legato"\nargs = ["mcp"]\n'
+                    'default_tools_approval_mode = "approve"')
+    if sys.version_info >= (3, 11):
+        import tomllib
+        assert tomllib.loads(toml)["mcp_servers"]["legato"]["args"] == ["mcp"]
+
+
+def test_an_ordinary_mcp_add_failure_gets_no_sandbox_hint(monkeypatch):
+    class Failed:
+        returncode, stdout, stderr = 1, "", "error: unexpected argument '--frobnicate'"
+    monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
+    monkeypatch.delenv("CODEX_SANDBOX", raising=False)
+    with pytest.raises(RuntimeError) as e:
+        setup.add_mcp("codex", ["legato"], run=lambda cmd, **kw: Failed())
+    assert str(e.value) == "codex mcp add failed: error: unexpected argument '--frobnicate'"
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    with pytest.raises(RuntimeError, match="inside a sandbox"):
+        setup.add_mcp("claude", ["legato"], run=lambda cmd, **kw: Failed())
+
+
 def test_setup_mcp_none_adds_nothing(no_machine, monkeypatch):
     monkeypatch.setattr(setup, "coding_agents", lambda: ["claude"])
     monkeypatch.setattr(setup, "add_mcp", lambda c, **kw: pytest.fail("should not add"))
