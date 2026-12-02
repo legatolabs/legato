@@ -1037,3 +1037,30 @@ def test_tools_that_change_the_desktop_are_not_marked_read_only():
     hints = _hints(build_server(lambda res: (None, legato.attach(screenshot=lambda: png(*res), fixed_wait_s=0.0))))
     for name in ("desktop_open", "desktop_act", "desktop_shell", "desktop_run_task", "desktop_close"):
         assert not hints[name], name
+
+
+@pytest.mark.parametrize("size", [{"width": 20000, "height": 20000}, {"width": 3841, "height": 2160},
+                                  {"height": 9000}, {"width": -5, "height": 40}])
+def test_desktop_open_refuses_a_desktop_bigger_than_4k_before_starting_it(size):
+    """A 20000x20000 desktop opened and returned a 7 MB screenshot, enough to fill a model's context."""
+    srv = build_server(lambda res: pytest.fail(f"started a {res} desktop"))
+    with pytest.raises(Exception, match="at most 8,294,400 pixels"):
+        asyncio.run(srv.call_tool("desktop_open", size))
+
+
+@pytest.mark.parametrize("size", [(3840, 2160), (2160, 3840), (1, 1)])
+def test_desktop_open_starts_a_desktop_up_to_4k(size):
+    started = []
+
+    def factory(res):
+        started.append(res)
+        return None, legato.attach(screenshot=lambda: png(8, 8), execute=lambda a: None, fixed_wait_s=0.0)
+
+    srv = build_server(factory)
+    r = asyncio.run(srv.call_tool("desktop_open", {"width": size[0], "height": size[1]}))
+    assert started == [size] and kinds(r) == ["text", "image"]
+
+
+def test_desktop_open_says_how_big_a_desktop_can_be():
+    tools = {t.name: t for t in asyncio.run(build_server(lambda res: None).list_tools())}
+    assert "up to 3840x2160 pixels" in tools["desktop_open"].description
