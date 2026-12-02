@@ -214,8 +214,12 @@ request decisions from Cloud and apply them on that desktop.
 ```python
 from legato import hosted
 
-result = hosted.run("Save the invoice as a draft", env=env)
+result = hosted.run("Save the invoice as a draft and tell me its reference", env=env)
+print(result.answer)
 ```
+
+`result.answer` contains the text the model sent with its final `done` or `fail` action. It is empty when the
+model supplied no terminal text. Check `result.done` to see whether the model reported success.
 
 At the official Cloud endpoint, `hosted.run` and `hosted.Agent` send the first screenshot when opening the session.
 This saves one client request on a supporting gateway. Set `first_step_on_open=False` to use separate requests.

@@ -120,6 +120,7 @@ class Result:
     actions: list[str] = field(default_factory=list)
     timings: list[dict] = field(default_factory=list)
     stopped: bool = False       # the person stopped the run (legato.safety.Stopped)
+    answer: str = ""            # text from the terminal done or fail action, when provided
 
     @property
     def mean_step_s(self) -> float:
@@ -146,6 +147,7 @@ def run(task: str, sandbox=None, *, env: Env | None = None, api_key: str | None 
             res.actions.append(a.describe())
             if a.done:
                 res.done = a.type == "done"
+                res.answer = a.text or ""
                 res.timings.append({"model_s": model_s})
                 res.steps = i + 1
                 break
