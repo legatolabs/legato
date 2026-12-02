@@ -168,7 +168,7 @@ def reap_orphans(run: Callable[..., subprocess.CompletedProcess] = subprocess.ru
     if sys.platform == "win32":
         return []
     try:
-        out = run(["docker", "ps", "-q", "--filter", f"label={OWNER}", "--format",
+        out = run(["docker", "ps", "--filter", f"label={OWNER}", "--format",
                    f'{{{{.ID}}}} {{{{.Label "{OWNER}"}}}}'], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return []
