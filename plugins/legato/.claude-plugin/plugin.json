@@ -1,7 +1,7 @@
 {
   "name": "legato",
   "displayName": "Legato",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "Use Legato for computer use in Claude Code. Ask Claude to operate an app, fill out a form or check a screen on your Mac, your desktop or a sandbox.",
   "author": {
     "name": "Legato Labs",

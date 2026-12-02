@@ -1,7 +1,7 @@
 {
   "name": "legato",
   "displayName": "Legato",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "Give Cursor a computer it can see and use: one app's window on your Mac in the background, your whole screen, a desktop container or your own sandbox. Each action returns the settled screenshot. With two skills, on using the desktop well and on running whole tasks with any model.",
   "author": {
     "name": "Legato Labs",
