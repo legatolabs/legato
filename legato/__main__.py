@@ -113,8 +113,9 @@ def run_main(argv) -> int:
     ap.add_argument("--base-url", help="OpenAI-compatible root, e.g. https://openrouter.ai/api/v1")
     ap.add_argument("--api-key-env", help="the environment variable holding the key for --base-url")
     ap.add_argument("--preset", choices=["planner"],
-                    help="a named setup instead of --model: planner (GPT-6.1 Terra plans, UI-TARS-1.5-7B points, a shell "
-                         "beside the screen; both on OpenRouter), the setup behind the published Legato-vs-Devin runs")
+                    help="a named setup: planner (your model plans: --model, else the saved one, else GPT-6.1 Terra; "
+                         "UI-TARS-1.5-7B on OpenRouter points; a shell beside the screen). With Terra planning, the "
+                         "setup behind the published Legato-vs-Devin runs")
     ap.add_argument("--max-steps", type=int, default=40)
     ap.add_argument("--max-requests", type=int, metavar="N", help="send at most N model HTTP requests, including retries")
     ap.add_argument("--timeout", type=float, metavar="S", help="end the run after S seconds (status timeout)")
@@ -130,17 +131,17 @@ def run_main(argv) -> int:
     fail = lambda msg: _fail(msg, a.json)                # with --json, the error as JSON too
     cfg = config.load()
     named = dict(model=a.model, provider=a.provider, base_url=a.base_url, api_key_env=a.api_key_env)
-    if a.preset:
-        if a.model or a.provider or a.base_url or a.coords:
-            return fail(f"--preset {a.preset} sets its own models and coordinates: leave out --model, --provider, --base-url and --coords")
-        from legato.agent import PLANNER_MODEL, POINTER_MODEL
-        named = dict(model=PLANNER_MODEL, provider="openrouter", base_url=None, api_key_env=a.api_key_env)
+    if a.preset and a.coords:
+        return fail(f"--preset {a.preset} sets its own coordinates: leave out --coords")
     try:                                                 # the model, its server and its key (legato.config.resolve)
-        choice = config.resolve(**named, cfg=cfg)
+        if a.preset:                                     # the planner's: the pointer's key is checked with the agent
+            from legato.agent import POINTER_MODEL, planner_choice
+            choice = planner_choice(cfg, **named)
+            choice.model = f"{a.preset}: {choice.model} + {POINTER_MODEL}"
+        else:
+            choice = config.resolve(**named, cfg=cfg)
     except ValueError as e:
         return fail(str(e))
-    if a.preset:
-        choice.model = f"{a.preset}: {PLANNER_MODEL} + {POINTER_MODEL}"
     if choice.missing():
         return fail(choice.missing())
     desktop = "background" if a.app else "screen" if a.screen else a.sandbox
@@ -193,7 +194,7 @@ def run_main(argv) -> int:
         say(f"  {time.monotonic() - t0:5.1f} s  {', '.join(x.describe() if x else 'looking' for x in acts) or 'looking'}")
     try:
         if a.preset:
-            agent = agent_for(env, cfg=cfg, preset=a.preset, api_key_env=a.api_key_env, confirm=confirm)
+            agent = agent_for(env, cfg=cfg, preset=a.preset, confirm=confirm, **named)
         else:
             agent = agent_for(env, cfg=cfg, **named, **({"coords": a.coords} if a.coords else {}))
         from legato.agent import ANSWER_NOTE
