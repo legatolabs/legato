@@ -1,5 +1,5 @@
-"""Not live yet: the managed service comes later, and legato.computer/api does not answer today. The hosted API: a stateful session per task, and `run` for the whole loop. The model runs
-on Legato's servers and needs an `lg_` API key; the open harness (`legato.Harness`) needs neither.
+"""The hosted API opens one stateful session per task. Supply a Legato Cloud API key and optionally a model ID from
+`GET /v1/models`. Omit the model to use the service default.
 
     from legato import hosted
     agent = hosted.Agent(task="Add a Total row", api_key="lg_...")
@@ -33,8 +33,10 @@ def _client(base_url: str | None, api_key: str | None, timeout: float) -> tuple[
     if not key:
         raise LegatoError("no API key: pass api_key= or set LEGATO_API_KEY")
     base = (base_url or os.environ.get("LEGATO_BASE_URL") or DEFAULT_BASE).rstrip("/")
+    # Keep a connection across desktop actions while retaining HTTPX's standard pool sizes.
+    limits = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30)
     return httpx.Client(base_url=base, headers={"Authorization": f"Bearer {key}"},
-                        timeout=httpx.Timeout(timeout, connect=15), http2=False), base
+                        timeout=httpx.Timeout(timeout, connect=15), http2=False, limits=limits), base
 
 
 def _check(r: httpx.Response) -> dict:
@@ -54,16 +56,19 @@ class Agent:
     the next request while your screen settles."""
 
     def __init__(self, task: str, api_key: str | None = None, base_url: str | None = None, max_steps: int = 50,
-                 timeout: float = 120.0):
+                 timeout: float = 120.0, *, model: str | None = None):
         self.task, self.max_steps = task, max_steps
+        self.model = model
         self.http, self.base = _client(base_url, api_key, timeout)
         self.session_id: str | None = None
         self.steps = 0
         self.model_s: list[float] = []
 
     def _open(self, width: int, height: int) -> None:
-        d = _check(self.http.post("/v1/sessions", json={"task": self.task, "screen": {"width": width, "height": height},
-                                                         "max_steps": self.max_steps}))
+        body = {"task": self.task, "screen": {"width": width, "height": height}, "max_steps": self.max_steps}
+        if self.model is not None:
+            body["model"] = self.model
+        d = _check(self.http.post("/v1/sessions", json=body))
         self.session_id = d["session_id"]
 
     def step(self, screenshot: bytes, result: str | None = None) -> Action:
@@ -108,12 +113,12 @@ class Result:
 
 
 def run(task: str, sandbox=None, *, env: Env | None = None, api_key: str | None = None, base_url: str | None = None,
-        max_steps: int = 30, on_step=None) -> Result:
+        max_steps: int = 30, on_step=None, model: str | None = None) -> Result:
     """Run a task to completion on an attached sandbox. on_step(i, action, timing) is called after each step."""
     env = env or attach(sandbox)
     t0 = time.monotonic()
     res = Result(False, 0, 0.0)
-    with Agent(task, api_key=api_key, base_url=base_url, max_steps=max_steps) as agent:
+    with Agent(task, api_key=api_key, base_url=base_url, max_steps=max_steps, model=model) as agent:
         obs, said = env.observe(), None
         for i in range(max_steps):
             t = time.monotonic()
