@@ -126,7 +126,12 @@ _SHELL_C = re.compile(r"(?:^|[\s;&|(`'\"])(?:/bin/|/usr/bin/)?(?:sh|bash|zsh|das
 # a program written inline (python3 -c "...", node -e "...") that deletes, writes, runs programs or uses the network
 _INLINE = re.compile(r"(?:^|[\s;&|(`'\"])(?:python3?|perl|ruby|node|php)\s+(?:-\w+\s+)*-[ce]\b", re.I)
 _INLINE_RISK = re.compile(r"remove|unlink|rmtree|rmdir|truncate|subprocess|\bsystem\s*\(|popen|\bexec|\beval|spawn|"
-                          r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.", re.I)
+                          r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.|"
+                          r"\brm(?:Sync)?\s*\(|require\s*\(\s*['\"](?:node:)?fs\b", re.I)
+# a shell or interpreter reading a download straight in: sh <(curl ...)
+_FETCH_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:sh|bash|zsh|dash|ksh|source|\.|python3?|perl|ruby|node)\s+(?:-\w+\s+)*"
+                        r"<\(\s*(?:curl|wget)\b")
+_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "python", "python3", "perl", "ruby", "node", "php"}
 # the environment's secrets, which a command's output would carry to the model's provider
 # bare `set` prints the environment; `set x to ...` is AppleScript's everyday assignment (and `set -e` a shell option)
 _SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:(?:printenv|export\s+-p)\s*(?:$|[;&|)`'\"]|\s\w)|set\s*(?:$|[;&|)`]))"
@@ -149,6 +154,7 @@ _TELLS = re.compile(r"(?:tell application|Application\()\s*\(?\s*[\"']([^\"']+)[
 
 
 def _tokens(cmd: str) -> list[str]:
+    cmd = cmd.replace("\\\n", " ").replace("\n", "\n ; ")      # a line break ends a command (and a # comment), as ; does
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     return list(lex)
@@ -199,6 +205,52 @@ def _overwrites(segs: list[list[str]]) -> bool:
     return False
 
 
+def _git_words(seg: list[str]) -> list[str]:
+    """`git` and what follows its global options (`git -C ~/proj -c x=y restore .` is `git restore .`)."""
+    i = 1
+    while i < len(seg) and seg[i].startswith("-"):
+        i += 2 if seg[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
+    return seg[:1] + seg[i:]
+
+
+def _only_unstages(seg: list[str]) -> bool:
+    """`git restore --staged` leaves the working files alone; plain `git restore` (or with --worktree) discards edits."""
+    return bool({"--staged", "-S"} & set(seg)) and not {"--worktree", "-W"} & set(seg)
+
+
+def _runs_one_of(seg: list[str], got: set[str]) -> bool:
+    """Does this shell or interpreter run one of `got`? Its options and their values can name code (`node -r a.js`,
+    `python3 -W ignore a.py`); its script, the first argument that looks like a file, ends them, and what follows
+    is the script's input (`node validate.js data.json`), as is all that follows `python3 -m module`."""
+    for t in seg[1:]:
+        if os.path.basename(t) in got:
+            return True
+        if t == "-m" and os.path.basename(seg[0]).startswith("python") or not t.startswith("-") and ("." in t or "/" in t):
+            return False
+    return False
+
+
+def _runs_a_download(segs: list[list[str]]) -> bool:
+    """Does a segment run a file an earlier `curl -o`/`wget -O` wrote (`sh a.sh`, `./a.sh`, `source a.sh`)?"""
+    got: set[str] = set()
+    for seg in segs:
+        prog = os.path.basename(seg[0])
+        if prog in ("curl", "wget"):
+            short, long = ("o", "--output") if prog == "curl" else ("O", "--output-document")
+            for i, t in enumerate(seg[1:], 1):
+                if t == long and i + 1 < len(seg):
+                    got.add(os.path.basename(seg[i + 1]))
+                elif t.startswith(long + "="):
+                    got.add(os.path.basename(t.split("=", 1)[1]))
+                elif t.startswith("-") and not t.startswith("--") and short in t:     # -o a.sh, -sSLo a.sh, -oa.sh
+                    rest = t[t.index(short) + 1:]
+                    if rest or i + 1 < len(seg):
+                        got.add(os.path.basename(rest or seg[i + 1]))
+        elif got and (prog in got or prog in _RUNNERS and _runs_one_of(seg, got)):
+            return True
+    return False
+
+
 def command_risk(cmd: str) -> str | None:
     """Why `cmd` waits for the person's yes, or None to run it at once. It asks when the command may not be undone
     (deletes, overwrites, empties the Trash, quits apps), sends something off this Mac, changes system settings or
@@ -217,13 +269,15 @@ def command_risk(cmd: str) -> str | None:
         return "runs a program inline that deletes, writes, runs commands or uses the network"
     if _PRIVATE.search(cmd):
         return "reads private data, which would go to the model's provider"
-    if _RUNS_HIDDEN.search(cmd):
+    if _RUNS_HIDDEN.search(cmd) or _FETCH_RUN.search(cmd):
         return "runs code it can't show"
     try:
         toks = _tokens(cmd)
     except ValueError:
         return "can't be read"
     segs = _segments(toks)
+    if _runs_a_download(segs):
+        return "runs code it can't show"
     for seg in segs:
         words = [os.path.basename(t) for t in seg]
         for why, progs in _ASK_PROGRAMS.items():
@@ -238,8 +292,10 @@ def command_risk(cmd: str) -> str | None:
             return "changes permissions on a whole folder"
         if prog == "defaults" and len(seg) > 1 and seg[1] == "delete":
             return "deletes settings"
-        if prog == "git" and len(seg) > 1 and (seg[1] in ("push", "clean") or "--hard" in seg or
-                                               (seg[1] in ("checkout", "restore") and "--" in seg) or "-D" in seg):
+        if prog == "git" and len(g := _git_words(seg)) > 1 and (
+                g[1] in ("push", "clean") or "--hard" in g or "-D" in g or
+                (g[1] in ("checkout", "restore") and "--" in g) or (g[1] == "checkout" and "." in g) or
+                (g[1] == "restore" and not _only_unstages(g)) or g[1:3] in (["stash", "drop"], ["stash", "clear"])):
             return "can't be undone in git"
         if prog in ("curl", "wget") and any(t in ("-d", "--data", "--data-binary", "--data-raw", "-F", "--form", "-T",
                                                   "--upload-file", "--post-data", "--post-file") or
