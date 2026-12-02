@@ -132,6 +132,31 @@ class MacMouse:
                 time.sleep(0.03)
 
 
+def _type_x11_with_less(gui: Any, text: str) -> None:
+    """PyAutoGUI adds Shift to '<' even when X11 maps it to a dedicated unshifted key."""
+    from Xlib import X
+
+    # Check the actual keycode and connection used by this input backend. The process's DISPLAY may have changed.
+    backend = getattr(gui, "platformModule", None)
+    conn = getattr(backend, "_display", None)
+    code = getattr(backend, "keyboardMapping", {}).get("<")
+    if conn is not None and code:
+        # The first two XKB groups occupy adjacent pairs in the core keymap. Read the live mapping.
+        group = (conn.screen().root.query_pointer().mask >> 13) & 3
+        row = conn.get_keyboard_mapping(code, 1)[0]
+        if group < 2 and 2 * group < len(row) and row[2 * group] == ord("<"):
+            for chunk in re.split("(<)", text):
+                if chunk == "<":
+                    gui.failSafeCheck()
+                    conn.xtest_fake_input(X.KeyPress, code)
+                    conn.xtest_fake_input(X.KeyRelease, code)
+                    conn.sync()
+                elif chunk:
+                    gui.write(chunk, interval=0.005)
+            return
+    gui.write(text, interval=0.005)
+
+
 def find_x11_display(env: dict | None = None, sockets: str = "/tmp/.X11-unix") -> dict[str, str]:
     """The X11 variables to add when they are missing: an MCP client may start Legato with a trimmed environment
     (Codex passes no DISPLAY or XAUTHORITY). DISPLAY: the only X server on this machine (its socket in
@@ -360,6 +385,7 @@ class LocalEnv(Env):
         if sys.platform == "darwin" and gui is None:
             no_dock_icon()
         self._windows_gui = sys.platform == "win32" and gui is None
+        self._x11_gui = sys.platform.startswith("linux") and gui is None
         self.gui = gui or _need("pyautogui")
         self.gui.PAUSE = 0.02                     # pyautogui sleeps 0.1 s after every call by default
         self.mac = sys.platform == "darwin"
@@ -664,7 +690,10 @@ class LocalEnv(Env):
                 self._chord(["enter"])
             return
         if text.isascii():
-            self.gui.write(text, interval=0.005)
+            if self._x11_gui and "<" in text:
+                _type_x11_with_less(self.gui, text)
+            else:
+                self.gui.write(text, interval=0.005)
             return
         try:                                      # pyautogui types ASCII only; paste anything else
             import pyperclip

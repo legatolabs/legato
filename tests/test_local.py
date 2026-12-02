@@ -72,6 +72,30 @@ def test_actions_map_to_pyautogui():
                            ("dragTo", (3, 4), {"duration": 0.3, "button": "left"}), ("write", ("hi",), {"interval": 0.005})]
 
 
+def test_x11_text_uses_the_live_less_than_key_without_shifting_it():
+    from types import SimpleNamespace
+    import pytest
+    X = pytest.importorskip("Xlib.X")
+
+    e = env()
+    e._x11_gui = True
+    group = 1
+    row = [ord(","), ord(";"), ord("<"), ord(">")]
+    calls = e.gui.calls
+    root = SimpleNamespace(query_pointer=lambda: SimpleNamespace(mask=group << 13))
+    conn = SimpleNamespace(screen=lambda: SimpleNamespace(root=root), get_keyboard_mapping=lambda code, count: [row],
+                           xtest_fake_input=lambda event, code: calls.append((event, code)), sync=lambda: None)
+    e.gui.platformModule = SimpleNamespace(_display=conn, keyboardMapping={"<": 94})
+    e._type("a<<b>")
+    press = [("failSafeCheck", ()), (X.KeyPress, 94), (X.KeyRelease, 94)]
+    assert calls == [("write", ("a",), {"interval": 0.005}), *press, *press,
+                     ("write", ("b>",), {"interval": 0.005})]
+    calls.clear()
+    row[2:] = [ord(","), ord("<")]  # on a shifted comma the backend already gives the correct result
+    e._type("a<b")
+    assert calls == [("write", ("a<b",), {"interval": 0.005})]
+
+
 def test_triple_click_is_three_quick_clicks():
     e = env()
     e.act(Action("triple_click", x=10, y=20))
