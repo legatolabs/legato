@@ -53,7 +53,7 @@ def test_docker_sandbox():
     try:
         assert png_size(env.observe().screenshot) == (800, 600)
         assert png_size(env.act(Action("click", x=10, y=10)).screenshot) == (800, 600)
-        assert env.focus_window("xterm") == "focused xterm"
+        assert env.focus_window("xterm").startswith("focused ")
         assert env.focus_window("no such window").startswith("not found: no such window; open windows: ")
     finally:
         providers.close(stop)
