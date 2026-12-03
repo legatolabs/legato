@@ -207,3 +207,27 @@ def test_the_plan_tool_offers_type_value_and_focus_before_done_and_the_mac_promp
     from legato import app_engine
     system = app_engine._app_plan_system()
     assert "type_value (ref" in system and "focus (text" in system
+
+
+def test_a_failed_focus_stops_the_batch_and_a_rollout_is_not_offered_focus():
+    from legato.point import FOCUS_LINE, Pointing
+    h, p = harness([acting("continue", [{"focus": "Sheet"}, {"type": "KSTL"}]), act("done")], [])
+    log = []
+    res = h.run("x", desktop(log))                # the base desktop cannot focus: KSTL is not typed elsewhere
+    assert res.done and not [a for a in log if a.type == "type"]
+    assert "The last batch stopped: focus_window is not available" in p.client.sent[1]["messages"][1]["content"][0]["text"]
+    h, p = harness([acting("continue", [{"focus": "Sheet"}, {"key": "ctrl+s"}]), act("done")], [])
+    s = Pointing(h, "x", desktop([]).observe().screenshot, focus=False)
+    assert s.next(desktop([]).observe().screenshot) == [] and s.status == "done"
+    assert "focus is not available here" in p.client.sent[1]["messages"][1]["content"][0]["text"]
+    assert FOCUS_LINE not in p.client.sent[0]["messages"][0]["content"]
+
+
+def test_plain_text_endings_do_not_pass_the_done_gate():
+    todo = [{"id": "R1", "text": "never verified"}]
+    h = legato.Harness("m", "http://x/v1", plan=True, end_fix=True)
+    h.client = Scripted([plan([{"action": "key", "keys": "ctrl+s"}], todo)] +
+                        [{"content": "All finished.", "tool_calls": None, "finish_reason": "stop",
+                          "usage": {"prompt": 1, "completion": 1}, "s": 0.01}] * 8)
+    res = h.run("x", desktop([]), max_steps=9)
+    assert res.done and res.refused_done == MAX_REFUSALS and "R1 todo: never verified" in res.answer

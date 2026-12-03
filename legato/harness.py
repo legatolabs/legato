@@ -1244,7 +1244,10 @@ class Harness:
                 silent = not plan.rec.get("tool_calls") and not plans._objects(str(plan.rec.get("content") or ""))
                 if silent and not plan.actions and not plan.done and not plan.failed and not plan.cut_off:
                     idle += 1
-                    if idle >= 2:                   # it has said it is finished, twice, without the done action
+                    refusal = ep.requirements.gate() if idle >= 2 and ep.requirements else None
+                    if refusal:                     # finished, it says, with requirements still open
+                        idle, results = 0, list(results or []) + [refusal]
+                    elif idle >= 2:                 # it has said it is finished, twice, without the done action
                         plan.done, timing["ended"] = True, "no action twice"
                     else:
                         results = list(results or []) + [END_NOTE]
