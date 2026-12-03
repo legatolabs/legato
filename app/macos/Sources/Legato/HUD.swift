@@ -173,7 +173,7 @@ struct HUDView: View {
             if !model.requirements.isEmpty {
                 checklist
             }
-            if model.phase != .paused && !model.stopping {
+            if !model.stopping {
                 TextField("Add to task…", text: $addition)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11))
