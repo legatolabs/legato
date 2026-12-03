@@ -924,6 +924,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             from legato.local import LocalEnv
             new_sandbox = close_after and background is None and not isinstance(get(desktop_id)["env"], LocalEnv)
             res, img = run_task(desktop_id, task, choice, max_steps, limits, start, seeded)
+            if allowed_apps is not None:        # the app in front may be one the client is not allowed to see
+                res.stats["per_app_s"] = {}
             if new_sandbox and res.status == "done":
                 result = _task_result(res, img, desktop_id)
                 close_after = False             # the client now has the ID it needs to retrieve files and close
