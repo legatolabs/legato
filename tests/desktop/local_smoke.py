@@ -35,6 +35,24 @@ elif sys.platform == "darwin":
     obs = env.act(Action("key", keys="ctrl+n"))          # sent as Cmd+N on macOS
     obs = env.act(Action("type", text="typed by legato.local()"))
     open("local-shots/1-textedit.png", "wb").write(obs.screenshot)
+
+    def front() -> str:
+        return subprocess.run(["osascript", "-e", 'tell application "System Events" to get name of first '
+                               'application process whose frontmost is true'], capture_output=True, text=True,
+                              timeout=10).stdout.strip()
+
+    subprocess.run(["open", "-a", "Finder"], timeout=10)
+    time.sleep(2)
+    for app in ("TextEdit", "Finder", "TextEdit"):
+        said = env.focus_window(app)
+        time.sleep(0.5)
+        print(f"focus_window({app!r}): {said}; frontmost {front()!r}")
+        assert said.startswith(f"focused {app}"), said
+        assert front() == app, f"{app} is not frontmost"
+    said = env.focus_window("No Such App 12345")
+    print(said[:200])
+    assert said.startswith("not found: No Such App 12345; open windows:"), said
+    open("local-shots/2-focused.png", "wb").write(env.observe().screenshot)
 env.close()
 
 if sys.platform == "win32":

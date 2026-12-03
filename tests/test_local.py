@@ -522,3 +522,26 @@ def test_no_typing_into_the_terminal_that_runs_the_agent():
     e.act(Action("click", x=10, y=10))                  # a click is fine: it can take the focus away
     front["yes"] = False
     e.act(Action("type", text="hello"))
+
+
+def test_mac_focus_window_activates_the_app_then_raises_the_titled_window(monkeypatch):
+    import importlib
+    lo = importlib.import_module("legato.local")
+    wins = [("Finder", ""), ("TextEdit", "Untitled"), ("TextEdit", "Report.rtf"), ("Numbers", "Deal model")]
+    assert lo.pick_window("textedit", wins) == ("TextEdit", "")
+    assert lo.pick_window("Report.rtf", wins) == ("TextEdit", "Report.rtf")
+    assert lo.pick_window("deal", wins) == ("Numbers", "Deal model")
+    assert lo.pick_window("Finder.app", wins) == ("Finder", "") and lo.pick_window("Keynote", wins) is None
+    ran, up = [], []
+    monkeypatch.setattr(lo.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
+    e = env(mac=True)
+    monkeypatch.setattr(lo, "mac_windows", lambda timeout_s=5.0: wins)
+    monkeypatch.setattr(e, "_activate", lambda app: up.append(app) or True)
+    assert e.focus_window("Report.rtf") == "focused TextEdit: Report.rtf"
+    assert up == ["TextEdit"] and ran[-1][-2:] == ["TextEdit", "Report.rtf"]
+    assert e.focus_window("Finder") == "focused Finder" and len(ran) == 1
+    said = e.focus_window("Keynote")
+    assert said.startswith("not found: Keynote; open windows: Finder, TextEdit: Untitled")
+    monkeypatch.setattr(e, "_activate", lambda app: False)
+    assert e.focus_window("Finder") == "could not bring Finder to the front"
+    assert env(mac=False).focus_window("Finder") == "focus_window is not available on this desktop"

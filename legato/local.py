@@ -367,6 +367,109 @@ def _sh(cmd: str) -> str:
         return ""
 
 
+MAC_WINDOWS = """set out to ""
+tell application "System Events"
+  repeat with p in (every application process whose background only is false)
+    set n to name of p
+    set ws to {}
+    try
+      set ws to name of every window of p
+    end try
+    if ws is {} then set ws to {""}
+    repeat with w in ws
+      try
+        set out to out & n & tab & (w as text) & linefeed
+      on error
+        set out to out & n & tab & linefeed
+      end try
+    end repeat
+  end repeat
+end tell
+return out"""
+MAC_RAISE = """on run argv
+  tell application "System Events" to tell process (item 1 of argv)
+    perform action "AXRaise" of (first window whose name is (item 2 of argv))
+  end tell
+end run"""
+
+
+def mac_windows(timeout_s: float = 5.0) -> list[tuple[str, str]]:
+    """(app, window title) for each window of the apps in the Dock, and (app, "") for an app with none. Without
+    System Events (no Automation permission), the apps alone."""
+    try:
+        r = subprocess.run(["osascript", "-e", MAC_WINDOWS], capture_output=True, text=True, timeout=timeout_s)
+        if r.returncode == 0 and r.stdout.strip():
+            return [(a, w.strip()) for a, _, w in (ln.partition("\t") for ln in r.stdout.splitlines()) if a]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        from AppKit import NSWorkspace
+        return [(str(a.localizedName()), "") for a in NSWorkspace.sharedWorkspace().runningApplications()
+                if a.activationPolicy() == 0 and a.localizedName()]
+    except Exception:  # noqa: BLE001 - no AppKit: nothing to list
+        return []
+
+
+def pick_window(title: str, entries: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """The (app, window) `title` names: an app's name, then a window's title, exactly (any case), then as a part."""
+    t = title.strip().lower()
+    t = t[:-4] if t.endswith(".app") else t
+    if not t:
+        return None
+    for test, by_window in ((lambda a, w: a.lower() == t, False), (lambda a, w: w.lower() == t, True),
+                            (lambda a, w: t in a.lower(), False), (lambda a, w: t in w.lower(), True)):
+        for a, w in entries:
+            if (w or not by_window) and test(a, w):
+                return (a, w if by_window else "")
+    return None
+
+
+def mac_front() -> str | None:
+    """The name of the app in front (macOS)."""
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=5).stdout.strip()
+        out = subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True,
+                             timeout=5).stdout
+        return out.split("=", 1)[1].strip().strip('"') or None
+    except (OSError, subprocess.SubprocessError, IndexError):
+        return None
+
+
+def mac_activate(app: str, wait_s: float = 2.0) -> bool:
+    """Bring the running app named `app` to the front (AppleScript activate, else `open -a`); whether it is."""
+    for cmd in (["osascript", "-e", f'tell application "{app.replace(chr(34), "")}" to activate'], ["open", "-a", app]):
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        t = time.monotonic()
+        while time.monotonic() - t < wait_s:
+            if (mac_front() or "").lower() == app.lower():
+                return True
+            time.sleep(0.1)
+    return False
+
+
+def mac_focus(title: str, activate: Callable[[str], bool] | None = None,
+              windows: Callable[[], list[tuple[str, str]]] | None = None) -> str:
+    """focus_window on a Mac: bring the app (or the app of the window) that `title` names to the front, then raise
+    that window through System Events (at most 5 s)."""
+    entries = (windows or mac_windows)()
+    hit = pick_window(title, entries)
+    if hit is None:
+        listed = ", ".join(f"{a}: {w}" if w else a for a, w in entries[:40]) or "(none could be listed)"
+        return f"not found: {title}; open windows: {listed}"
+    app, win = hit
+    if not (activate or mac_activate)(app):
+        return f"could not bring {app} to the front"
+    if win:
+        try:
+            subprocess.run(["osascript", "-e", MAC_RAISE, app, win], capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return f"focused {app}" + (f": {win}" if win else "")
+
+
 class LocalEnv(Env):
     """This computer's primary screen. `mac_cmd` sends Ctrl shortcuts as Cmd on macOS, since models learn Linux and
     Windows shortcuts (ctrl+c, ctrl+s). `confirm(description) -> bool` is asked before a risky action
@@ -630,6 +733,14 @@ class LocalEnv(Env):
                 time.sleep(0.5)
             except (OSError, subprocess.SubprocessError):
                 pass
+
+    def focus_window(self, title: str) -> str:
+        if self.mac:
+            return mac_focus(title, self._activate)
+        return super().focus_window(title)
+
+    def _activate(self, app: str) -> bool:
+        return mac_activate(app)
 
     def act(self, action: Action, *, settle: bool = True) -> Obs:
         """Run `action`, unless the person has asked to stop (`safety.Stopped`) or says no to it (`safety.Denied`)."""
