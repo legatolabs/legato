@@ -138,10 +138,10 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
     setup: dict[str, Any] = {}
     kind = desktop_kind(env)
     if kind == "mac-screen":
-        from legato import app_engine
+        from legato import plan, tools
         ask = getattr(env, "confirm", None) or (lambda question: True)
-        setup = dict(plan=True, system=app_engine._app_plan_system(), end_fix=True, image_max=4,
-                     tools=[app_engine.shell_tool(ask), app_engine.applescript_tool(ask)])
+        setup = dict(plan=True, system=plan.app_plan_system(), end_fix=True, image_max=4,
+                     tools=[tools.shell_tool(ask), tools.applescript_tool(ask)])
     elif kind == "mac-background":
         # the loop background mode is tested with (tests/test_background_live.py), with the Mac's ending fix and 4
         # screenshots; plans in the background are unmeasured (two small runs on 24 Nov were inconclusive)

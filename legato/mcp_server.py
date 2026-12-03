@@ -131,8 +131,7 @@ def shell_risk(command: str) -> str | None:
     """Why a command for this computer's shell waits for a yes (rm, sudo, a command inside bash -c, an inline
     program that deletes or uses the network, printing a key; PowerShell's Remove-Item and the like), or None."""
     from legato import safety
-    from legato.app_engine import command_risk
-    return command_risk(command) or safety.text_risk(command + "\n")
+    return safety.command_risk(command) or safety.text_risk(command + "\n")
 
 
 def ask_first(env: Any, command: str) -> None:
@@ -827,7 +826,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if allowed_apps is not None or not callable(run):
             raise ToolError("desktop_verify(file=...) needs the desktop's shell, which this desktop does not have; "
                             "verify the window's text instead")
-        from legato.app_engine import _PRIVATE
+        from legato.safety import _PRIVATE_DATA as _PRIVATE
         if _PRIVATE.search(path):               # a private file asks first, as desktop_shell would
             ask_first(env, f"cat {shlex.quote(path)}")
         if windows_screen(env) or isinstance(env, PowerShellEnv):     # the path goes in as Base64, so no quote in it can end the string
