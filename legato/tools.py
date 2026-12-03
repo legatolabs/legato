@@ -313,7 +313,7 @@ def applescript(target: Union["Env", Callable[[str], Any], None] = None, *, time
                 return failed(apps, f"did not compile, so nothing ran:\n{out}")
             out, code = _exit_of(run(f"osascript {shlex.quote(path + '.scpt')}", timeout_s))
             if code.startswith("timeout") or code == "124":
-                return failed(apps, f"{TIMED_OUT.format(s=timeout_s)}:\n{out}")
+                return failed(apps, f"compiled, then failed when it ran ({TIMED_OUT.format(s=timeout_s)}):\n{out}")
             if code != "0":
                 return failed(apps, f"compiled, then failed when it ran (exit {code}):\n{out}")
             text = f"ran (exit 0). Result:\n{out or '(nothing)'}"
