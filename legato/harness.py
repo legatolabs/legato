@@ -1130,7 +1130,7 @@ class Harness:
             out = str(self.tools[call.name].handler(call.args))
         except Exception as e:  # noqa: BLE001 - the model sees the error and can try something else
             return f"error: {type(e).__name__}: {str(e)[:500]}"
-        if key is not None and (timed_out(out) or "; do not retry this command;" in out):
+        if key is not None and (timed_out(out) or out.startswith("compiled, then failed when it ran (timed out")):
             self._timeouts[key] = self._timeouts.get(key, 0) + 1
             if self._stats is not None:
                 self._stats["shell_timeouts"] = self._stats.get("shell_timeouts", 0) + 1
