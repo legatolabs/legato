@@ -640,6 +640,10 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
                         res.actions.append(a.describe())
                         ran.append(a)
                         s.ran(png, out)
+                        if a.name == "focus" and not str(out).startswith("focused"):
+                            s.running, s.pending = [], []       # keys and text would go to the wrong window
+                            s.why = ("missing", f"The last batch stopped: {out}. This is the screen now.")
+                            break
                         continue
                     if quick:      # it only edits the focused field and a key or text follows: a short fixed pause
                         wait_before, env.fixed_wait_s = env.fixed_wait_s, QUICK_WAIT_S
