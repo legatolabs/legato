@@ -27,6 +27,7 @@ jobs:
       - run: native/build.sh
       - run: pip install -e ".[dev]"
       - run: pytest -q tests/test_native.py tests/test_sdk.py tests/test_bring_your_own.py
+      - run: xvfb-run -a -s "-screen 0 1024x768x24" python tests/desktop/time_smoke.py
   site:
     runs-on: ubuntu-latest
     steps:

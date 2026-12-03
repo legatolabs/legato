@@ -54,7 +54,7 @@ from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
-from legato.tools import Tool, ToolCall, applescript, clip, local_shell
+from legato.tools import Tool, ToolCall, applescript, clip, local_shell, timeout_note
 
 REPLAN_NOTE = ("The run was paused and the person may have used the computer, so the actions left in your last "
                "reply were not run. {why} Look at this screenshot before you act.")
@@ -396,7 +396,7 @@ def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) 
                 focus(target)
             except Exception:  # noqa: BLE001 - the command ran; the screenshot shows where things are
                 pass
-        return clip(out, max_chars)
+        return clip(timeout_note(out, timeout_s), max_chars)
     return Tool("bash", SHELL_HINT, {"type": "object", "required": ["command"],
                                      "properties": {"command": {"type": "string", "description": "The shell command"}}},
                 handler)
