@@ -167,7 +167,8 @@ def local_shell(cmd: str, timeout_s: float = 30.0) -> str:
         except subprocess.TimeoutExpired:
             if unix:
                 os.killpg(p.pid, signal.SIGKILL)
-            else:
+            else:       # the whole tree: a program PowerShell started keeps running when only PowerShell is killed
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=10)
                 p.kill()
             p.wait()
             code = f"timeout after {timeout_s:g} s"
