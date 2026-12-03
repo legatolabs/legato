@@ -243,6 +243,10 @@ def seed_requirements(items: list[str | dict] | None) -> list[dict]:
     return out
 
 
+_RUNS = re.compile(r"<([wa]:rPr)\b[^>]*>.*?</\1>|<a:rPr\b[^>]*/>|</?(?:w:r|w:t|a:r|a:t|text:span)(?:\s[^>]*)?/?>",
+                   re.S)     # a styled run's own tags: a word split into runs reads as one word
+
+
 def file_text(data: bytes) -> str:
     """A file's text: an Office or OpenDocument file's XML text with the tags taken out, else the bytes decoded."""
     import html
@@ -252,8 +256,8 @@ def file_text(data: bytes) -> str:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 parts = sorted(n for n in z.namelist() if n.endswith(".xml") and not n.startswith(("[", "_rels")))
-                return "\n".join(html.unescape(re.sub(r"<[^>]+>", " ", z.read(n).decode("utf-8", "replace")))
-                                 for n in parts)
+                return "\n".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(_RUNS, "", z.read(n).decode(
+                    "utf-8", "replace")))) for n in parts)
         except zipfile.BadZipFile:
             pass
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
