@@ -40,10 +40,11 @@ SHELL_MAX_S = 300.0
 
 def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s: float = 15.0,
                   max_chars: int = 6000) -> Any:
-    """legato.tools.bash in `env` (None: this computer; bash, or PowerShell on Windows), with the typed-command
-    guard: a command that deletes, erases a disk, shuts down, runs a downloaded script or overwrites a file
-    (legato.safety.text_risk, which reads bash and PowerShell) waits for `ask`'s yes. ask=None runs everything.
-    A call may ask for its own `timeout_s`, up to SHELL_MAX_S."""
+    """legato.tools.bash in `env` (None: this computer; bash, or PowerShell on Windows), with the MCP server's shell
+    guard (legato.safety.shell_risk): a command that deletes or overwrites, sends something off the computer, changes
+    system settings, installs software, reads private data, runs code it can't show or runs an inline program that
+    deletes or uses the network waits for `ask`'s yes. ask=None runs everything. A call may ask for its own
+    `timeout_s`, up to SHELL_MAX_S."""
     from legato import tools
     if env is not None and not callable(getattr(env, "shell", None)):
         raise ValueError("the planner preset needs a shell on the selected desktop")
@@ -51,7 +52,7 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
 
     def handler(args: dict) -> str:
         cmd = args.get("command")
-        why = safety.text_risk(cmd) if isinstance(cmd, str) else None
+        why = safety.shell_risk(cmd) if isinstance(cmd, str) and cmd.strip() else None
         if why and ask is not None and not ask(f"run this command, which {why}: {cmd}"):
             return "not run: the person said no to this command. Respect that decision across tools."
         return inner.handler(args)

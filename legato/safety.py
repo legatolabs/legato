@@ -5,7 +5,8 @@
 - `Stopped`: the person stopped the agent (the mouse in a corner of the screen, or Escape held down).
 - `risky(...)` and `Denied`: the short list of actions that need the person's yes before they run.
 - `command_risk(cmd)`: why a command for this computer's shell waits for a yes (the Mac app's shell and AppleScript
-  tools, `legato.tools.shell_tool` and `applescript_tool`, and the MCP server's shell use it).
+  tools, `legato.tools.shell_tool` and `applescript_tool`, use it); `shell_risk(cmd)` adds the typed-command rules
+  for PowerShell and is what the MCP server's shell and the "planner" preset's shell check.
 
 The list covers what can be read from the action itself: key combinations and typed shell commands. A click is a
 pair of coordinates, so a click on a Delete, Send or Buy button is not caught, nor is a menu item, a drag to the
@@ -373,6 +374,13 @@ def command_risk(cmd: str) -> str | None:
 
 def command_needs_ok(cmd: str) -> bool:
     return command_risk(cmd) is not None
+
+
+def shell_risk(command: str) -> str | None:
+    """Why a command for this computer's shell waits for a yes (rm, sudo, a command inside bash -c, an inline
+    program that deletes or uses the network, printing a key; PowerShell's Remove-Item and the like), or None.
+    command_risk, then the typed-command rules (text_risk) for what it does not read, such as PowerShell."""
+    return command_risk(command) or text_risk(command + "\n")
 
 
 # ------------------------------------------------------------ asking
