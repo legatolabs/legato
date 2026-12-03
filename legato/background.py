@@ -1102,6 +1102,18 @@ class BackgroundEnv(LocalEnv):
             time.sleep(0.05)
         return False
 
+    def focus_window(self, title: str) -> str:
+        """Its own window is the only one it works in: naming its app or that window brings the window forward in
+        the app (the screen's front app is the person's); any other app is refused."""
+        t = title.strip().lower()
+        names = {self.app.lower(), str(getattr(self.m, "name", "") or "").lower()} - {""}
+        win = str((self.win or {}).get("name") or "").lower()
+        if t and (t in names or t.removesuffix(".app") in names or (win and t in win)):
+            self._focus_own()
+            return f"focused {self.app}"
+        return (f"not available in background mode: this desktop works only in {self.app}'s window, so it cannot "
+                f"bring {title} forward. Do the task in {self.app}, or use the whole screen for other apps")
+
     def _sheet_on(self, el: Any, win: Any) -> bool:
         return self.m.attr(el, "AXRole") == "AXSheet" and self.m.attr(el, "AXParent") == win
 
