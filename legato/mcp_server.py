@@ -177,6 +177,7 @@ class RunTaskOutput(TypedDict):
     steps: int                # model turns
     error: str | None         # why it failed, for error and timeout
     cost_usd: float | None    # what the model calls cost, where the provider reports it (OpenRouter does)
+    stats: dict               # switch_only_s, shell_timeouts, per_app_s, undo_bursts (RunResult.stats)
     desktop_id: NotRequired[str]  # a new sandbox to collect results from and close
     requirements: NotRequired[list[RequirementOutput]]   # with requirements: each one at the end
     refused_done: NotRequired[int]          # done calls refused while a requirement was not verified
@@ -211,7 +212,8 @@ def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any
     text = f"status: {res.status}\n" + desktop + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:])
     cost = (getattr(res, "usage", None) or {}).get("cost_usd")
     out = {"status": res.status, "answer": res.answer, "seconds": round(res.wall_s, 2), "steps": res.steps,
-           "error": res.error, "cost_usd": round(cost, 6) if cost else None}
+           "error": res.error, "cost_usd": round(cost, 6) if cost else None,
+           "stats": dict(getattr(res, "stats", None) or {})}
     if desktop_id:
         out["desktop_id"] = desktop_id
     if res.requirements:

@@ -35,15 +35,19 @@ PLANNER_MODEL = "openai/gpt-6.1-terra"
 POINTER_MODEL = "bytedance/ui-tars-1.5-7b"
 
 
-def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s: float = 60.0,
+SHELL_MAX_S = 300.0
+
+
+def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s: float = 15.0,
                   max_chars: int = 6000) -> Any:
     """legato.tools.bash in `env` (None: this computer; bash, or PowerShell on Windows), with the typed-command
     guard: a command that deletes, erases a disk, shuts down, runs a downloaded script or overwrites a file
-    (legato.safety.text_risk, which reads bash and PowerShell) waits for `ask`'s yes. ask=None runs everything."""
+    (legato.safety.text_risk, which reads bash and PowerShell) waits for `ask`'s yes. ask=None runs everything.
+    A call may ask for its own `timeout_s`, up to SHELL_MAX_S."""
     from legato import tools
     if env is not None and not callable(getattr(env, "shell", None)):
         raise ValueError("the planner preset needs a shell on the selected desktop")
-    inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars)
+    inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars, max_timeout_s=SHELL_MAX_S)
 
     def handler(args: dict) -> str:
         cmd = args.get("command")
