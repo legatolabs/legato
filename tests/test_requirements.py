@@ -231,3 +231,9 @@ def test_plain_text_endings_do_not_pass_the_done_gate():
                           "usage": {"prompt": 1, "completion": 1}, "s": 0.01}] * 8)
     res = h.run("x", desktop([]), max_steps=9)
     assert res.done and res.refused_done == MAX_REFUSALS and "R1 todo: never verified" in res.answer
+
+
+def test_requirements_of_a_plan_written_as_a_wrapped_call_in_text():
+    from legato.plan import plan_requirements
+    text = '{"name": "plan", "arguments": {"steps": [], "requirements": [{"id": "R1", "text": "x"}]}}'
+    assert plan_requirements({"content": text}) == [{"id": "R1", "text": "x"}]
