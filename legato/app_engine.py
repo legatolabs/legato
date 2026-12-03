@@ -96,7 +96,7 @@ def known_routine(runs_dir: str | Path | None, task: str, limit: int = 300) -> d
             r = json.loads((d / "run.json").read_text())
         except (OSError, ValueError):
             continue
-        if r.get("status") != "done" or _task_key(r.get("task") or "") != key:
+        if r.get("status") != "done" or r.get("amends") or _task_key(r.get("task") or "") != key:
             continue
         steps = [a for t in r.get("turns") or [] for a in t.get("actions") or [] if not _NOT_STEPS.search(a.strip())]
         if not steps or len(steps) > REPEAT_MAX_STEPS:
