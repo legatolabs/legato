@@ -874,8 +874,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         vendor/model uses OpenRouter. provider, base_url and api_key_env override the connection.
         timeout_s includes desktop startup. max_requests limits model HTTP attempts including retries.
         requirements: what must be true at the end, as strings or {id, text, values} with the exact strings it turns
-        on (a name, a figure, a file name). The agent keeps them, cannot finish while one is unverified, and the reply
-        gives each one's status and evidence, refused_done and the unverified ids."""
+        on (a name, a figure, a file name). The agent keeps them (with a planner or plan mode it cannot finish while one
+        is unverified), and the reply gives each one's status and evidence, refused_done and the unverified ids."""
         start = time.monotonic()
         seeded = seed_requirements(requirements)
         if max_requests_per_task is not None:
