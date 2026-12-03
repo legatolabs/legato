@@ -293,6 +293,8 @@ def plan_requirements(rec: dict) -> list | None:
             return [v] if isinstance(v, dict) else v if isinstance(v, list) else None
     content = rec.get("content") or ""
     for obj in _objects(content if isinstance(content, str) else ""):
+        if isinstance(obj, dict) and isinstance(obj.get("arguments"), dict):     # {"name": "plan", "arguments": {...}}
+            obj = obj["arguments"]
         if isinstance(obj, dict) and isinstance(obj.get("requirements"), list):
             return obj["requirements"]
     return None
