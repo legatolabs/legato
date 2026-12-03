@@ -17,9 +17,11 @@ Tools:
 - desktop_read: the window's text as an outline, to check what it says without a screenshot: in the background on
   a Mac (its Accessibility tree) and on a Windows screen (the foreground window, UI Automation).
 - desktop_wait: wait until given text is in the window, or until the screen has changed and holds still.
+- desktop_focus: bring a window to the front by its title or app name, instead of clicking the taskbar or dock.
+- desktop_verify: which exact strings the window's text (or a file) has, and the close misses (KSTR for KSTL).
 - desktop_shell: run a shell command on the desktop's computer and get its output and exit code.
 - desktop_run_task: hand a whole task to Legato's own agent (your saved model, or one you name) and get back its
-  report and the final screen.
+  report and the final screen; with requirements, each one's status and evidence.
 - desktop_close: stop the desktop.
 """
 from __future__ import annotations
@@ -48,6 +50,7 @@ from typing_extensions import NotRequired, TypedDict
 from legato.actions import ALIASES, KINDS, Action, norm_keys
 from legato.env import Env, Obs
 from legato.harness import RunResult, _Limits
+from legato.requirements import check_strings
 from legato.safety import Denied, Stopped, Unavailable
 from legato.settle import Waiter, digest
 from legato.tools import local_shell
@@ -156,6 +159,16 @@ def wait_for_launch(screenshot, before: str, appear_s: float = 10.0) -> None:
         time.sleep(0.15)
 
 
+class RequirementOutput(TypedDict):
+    """One of desktop_run_task's requirements at the end of the run."""
+    id: str
+    text: str
+    values: dict[str, str]
+    status: str               # todo, doing, done, verified or cancelled
+    evidence: str             # for verified: what the agent read back
+    cancelled_by: str         # for cancelled: the instruction that cancelled it
+
+
 class RunTaskOutput(TypedDict):
     """desktop_run_task's structured result, for a client to branch on."""
     status: str               # done, failed, max_steps, max_requests, timeout, cancelled, stopped or error
@@ -165,6 +178,9 @@ class RunTaskOutput(TypedDict):
     error: str | None         # why it failed, for error and timeout
     cost_usd: float | None    # what the model calls cost, where the provider reports it (OpenRouter does)
     desktop_id: NotRequired[str]  # a new sandbox to collect results from and close
+    requirements: NotRequired[list[RequirementOutput]]   # with requirements: each one at the end
+    refused_done: NotRequired[int]          # done calls refused while a requirement was not verified
+    unverified: NotRequired[list[str]]      # ids of the requirements neither verified nor cancelled
 
 
 class OpenOutput(TypedDict):
@@ -198,7 +214,49 @@ def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any
            "error": res.error, "cost_usd": round(cost, 6) if cost else None}
     if desktop_id:
         out["desktop_id"] = desktop_id
+    if res.requirements:
+        items = [{k: str(r.get(k) or "") for k in ("id", "text", "status", "evidence", "cancelled_by")} |
+                 {"values": dict(r.get("values") or {})} for r in res.requirements]
+        unverified = [r["id"] for r in items if r["status"] not in ("verified", "cancelled")]
+        out.update(requirements=items, refused_done=res.refused_done, unverified=unverified)
+        text += (f"\nrefused done: {res.refused_done}\nunverified: {', '.join(unverified) or 'none'}" +
+                 "".join(f"\n- {r['id']} [{r['status']}] {r['text']}" + (f" (evidence: {r['evidence']})" if
+                         r["evidence"] else "") for r in items))
     return run_result(text, img, out)
+
+
+def seed_requirements(items: list[str | dict] | None) -> list[dict]:
+    """desktop_run_task's requirements as items for legato.requirements: a string is an item's text, with ids R1, R2,
+    ... where none is given."""
+    out = []
+    for i, r in enumerate(items or [], 1):
+        r = {"text": r} if isinstance(r, str) else dict(r) if isinstance(r, dict) else None
+        if r is None or not str(r.get("text") or r.get("id") or "").strip():
+            raise ToolError(f"requirement {i} needs a text: a string, or an object with id, text and values")
+        r.setdefault("id", f"R{i}")
+        r["id"] = str(r["id"] or f"R{i}")
+        out.append(r)
+    if len({r["id"] for r in out}) != len(out):
+        raise ToolError("two requirements have the same id")
+    return out
+
+
+def file_text(data: bytes) -> str:
+    """A file's text: an Office or OpenDocument file's XML text with the tags taken out, else the bytes decoded."""
+    import html
+    import io
+    import zipfile
+    if data[:2] == b"PK":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                parts = sorted(n for n in z.namelist() if n.endswith(".xml") and not n.startswith(("[", "_rels")))
+                return "\n".join(html.unescape(re.sub(r"<[^>]+>", " ", z.read(n).decode("utf-8", "replace")))
+                                 for n in parts)
+        except zipfile.BadZipFile:
+            pass
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    return data.decode("utf-8", "replace")
 
 
 def run_result(text: str, img: Any, out: dict) -> Any:
@@ -716,6 +774,65 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 
     srv.tool(**_LOOKS)(_cancellable_tool(desktop_wait))
 
+    @srv.tool()
+    @_said
+    def desktop_focus(desktop_id: str, window: str) -> str:
+        """Bring a window to the front by its title or app name (part of it is enough), faster and surer than
+        clicking the taskbar or dock. Returns the window it focused, or the open windows when none matches. Take a
+        screenshot or read before acting on it."""
+        d = get(desktop_id)
+        if not window.strip():
+            raise ToolError("name the window: its title or app name")
+        t = time.monotonic()
+        said = str(d["env"].focus_window(window.strip()))
+        keep(desktop_id, "focus", None, window=window, result=said[:300], seconds=round(time.monotonic() - t, 3))
+        if not said.startswith("focused"):
+            raise ToolError(said)
+        return said
+
+    @srv.tool(**_LOOKS)
+    @_said
+    def desktop_verify(desktop_id: str, expect: list[str], file: str | None = None) -> str:
+        """Check that exact strings are there before saying a task is done: the window's text (what desktop_read
+        reads), or with `file`, a file on the desktop's computer (text, or the text of a .docx, .xlsx, .pptx or
+        OpenDocument file). Returns which are present, which are missing and, for a missing one, the close miss found
+        instead (KSTR where KSTL was expected): fix that one rather than retyping from memory. Changes nothing."""
+        d = get(desktop_id)
+        expect = [str(e) for e in expect if str(e)]
+        if not expect:
+            raise ToolError("give the exact strings to look for in expect")
+        t = time.monotonic()
+        if file:
+            haystack, where = read_file(d, file), file
+        else:
+            haystack, where = read_text(d, 200_000), "the window"
+        got = check_strings(haystack, expect)
+        keep(desktop_id, "verify", None, file=file, present=len(got["present"]), missing=len(got["missing"]),
+             seconds=round(time.monotonic() - t, 3))
+        lines = [f"{len(got['present'])} of {len(expect)} present in {where}"]
+        lines += [f"present: {e!r}" for e in got["present"]]
+        lines += [f"missing: {e!r}" + (f", close miss {got['near'][e]!r}" if e in got["near"] else "")
+                  for e in got["missing"]]
+        return "\n".join(lines)
+
+    def read_file(d: dict, path: str) -> str:
+        import base64
+        env = d["env"]
+        run = getattr(env, "shell", None)
+        if allowed_apps is not None or not callable(run):
+            raise ToolError("desktop_verify(file=...) needs the desktop's shell, which this desktop does not have; "
+                            "verify the window's text instead")
+        if windows_screen(env):
+            q = "'" + path.replace("'", "''") + "'"
+            cmd = f"[Convert]::ToBase64String([IO.File]::ReadAllBytes({q}))"
+        else:
+            cmd = f"base64 < {shlex.quote(path)} | tr -d '\\n'"
+        out = str(run(cmd, 30.0)).strip()
+        try:
+            return file_text(base64.b64decode(out, validate=True))
+        except ValueError:
+            raise ToolError(f"could not read {path}: {out[:300]}") from None
+
     @_said
     def desktop_shell(desktop_id: str, command: str, timeout_s: float = 30.0) -> str:
         """Run a shell command on the desktop's computer and return its output (stdout and stderr) and exit code.
@@ -741,15 +858,20 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 
     def desktop_run_task(task: str, desktop_id: str | None = None, model: str | None = None,
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
-                         max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None) -> Any:
+                         max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None,
+                         requirements: list[str | dict] | None = None) -> Any:
         """Delegate a computer-use task to Legato's agent to operate an app, fill a form or verify a GUI workflow.
         Pass the task in plain language and an existing desktop_id to continue there. Without one, a successful
         sandbox run returns a new desktop_id. Use it to collect files or continue working, then call desktop_close.
         Local desktops opened for the task close automatically. The reply includes status, answer, report and final screen.
         Uses the configured model by default. To name one, claude-... uses Anthropic, gpt-... uses OpenAI and
         vendor/model uses OpenRouter. provider, base_url and api_key_env override the connection.
-        timeout_s includes desktop startup. max_requests limits model HTTP attempts including retries."""
+        timeout_s includes desktop startup. max_requests limits model HTTP attempts including retries.
+        requirements: what must be true at the end, as strings or {id, text, values} with the exact strings it turns
+        on (a name, a figure, a file name). The agent keeps them, cannot finish while one is unverified, and the reply
+        gives each one's status and evidence, refused_done and the unverified ids."""
         start = time.monotonic()
+        seeded = seed_requirements(requirements)
         if max_requests_per_task is not None:
             max_requests = max_requests_per_task if max_requests is None else min(max_requests, max_requests_per_task)
         try:
@@ -786,7 +908,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 return _task_result(initial, to_image(d["png"], image_format, desktop=d))
             from legato.local import LocalEnv
             new_sandbox = close_after and background is None and not isinstance(get(desktop_id)["env"], LocalEnv)
-            res, img = run_task(desktop_id, task, choice, max_steps, limits, start)
+            res, img = run_task(desktop_id, task, choice, max_steps, limits, start, seeded)
             if new_sandbox and res.status == "done":
                 result = _task_result(res, img, desktop_id)
                 close_after = False             # the client now has the ID it needs to retrieve files and close
@@ -797,7 +919,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 desktop_close(desktop_id)
 
     def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits,
-                 start: float) -> tuple[RunResult, Image | None]:
+                 start: float, seeded: list[dict] | None = None) -> tuple[RunResult, Image | None]:
         from legato.agent import agent_for
         d = get(desktop_id)
         # A restricted server delegates with the same window actions as its MCP client.
@@ -811,6 +933,14 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             agent.client.key_source = choice.key_source
         from legato.agent import ANSWER_NOTE
         env = d["env"]
+        extra: dict[str, Any] = {}
+        if seeded:
+            extra["requirements"] = seeded
+            if getattr(agent, "planner", None) is None and not getattr(agent, "plan_mode", False):
+                # this loop does not show the list at each call: the agent reads it in the task
+                task += "\n\nRequirements:\n" + "\n".join(f"- {r['id']}: {r.get('text') or ''}" + (
+                    f" ({', '.join(f'{k}={v}' for k, v in r['values'].items())})"
+                    if isinstance(r.get("values"), dict) and r["values"] else "") for r in seeded)
         with ExitStack() as recording:
             record_dir, on_step = None, None
             if record:
@@ -823,7 +953,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                          seconds={k: round(v, 3) for k, v in timing.items() if isinstance(v, float)})
             res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, raise_desktop_errors=False,
                             timeout_s=limits.remaining(), record_dir=record_dir,
-                            max_requests=limits.budget.maximum if limits.budget is not None else None)
+                            max_requests=limits.budget.maximum if limits.budget is not None else None, **extra)
         res.wall_s = time.monotonic() - start
         if res.status == "timeout" and limits.timeout_s is not None:
             res.error = f"the run's time limit ({limits.timeout_s:g} s) ran out"

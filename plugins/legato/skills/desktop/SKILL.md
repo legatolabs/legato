@@ -28,6 +28,8 @@ When driving directly:
    as `ctrl+l` or `Return`), `scroll` (`direction`, `amount`) or `drag`. Coordinates are pixels of the latest
    screenshot. You do not need `desktop_screenshot` after an action: the action already returns the settled screen.
 4. **Check what you see.** Judge the result from the screenshot, and say what you saw when you report back.
+   `desktop_verify(expect=[...])` checks exact values (a name, a figure) in the window or a saved file.
+   `desktop_focus(window="...")` switches windows without the taskbar or dock.
 5. **Close.** Call `desktop_close` when you are done.
 
 - **In the background on a Mac** (`desktop_open(app="Safari", url=...)`): drags and clicks on nothing pressable are

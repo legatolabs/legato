@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **MCP `desktop_focus` and `desktop_verify`.** `desktop_focus(desktop_id, window)` brings a window to the front by
+  its title or app name, so a coding agent stops clicking through the taskbar. `desktop_verify(desktop_id, expect,
+  file=None)` is read-only: it says which exact strings are in the window's text or a saved file, with close misses
+  (`KSTR` where `KSTL` was expected).
+- **`desktop_run_task(requirements=[...])`.** The agent keeps the caller's requirements and cannot finish while one is
+  unverified; the reply gives each one's status and evidence, `refused_done` and the unverified ids.
+
 - **`legato mcp` closes its desktops when stopped with SIGTERM or SIGHUP**, as it already did when its stdin
   closed. Before, each open Docker desktop kept running until removed by hand, and each E2B one for the rest of its
   hour. An MCP client sends SIGTERM to a server that hasn't exited after it closes stdin. Closing a terminal sends SIGHUP.
