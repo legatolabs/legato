@@ -365,10 +365,11 @@ def opened_app(cmd: str) -> dict | None:
 _OSASCRIPT = re.compile(r"(?:^|[\s;&|(`$'\"])(?:/usr/bin/)?osascript\b")   # also inside sh -c "osascript ..."
 
 
-def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) -> Tool:
+def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None, run=None) -> Tool:
     """The `bash` tool on this Mac. `ask(question) -> bool` gets the person's yes for what command_risk() flags; a no
     goes back to the model as the tool's result. `focus(target)` brings an app the command opened to the front: macOS
-    leaves an app that was already running behind when a background process opens it (Messages on 17 Nov)."""
+    leaves an app that was already running behind when a background process opens it (Messages on 17 Nov).
+    `run(cmd, timeout_s) -> output`: where the command runs, when not on this Mac (a macOS guest's `env.shell`)."""
     def handler(args: dict) -> str:
         cmd = args.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
@@ -379,7 +380,7 @@ def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) 
         why = command_risk(cmd)
         if why and not ask(f"run this command, which {why}: {cmd}"):
             return "not run: the person said no to this command. Respect that decision across tools. Continue only with independent steps, or call fail."
-        out = local_shell(cmd, timeout_s)
+        out = (run or local_shell)(cmd, timeout_s)
         target = opened_app(cmd) if focus is not None and out.rstrip().endswith("[exit 0]") else None
         if target:
             try:
@@ -446,13 +447,13 @@ def _unescape(script: str) -> str:
     return script
 
 
-def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple | None = None) -> Tool:
+def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple | None = None, target=None) -> Tool:
     """The checked `applescript` tool (legato.tools.applescript: compiled first, the app's dictionary with any error, a
     read-back, two failures per app then the screen) behind the same guard as the shell: a script that deletes,
     sends, quits an app or presses keys in other apps waits for the person's yes (command_risk reads it as osascript).
     Any scriptable app, unless `apps` names the only ones allowed (SCRIPT_APPS was the old limit); never for reading
-    through the person's data. Measured with the old limit: app-data tasks 164 -> 89 s, passes held."""
-    inner = applescript(timeout_s=timeout_s)
+    through the person's data. `target`: a desktop whose shell runs the scripts (a macOS guest), not this Mac. Measured with the old limit: app-data tasks 164 -> 89 s, passes held."""
+    inner = applescript(timeout_s=timeout_s) if target is None else applescript(target, timeout_s=timeout_s)
     allowed = {a.lower() for a in apps} if apps is not None else None
 
     def handler(args: dict) -> str:

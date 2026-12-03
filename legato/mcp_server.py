@@ -905,8 +905,9 @@ def main(argv=None) -> int:
                          "Default: the desktop legato setup saved; with none saved, the background on a Mac and this "
                          "screen elsewhere")
     where.add_argument("--local", "--screen", action="store_true", help="the same as --sandbox local (moves your real mouse)")
-    where.add_argument("--mac-vm", metavar="SSH_ALIAS", help="control a persistent Apple silicon macOS VM over SSH "
-                       "(experimental); --record writes inside the guest")
+    where.add_argument("--mac-vm", metavar="NAME", help="control a persistent Apple silicon macOS VM: one `legato vm "
+                       "create` made (started if it is stopped), or the SSH alias of your own (experimental); "
+                       "--record writes inside the guest")
     add_screen_options(ap)
     where.add_argument("--background", action="store_true",
                     help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
@@ -917,6 +918,13 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.max_requests_per_task is not None and a.max_requests_per_task < 0:
         ap.error("--max-requests-per-task must be a nonnegative integer")
+    if a.mac_vm is None and not (a.background or a.local):   # a saved or named vm desktop: the same guest server
+        named = a.sandbox or config.load().desktop or ""
+        if named == "vm" or named.startswith("vm:"):
+            from legato import vm
+            a.mac_vm = vm.spec_name(named) or next(iter(vm.names()), None)
+            if a.mac_vm is None:
+                ap.error("there is no VM yet: `legato vm create` makes one")
     if a.mac_vm is not None:
         if a.allow_app:
             ap.error("--allow-app requires a macOS background desktop")

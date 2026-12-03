@@ -2,11 +2,12 @@
 
   legato setup                    choose your model and where it works; adds Legato to your coding agents
   legato run "task"               do one task with that model and desktop, and print where the time went
-      [--app NAME | --screen | --sandbox docker|e2b|path/to/file.py:function]   where (default: the saved one; on
-                                  a Mac, one app's window in the background, so you keep using the Mac)
+      [--app NAME | --screen | --vm [NAME] | --sandbox docker|e2b|path/to/file.py:function]   where (default: the
+                                  saved one; on a Mac, one app's window in the background, so you keep using the Mac)
       [--model M --base-url URL --api-key-env VAR]   another model for this run
       [--max-steps 40] [--max-requests N] [--timeout S] [--json] [--yes]
   legato mcp                      an MCP server: a computer for Claude Code, Codex, Cursor (see docs/mcp.md)
+  legato vm create|list|start|stop|...   macOS guests on this Mac: a whole desktop for each agent, beside yours
   legato doctor [--json]          what is installed and set up, and how to fix what is missing
       [--model [NAME]]            also try the saved model (or NAME): images, tool calls, where its clicks land
   legato init                     write agent.py, a working agent to copy into your own code
@@ -52,6 +53,9 @@ def main(argv=None) -> int:
         except ImportError as e:
             return _fail(str(e))
         return mcp_main(argv[1:])
+    if argv[:1] == ["vm"]:
+        from legato.vm import main as vm_main
+        return vm_main(argv[1:])
     if argv[:1] == ["app-engine"]:
         from legato.app_engine import main as engine_main
         return engine_main(argv[1:])
@@ -104,6 +108,9 @@ def run_main(argv) -> int:
                        help="macOS: work in this app's window in the background (e.g. Safari, Notes), so you keep "
                             "using the Mac")
     where.add_argument("--screen", action="store_true", help="use this whole screen (moves your real mouse)")
+    where.add_argument("--vm", nargs="?", const="", metavar="NAME",
+                       help="macOS: work in a macOS guest on this Mac (legato vm create), a whole desktop of its own; "
+                            "with no NAME, the first one no other agent is using")
     where.add_argument("--sandbox", "--desktop", help="docker (a desktop container), e2b (a cloud desktop), local (= --screen), or "
                                          "your own: path/to/file.py:function or module:function (docs/sandboxes.md)")
     ap.add_argument("--model", help="default: the one legato setup saved. Its name says where it runs: claude-... on "
@@ -145,6 +152,8 @@ def run_main(argv) -> int:
     if choice.missing():
         return fail(choice.missing())
     desktop = "background" if a.app else "screen" if a.screen else a.sandbox
+    if a.vm is not None:
+        desktop = f"vm:{a.vm}" if a.vm else "vm"
     if (desktop or cfg.desktop) == "e2b":
         try:
             import e2b_desktop  # noqa: F401
@@ -153,7 +162,7 @@ def run_main(argv) -> int:
         if not os.environ.get("E2B_API_KEY"):
             return fail("E2B_API_KEY is not set. Get a key at https://e2b.dev and export it, or use --screen.")
     label = (f"--sandbox {a.sandbox}" if a.sandbox else f"{a.app}'s window" if a.app else "this screen" if a.screen
-             else "the desktop")
+             else "the VM" if a.vm is not None else "the desktop")
     from legato.agent import agent_for, open_desktop
     import time
     from legato.harness import RunResult, _Limits

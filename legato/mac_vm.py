@@ -1,7 +1,11 @@
-"""Forward MCP over SSH to the foreground screen of a persistent Apple silicon macOS VM."""
+"""The guest side of a persistent Apple silicon macOS VM, reached over SSH: an MCP server on its foreground screen
+(`legato mcp --mac-vm`), or the screen itself as JSON lines for an agent that runs on the host (`legato run --vm`,
+legato.vm.GuestEnv). `legato vm create` makes such a guest (legato/vm.py)."""
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import os
 import platform
 import re
@@ -12,7 +16,7 @@ import sys
 import threading
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Callable, Iterator, NoReturn
+from typing import Any, Callable, Iterator, NoReturn
 
 from legato import safety
 from legato.actions import Action
@@ -20,11 +24,17 @@ from legato.env import Obs
 from legato.local import LocalEnv
 
 
-def ssh_command(alias: str, remote_command: str) -> list[str]:
-    """Use an SSH config host alias with a previously verified host key. Keep stdout for the protocol."""
+PROTOCOL = 1          # of the JSON lines `--env` speaks; the host refuses a guest that speaks another
+GUEST_PYTHON = '"$HOME/.legato-vm/bin/python"'
+
+
+def ssh_command(alias: str, remote_command: str, config: str | os.PathLike | None = None) -> list[str]:
+    """Use an SSH config host alias with a previously verified host key. Keep stdout for the protocol. `config`: the
+    SSH config file to read instead of the person's own (a guest `legato vm create` made has one of its own)."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", alias):
         raise ValueError("--mac-vm needs an SSH host alias, such as legato-guest (set User in ~/.ssh/config)")
-    return ["ssh", "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+    return ["ssh", *(["-F", str(config)] if config else []),
+            "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
             "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none", "-o", "PermitLocalCommand=no",
             "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
             "--", alias, remote_command]
@@ -41,8 +51,14 @@ def connect(options: argparse.Namespace) -> NoReturn:
         guest_args.extend(["--max-requests-per-task", str(options.max_requests_per_task)])
     if options.yes:
         guest_args.append("--yes")
-    command = 'exec "$HOME/.legato-vm/bin/python" -I -m legato.mac_vm ' + shlex.join(guest_args)
-    args = ssh_command(options.mac_vm, command)
+    command = f"exec {GUEST_PYTHON} -I -m legato.mac_vm " + shlex.join(guest_args)
+    from legato import vm
+    ssh_command(options.mac_vm, command)                    # a name that is no alias fails before a VM is started
+    try:
+        config = vm.ready(options.mac_vm)                   # a guest of `legato vm create`: started if it is stopped
+    except RuntimeError as e:
+        raise ValueError(str(e)) from None
+    args = ssh_command(options.mac_vm, command, config=config)
     os.execvp(args[0], args)
 
 
@@ -134,6 +150,72 @@ def serve(options: argparse.Namespace, lock_path: Path) -> None:
             server.close_left()
 
 
+def _reply(obs: Obs, last: dict) -> dict:
+    return {"png": base64.b64encode(obs.screenshot).decode("ascii"), "width": obs.width, "height": obs.height,
+            "last": last}
+
+
+def serve_env(options: argparse.Namespace, lock_path: Path, inp: Any = None, out: Any = None) -> None:
+    """The guest's screen for one agent on the host, as JSON lines: a request a line on stdin, a reply a line on
+    stdout. Requests: {"op": "observe"}, {"op": "act", "action": {...}, "settle": bool}, {"op": "shell", "cmd": str,
+    "timeout_s": float}, {"op": "close"}. A reply is the screenshot ({"png": base64, "width", "height", "last":
+    timings}), {"out": text}, or {"error": text, "kind": "denied" | "unavailable" | "stopped" | "desktop"}. With
+    --ask, a risky action first sends {"ask": description} and waits for {"answer": bool}: the person at the host's
+    terminal decides, not the guest."""
+    from legato import __version__
+    from legato.tools import local_shell
+
+    if out is None:
+        out = os.fdopen(os.dup(1), "w", buffering=1)
+        os.dup2(2, 1)                             # anything else this process prints goes to stderr
+    inp = inp or sys.stdin
+
+    def send(obj: dict) -> None:
+        out.write(json.dumps(obj, default=str) + "\n")
+        out.flush()
+
+    def ask(description: str) -> bool:
+        send({"ask": description})
+        line = inp.readline()
+        if not line:
+            raise safety.Stopped("the host disconnected")
+        return bool(json.loads(line).get("answer"))
+
+    with foreground_claim(lock_path):
+        verify_console()
+        env = GuestScreen(fixed_wait_s=options.fixed_wait, wait_scope=options.wait_scope, wait=options.wait,
+                          confirm=ask if options.ask else None)
+        try:
+            send({"ok": True, "protocol": PROTOCOL, "version": __version__})
+            for line in inp:
+                if not line.strip():
+                    continue
+                try:
+                    req = json.loads(line)
+                    op = req.get("op")
+                    if op == "close":
+                        break
+                    if op == "observe":
+                        send(_reply(env.observe(), env.last))
+                    elif op == "act":
+                        obs = env.act(Action.from_dict(req["action"]), settle=bool(req.get("settle", True)))
+                        send(_reply(obs, env.last))
+                    elif op == "shell":
+                        send({"out": local_shell(str(req["cmd"]), float(req.get("timeout_s", 30.0)))})
+                    else:
+                        send({"error": f"unknown request {op!r}", "kind": "desktop"})
+                except safety.Unavailable as e:
+                    send({"error": str(e), "kind": "unavailable"})
+                except safety.Denied as e:
+                    send({"error": str(e), "kind": "denied"})
+                except safety.Stopped as e:
+                    send({"error": str(e), "kind": "stopped"})
+                except Exception as e:  # noqa: BLE001 - the host raises it as a DesktopError and decides
+                    send({"error": f"{type(e).__name__}: {e}"[:500], "kind": "desktop"})
+        finally:
+            env.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     from legato.mcp_server import add_screen_options
 
@@ -141,7 +223,11 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="check guest identity, login and GUI permissions")
     mode.add_argument("--serve", action="store_true", help="run the guest MCP server on stdio")
+    mode.add_argument("--env", action="store_true", help="serve this screen to an agent on the host, as JSON lines")
     add_screen_options(parser)
+    parser.add_argument("--wait", choices=("screen", "cells"), default="screen",
+                        help="with --env: how the wait for the screen is decided (legato.local's wait)")
+    parser.add_argument("--ask", action="store_true", help="with --env: ask the host before a risky action")
     options = parser.parse_args(argv)
     try:
         verify_guest()
@@ -150,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         import pwd
         directory = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".legato-vm"
-        serve(options, directory / "foreground.lock")
+        (serve_env if options.env else serve)(options, directory / "foreground.lock")
         return 0
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"legato mac-vm: {exc}", file=sys.stderr)

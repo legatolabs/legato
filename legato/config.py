@@ -106,6 +106,8 @@ def desktop_spec(value: str) -> str:
     value = ALIASES.get(value.strip(), value.strip())
     if value in DESKTOPS or (value.startswith("docker:") and len(value) > len("docker:")):
         return value
+    if value == "vm" or (value.startswith("vm:") and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value[3:])):
+        return value                             # a macOS guest on this Mac (legato vm create), or any free one
     where, sep, name = value.rpartition(":")
     if not sep or not where or not name.isidentifier():
         raise ValueError(f"{value!r}: use {', '.join(DESKTOPS)}, docker:IMAGE, or your own sandbox as "
@@ -120,7 +122,8 @@ def desktop_spec(value: str) -> str:
 
 def is_own(desktop: str) -> bool:
     """True for a sandbox of your own (a function), not one of the named desktops or docker:IMAGE."""
-    return bool(desktop) and desktop not in DESKTOPS and desktop not in ALIASES and not desktop.startswith("docker:")
+    return (bool(desktop) and desktop not in DESKTOPS and desktop not in ALIASES
+            and not desktop.startswith(("docker:", "vm:")) and desktop != "vm")
 
 
 @dataclass

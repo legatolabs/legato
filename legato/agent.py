@@ -98,7 +98,7 @@ def planner_choice(cfg: cfgmod.Config, *, model: str | None = None, provider: st
 
 
 # What legato.run says for a desktop name that is none of these (the CLI says it with --sandbox's words).
-DESKTOPS = ('"background", "screen", "docker", "docker:IMAGE", "e2b", "path/to/file.py:function" or '
+DESKTOPS = ('"background", "screen", "vm", "vm:NAME", "docker", "docker:IMAGE", "e2b", "path/to/file.py:function" or '
             '"module:function", or a desktop you opened (legato.local(...), legato.attach(...))')
 
 
@@ -106,7 +106,8 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
               api_key: str | None = None, provider: str | None = None, api_key_env: str | None = None,
               cfg: cfgmod.Config | None = None, preset: str | None = None, **options: Any) -> Harness:
     """A Harness for `env` with the saved model (or the one given). On a Mac's whole screen: the Mac app's setup
-    (one plan per turn, a shell and checked AppleScript beside the screen, 4 screenshots kept, the ending fix). In
+    (one plan per turn, a shell and checked AppleScript beside the screen, 4 screenshots kept, the ending fix); in a
+    macOS guest (legato.vm) the same, with the shell and AppleScript running in the guest. In
     one app's window in the background: one action at a time, with no shell, so nothing it runs takes the screen
     from you (4 screenshots kept, the ending fix). Elsewhere: Harness's defaults. For the saved model, what setup's
     check found it needs: its coordinates, and JSON actions when it takes no tool calls. `options` go to Harness and
@@ -133,11 +134,13 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
         api_key, source = choice.key, choice.key_source
     setup: dict[str, Any] = {}
     kind = desktop_kind(env)
-    if kind == "mac-screen":
+    if kind in ("mac-screen", "mac-vm"):
         from legato import app_engine
         ask = getattr(env, "confirm", None) or (lambda question: True)
+        there = {"run": env.shell} if kind == "mac-vm" else {}          # in a guest, commands run in the guest
         setup = dict(plan=True, system=app_engine._app_plan_system(), end_fix=True, image_max=4,
-                     tools=[app_engine.shell_tool(ask), app_engine.applescript_tool(ask)])
+                     tools=[app_engine.shell_tool(ask, **there),
+                            app_engine.applescript_tool(ask, target=env if kind == "mac-vm" else None)])
     elif kind == "mac-background":
         # the loop background mode is tested with (tests/test_background_live.py), with the Mac's ending fix and 4
         # screenshots; plans in the background are unmeasured (two small runs on 24 Nov were inconclusive)
@@ -156,9 +159,12 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
 
 
 def desktop_kind(env: Env | None) -> str:
-    """"mac-background", "mac-screen" (this Mac's own screen), or "other" (a sandbox, Linux, Windows)."""
+    """"mac-background", "mac-screen" (this Mac's own screen), "mac-vm" (a macOS guest's screen, legato.vm), or
+    "other" (a sandbox, Linux, Windows)."""
     if env is None:
         return "other"
+    if type(env).__name__ == "GuestEnv" and type(env).__module__ == "legato.vm":
+        return "mac-vm"
     from legato.local import LocalEnv
     if not isinstance(env, LocalEnv):
         return "other"
@@ -173,8 +179,8 @@ def desktop_kind(env: Env | None) -> str:
 def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None = None, width: int = 1280,
                  height: int = 800, confirm: Any = "auto", cfg: cfgmod.Config | None = None,
                  timeout_s: float | None = None) -> tuple[Env, Callable[[], None], str]:
-    """(env, close, what) for a desktop by name ("background", "screen", "docker", "e2b", or a --sandbox spec such as
-    my_desktop.py:desktop). With none given: the saved one, else background on a Mac and the screen elsewhere. In the
+    """(env, close, what) for a desktop by name ("background", "screen", "vm" or "vm:NAME" for a macOS guest,
+    "docker", "e2b", or a --sandbox spec such as my_desktop.py:desktop). With none given: the saved one, else background on a Mac and the screen elsewhere. In the
     background, the app is `app`, else the saved one, else the one the task names, else Safari, and the desktop is a
     window of its own (a new browser window or document; `close` closes a browser window it opened). timeout_s bounds
     the
@@ -198,6 +204,11 @@ def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None 
         wait = {"wait": "cells"} if sys.platform == "darwin" else {}
         env = local(confirm=confirm, **wait)
         return env, getattr(env, "close", lambda: None), "this screen"
+    if desktop == "vm" or desktop.startswith("vm:"):
+        from legato import vm
+        # a risky action in the guest is asked about here; None (--yes, confirm=None) runs them all
+        env = vm.desktop(vm.spec_name(desktop), confirm=safety.default_confirm() if confirm == "auto" else confirm)
+        return env, env.close, env.describe()
     from legato import providers
     make = providers.e2b if desktop == "e2b" else providers.load(desktop)
     handle, env = providers.start(make, width, height, timeout_s)

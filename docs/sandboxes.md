@@ -187,7 +187,7 @@ custom sandbox explicitly. A pure Wayland session has no X11 display to attach t
 
 ## A persistent macOS VM (experimental)
 
-Use `legato mcp --mac-vm legato-guest` with the SSH alias of a running local Apple silicon macOS guest.
-The guest handles foreground input across its apps while the host's keyboard and pointer remain available.
-Run one server per guest to give two agents a Mac each. The guest needs Legato installed and its own graphical
-login. See the [VM setup and isolation tests](guides/mac-vm.md).
+`legato vm create` makes a macOS guest on an Apple silicon Mac (it needs [Tart](https://tart.run/quick-start)), and
+`legato run "..." --vm` or `legato mcp --mac-vm legato-1` works in it: a whole Mac desktop with its own pointer and
+keyboard, while yours stay yours. Two guests give two agents a Mac each. A guest you set up yourself works by its
+SSH alias. See [macOS VMs](guides/mac-vm.md) for what create does, where your key stays, and the isolation tests.

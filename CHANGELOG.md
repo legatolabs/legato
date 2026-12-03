@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`legato vm create` makes a macOS guest for agents, and `legato run --vm` works in it** (experimental; Apple
+  silicon, with Tart). The agent gets a whole Mac desktop with its own pointer and keyboard, so several tasks can run
+  while you keep using your screen: `--vm` alone takes a guest no other agent is using, and a stopped one is started.
+  The agent, the model's key and the model calls stay on the host; actions, shell commands and screenshots cross to
+  the guest over SSH, and a risky action there is asked about in your terminal. `legato mcp --mac-vm NAME` takes a
+  guest made this way as well as an SSH alias of your own, and `vm` / `vm:NAME` is a desktop name for
+  `legato setup --desktop` and `legato.run(desktop=...)`. Checked so far with unit tests against a fake Tart and
+  ssh and the real guest-side server; not yet run end to end on a Mac.
 - **`legato mcp` closes its desktops when stopped with SIGTERM or SIGHUP**, as it already did when its stdin
   closed. Before, each open Docker desktop kept running until removed by hand, and each E2B one for the rest of its
   hour. An MCP client sends SIGTERM to a server that hasn't exited after it closes stdin. Closing a terminal sends SIGHUP.

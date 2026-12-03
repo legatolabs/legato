@@ -468,6 +468,8 @@ def _desktop_step(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None]
     path = C.save(cfg)
     where = (f"in the background, in {cfg.app or 'the app each task names, else ' + C.pick_app('', cfg)}"
              if desktop == "background" else f"in your sandbox ({desktop})" if C.is_own(desktop)
+             else "in a macOS VM on this Mac (the first one free)" if desktop == "vm"
+             else f"in the macOS VM {desktop[3:]}" if desktop.startswith("vm:")
              else C.DESKTOPS.get(desktop, desktop).split(":")[0])
     say(f"\nSaved to {path}. Legato will work {where}." + ("" if asking else " `legato setup --desktop` changes it."))
     return None
