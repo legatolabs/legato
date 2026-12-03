@@ -137,19 +137,25 @@ class Requirements:
                 continue
             rid = str(raw["id"]).strip()
             r = self.items.get(rid)
+            edited = False
             if r is None:
                 r = self.items[rid] = Requirement(rid, str(raw.get("text") or "").strip())
-            elif str(raw.get("text") or "").strip():
-                r.text = str(raw["text"]).strip()
+            elif str(raw.get("text") or "").strip() and str(raw["text"]).strip() != r.text:
+                r.text, edited = str(raw["text"]).strip(), True
             if isinstance(raw.get("values"), dict):
                 for k, v in raw["values"].items():
-                    if v is None:
+                    if v is None or r.values.get(str(k)) == str(v):
                         continue
-                    if r.values.get(str(k)) != str(v) and str(k) in r.read:
+                    if str(k) in r.read:
                         r.read.remove(str(k))
-                    r.values[str(k)] = str(v)
-            if str(raw.get("evidence") or "").strip():
-                r.evidence = str(raw["evidence"]).strip()[:500]
+                    r.values[str(k)], edited = str(v), True
+            evidence = str(raw.get("evidence") or "").strip()[:500]
+            if evidence:
+                r.evidence = evidence
+            elif edited or str(raw.get("status") or "").strip().lower() in ("todo", "doing", "done"):
+                r.evidence = ""                 # what was read back no longer shows this item
+                if edited and r.status == "verified":
+                    r.status = "doing"
             read = raw.get("read")
             for k in ([read] if isinstance(read, str) else read if isinstance(read, list) else []):
                 k = str(k)

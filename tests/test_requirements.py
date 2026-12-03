@@ -31,6 +31,9 @@ def test_merge_keeps_every_item_by_id_and_drops_one_only_when_cancelled_by_a_mes
     assert "not verified without evidence" in r.merge([{"id": "R1", "status": "verified"}])[0]
     assert r.items["R1"].status == "done"
     assert r.merge([{"id": "R1", "status": "verified", "evidence": "slide 2 reads KSTL"}]) == [] and not r.open()
+    r.merge([{"id": "R1", "values": {"ticker": "KSTX"}}])             # an edit undoes the verification
+    assert (r.items["R1"].status, r.items["R1"].evidence) == ("doing", "")
+    assert "not verified without evidence" in r.merge([{"id": "R1", "status": "verified"}])[0]
 
 
 def test_pinned_value_refs_and_read_markers():
