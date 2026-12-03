@@ -63,7 +63,9 @@ def test_app_engine_shell_and_applescript_timeouts_say_the_same(monkeypatch):
         def shell(self, cmd, t):
             return f"[exit timeout after {t:g} s]" if cmd.startswith("osascript") else "[exit 0]"
     out = tools.applescript(Mac(), timeout_s=30).handler({"script": 'tell application "Finder" to get name'})
-    assert out.startswith(TIMED_OUT.format(s=30))
+    assert out.startswith("compiled, then failed when it ran") and TIMED_OUT.format(s=30) in out
+    from legato.plan import tool_failed
+    assert tool_failed(out)
 
 
 def test_the_same_command_timing_out_twice_is_refused_and_counted():
