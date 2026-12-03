@@ -498,6 +498,13 @@ final class AppController: NSObject {
             // an app the agent opened with the shell: bring it to the front (see AppFocus)
             let name = m["app"] as? String, bundle = m["bundle"] as? String, url = m["url"] as? String
             Task { @MainActor in
+                while self.model.phase == .paused && !self.model.stopping {     // no window switch while paused
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                if self.model.stopping || !self.model.active {
+                    self.engine.reply(id, ["stop": "stopped from the Legato app"])
+                    return
+                }
                 let ok = await AppFocus.bring(name: name, bundle: bundle, url: url)
                 self.engine.reply(id, ["ok": ok, "front": NSWorkspace.shared.frontmostApplication?.localizedName ?? ""])
             }
