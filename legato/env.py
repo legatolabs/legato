@@ -296,6 +296,10 @@ class Env:
         frame = self._shot()
         return _ScreenSample(frame, digest(frame))
 
+    def foreground(self) -> str | None:
+        """The app or window title in front, for RunResult.stats["per_app_s"]; None where the desktop can't tell."""
+        return None
+
     def observe(self) -> Obs:
         t = time.monotonic()
         b = self._shot()

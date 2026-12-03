@@ -205,13 +205,16 @@ SHELL_NOTE = """
 You also have the computer's shell. Take the fastest route that gets the task right: a command wherever one can do \
 the step or read what you need (files, documents, text, settings, an app's own data), the screen for what only the \
 screen reaches. Read a file with a command rather than opening it in a window.
-- {{"shell": "<command>"}}: runs in {shell} on this computer; its output and exit code are in the list you read next.{osa}
+- {{"shell": "<command>"}}: runs in {shell} on this computer; its output and exit code are in the list you read next. \
+A command that runs long is stopped; give "timeout_s" (at most 300) only for one known to be slow.{osa}
 Several of these can go in one list. Their output is shown to you before you say done: check it, and the screen, then \
 say done."""
 OSA_NOTE = """
 - {{"applescript": "<script>"}}: runs with osascript; prefer it for Calendar, Reminders, Notes, Contacts, Finder and \
 System Events."""
-SHELL_PROPS = {"shell": {"type": "string"}, "applescript": {"type": "string"}}
+SHELL_PROPS = {"shell": {"type": "string"}, "applescript": {"type": "string"},
+               "timeout_s": {"type": "number", "description": "shell: seconds before the command is stopped, for one "
+                                                              "known to be slow"}}
 NOTES_NOTE = """
 Every call may also carry `notes`: what you have worked out and must not lose (values read from a file or a screen, \
 the items still to do, what is already checked). Your notes are given back to you at every later call, in full, and \
@@ -243,7 +246,8 @@ def act_tool(progress: bool = False, shell: tuple = (), notes: bool = False) -> 
     f["parameters"] = par = dict(f["parameters"])
     if shell:
         items = par["properties"]["actions"]["items"]
-        items = {**items, "properties": {**items["properties"], **{k: SHELL_PROPS[k] for k in shell}}}
+        keys = shell + (("timeout_s",) if "shell" in shell else ())
+        items = {**items, "properties": {**items["properties"], **{k: SHELL_PROPS[k] for k in keys}}}
         par["properties"] = {**par["properties"], "actions": {**par["properties"]["actions"], "items": items}}
     if notes:
         par["properties"] = {**par["properties"], "notes": NOTES}
@@ -292,6 +296,7 @@ class Pointing:
         # the harness's bash and applescript tools, if it has them: the planner may then name commands to run
         self.shell = tuple(k for k, t in (("shell", "bash"), ("applescript", "applescript")) if t in h.tools)
         self.notes = ""                         # the planner's own notes (Planner(notes=True)), given back every call
+        self.alerts: list[str] = []             # lines for the next planner call only (legato.bounce)
 
     @property
     def ended(self) -> bool:
@@ -309,7 +314,9 @@ class Pointing:
         first = max(0, len(self.history) - 40)
         ran = "\n".join(f"{first + i + 1}. {x}" for i, x in enumerate(self.history[first:])) or "nothing yet"
         kept = f"\n\nYour notes:\n{self.notes}" if self.notes else ""
-        content = [{"type": "text", "text": f"Task: {self.task}{kept}\n\nRun so far:\n{ran}\n\n{why}"}]
+        alerts = "".join(f"\n{x}" for x in self.alerts)
+        self.alerts = []
+        content = [{"type": "text", "text": f"Task: {self.task}{kept}\n\nRun so far:\n{ran}\n\n{why}{alerts}"}]
         shown = pick_frames(self.frames)
         for n, f in shown:
             url = h._image_url(base64.b64encode(small_png(f)).decode())
@@ -428,7 +435,9 @@ class Pointing:
         h, ep = self.h, self.ep
         for k in self.shell:                    # a command: run by the harness's tool, no screen needed
             if isinstance(x.get(k), str) and x[k].strip():
-                return (ToolCall("bash", {"command": x[k]}) if k == "shell" else
+                t = x.get("timeout_s")
+                timed = {"timeout_s": float(t)} if isinstance(t, (int, float)) and not isinstance(t, bool) else {}
+                return (ToolCall("bash", {"command": x[k], **timed}) if k == "shell" else
                         ToolCall("applescript", {"script": x[k]})), None, None
         if "key" in x or "type" in x or "wait" in x:
             args = ({"action": "key", "keys": str(x["key"])} if "key" in x else
@@ -520,8 +529,10 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
     on_step(turn, actions, timing) is called after each batch, and after the planner's last call. A batch's
     timing also lists its actions in order (`timing["actions"]`: what ran, and its input, wait and screenshot
     seconds), so a wait can be traced to the action it followed."""
-    from legato.harness import RunResult, _book
+    from legato.bounce import Bounce, batch_seconds
+    from legato.harness import RunResult, _book, _count_app
     res = RunResult(task) if res is None else res
+    bounce, screens = Bounce(), []          # screens: the settled screen after each action of this batch
     t0 = time.monotonic()
     ended = False                           # the limits ended it: res.status says how
     obs = env.observe()
@@ -546,6 +557,14 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
 
     def told(timing: dict, ran: list) -> None:
         res.timings.append(timing)
+        seconds = batch_seconds(timing)
+        note = bounce.batch(ran, screens, seconds)
+        res.stats["switch_only_s"] = round(bounce.switch_only_s, 2)
+        res.stats["undo_bursts"] = bounce.undo_bursts
+        _count_app(res.stats, env, seconds)
+        if note:
+            s.alerts.append(note)
+        screens.clear()
         if limits is not None:
             limits.step(res, timing, png)
             if timing.get("screenshot"):
@@ -587,6 +606,7 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
                         png = obs.screenshot
                         res.actions.append(a.describe())
                         ran.append(a)
+                        screens.append(png)
                         s.ran(png, out)
                         continue
                     if quick:      # it only edits the focused field and a key or text follows: a short fixed pause
@@ -608,6 +628,7 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
                     timing.setdefault("actions", []).append(action_time)
                     res.actions.append(a.describe())
                     ran.append(a)
+                    screens.append(png)
                     s.ran(png)
             except Stopped as e:
                 res.stopped, res.error = True, f"stopped by the person: {e}"

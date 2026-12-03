@@ -339,6 +339,24 @@ class Usage(TypedDict):
     complete: bool
 
 
+def _no_stats() -> dict:
+    return {"switch_only_s": 0.0, "shell_timeouts": 0, "per_app_s": {}, "undo_bursts": 0}
+
+
+REPEAT_TIMEOUT = "not run: this command already timed out twice in this run; use the screen or a different command"
+
+
+def _count_app(stats: dict, env: Env, seconds: float) -> None:
+    """Add a turn's seconds to the app in front, when the desktop can tell (Env.foreground)."""
+    try:
+        app = env.foreground()
+    except Exception:  # noqa: BLE001 - telemetry only
+        app = None
+    if app:
+        per = stats.setdefault("per_app_s", {})
+        per[app] = round(per.get(app, 0.0) + seconds, 2)
+
+
 def _no_usage() -> Usage:
     return {"prompt": 0, "completion": 0, "cached": 0, "cost_usd": 0.0, "complete": True}
 
@@ -378,6 +396,9 @@ class RunResult:
     planner: dict = field(default_factory=dict)   # with a planner: its calls, by trigger, seconds, tokens, cost, notes
     trace: list = field(default_factory=list)     # each turn, in order (with a planner: each planner call too)
     status: RunStatus = "error"  # how it ended (RunStatus above); every run sets it
+    # switch_only_s: seconds of batches that only switched windows (legato.bounce); shell_timeouts; per_app_s:
+    # seconds per app in front, where the desktop can tell; undo_bursts: batches with 3 or more undo keys
+    stats: dict = field(default_factory=_no_stats)
 
     def report(self) -> str:
         tot = {k: sum(t.get(k, 0.0) for t in self.timings) for k in ("model_s", "act_s", "settle_s", "obs_s", "tool_s")}
@@ -400,7 +421,20 @@ class RunResult:
                  f"screenshots {tot['obs_s']:.1f} s ({share(tot['obs_s'])})"]
         if tot["tool_s"]:
             parts.append(f"tools {tot['tool_s']:.1f} s ({share(tot['tool_s'])})")
-        return f"{head}\n" + dot().join(parts + [f"other {other:.1f} s"])
+        return f"{head}\n" + dot().join(parts + [f"other {other:.1f} s"]) + self._stats_line()
+
+    def _stats_line(self) -> str:
+        st = self.stats or {}
+        bits = []
+        if st.get("switch_only_s"):
+            bits.append(f"{st['switch_only_s']:.1f} s switching windows without acting")
+        for k, one in (("shell_timeouts", "shell timeout"), ("undo_bursts", "undo burst")):
+            if st.get(k):
+                bits.append(f"{st[k]} {one}{'s' if st[k] != 1 else ''}")
+        apps = sorted((st.get("per_app_s") or {}).items(), key=lambda kv: -kv[1])[:5]
+        if apps:
+            bits.append("by app: " + ", ".join(f"{a[:40]} {v:.1f} s" for a, v in apps))
+        return f"\n{'; '.join(bits)}." if bits else ""
 
 
 class _Limits:
@@ -543,6 +577,8 @@ class Harness:
         self._scaled: dict[tuple, str] = {}
         # planner: a stronger model names the actions and this harness's model points (legato/point.py)
         self.planner = planner
+        self._timeouts: dict = {}                # (tool, command) -> times it timed out this run
+        self._stats: dict | None = None          # the running result's stats
         self.on_usage = None                  # called with each pointer call's usage (legato/point.py), for a cost meter
         # hedge_after_s: a call with no reply after this many seconds is sent again, and the first reply wins (the
         # provider stalls now and then: 25 calls of 12-66 s with short replies in our tests)
@@ -860,7 +896,9 @@ class Harness:
                     plan.invalid = ("shell needs a command" if shell is not None else
                                     "there is no shell step in this run: use the screen (keys, typing, clicks)")
                     break
-                plan.actions.append(ToolCall("bash", {"command": st["command"]}))
+                t = st.get("timeout_s")
+                plan.actions.append(ToolCall("bash", {"command": st["command"], **(
+                    {"timeout_s": float(t)} if isinstance(t, (int, float)) and not isinstance(t, bool) else {})}))
             elif kind in ("click_text", "wait_for"):
                 label = str(st.get("text") or "").strip()
                 if not label or not labels:
@@ -1030,11 +1068,22 @@ class Harness:
 
     # ------------------------------------------------------------ the loop
     def call_tool(self, call: ToolCall) -> str:
-        """Run one tool call. A handler that raises is reported to the model, not raised."""
+        """Run one tool call. A handler that raises is reported to the model, not raised. A command that timed out
+        twice in this run is not run again."""
+        from legato.tools import timed_out
+        cmd = call.args.get("command", call.args.get("script")) if isinstance(call.args, dict) else None
+        key = (call.name, cmd) if isinstance(cmd, str) else None
+        if key is not None and self._timeouts.get(key, 0) >= 2:
+            return REPEAT_TIMEOUT
         try:
-            return str(self.tools[call.name].handler(call.args))
+            out = str(self.tools[call.name].handler(call.args))
         except Exception as e:  # noqa: BLE001 - the model sees the error and can try something else
             return f"error: {type(e).__name__}: {str(e)[:500]}"
+        if key is not None and (timed_out(out) or out.startswith("timed out after")):
+            self._timeouts[key] = self._timeouts.get(key, 0) + 1
+            if self._stats is not None:
+                self._stats["shell_timeouts"] = self._stats.get("shell_timeouts", 0) + 1
+        return out
 
     def run(self, task: str, env: Env, max_steps: int = 40, on_step: Callable | None = None, *,
             timeout_s: float | None = None, cancel: threading.Event | None = None,
@@ -1061,6 +1110,7 @@ class Harness:
         run(), as it always has; False returns it as a result with status "error" (what legato.run and `legato run`
         do). An exception raised by on_step is always raised."""
         res, t0 = RunResult(task), time.monotonic()
+        self._timeouts, self._stats = {}, res.stats
         lim = _Limits(timeout_s, cancel, max_cost_usd, os.fspath(record_dir) if record_dir else None,
                       max_requests=max_requests)
         clients = [self.client]
@@ -1121,6 +1171,8 @@ class Harness:
         if self.plan_mode:                          # the text reader loads its model once (~10 s): during the first call
             threading.Thread(target=plans.warm_up, args=(obs.screenshot,), daemon=True).start()
         asked = -1                                  # the turn that asks for the answer a done left out (ask_answer)
+        from legato.bounce import Bounce, batch_seconds
+        bounce = Bounce()
         for turn in range(max_steps):
             if lim.hit(res):
                 if turn == asked:                   # it had called done: it ends done, without the answer
@@ -1206,6 +1258,13 @@ class Harness:
             res.timings.append(timing)
             if pngs:
                 seen = pngs[-1]
+            seconds = batch_seconds(timing)
+            switching = bounce.batch(ran, pngs, seconds)
+            res.stats["switch_only_s"] = round(bounce.switch_only_s, 2)
+            res.stats["undo_bursts"] = bounce.undo_bursts
+            _count_app(res.stats, env, seconds)
+            if switching:
+                results = list(results or []) + [switching]
             lim.step(res, timing, seen)
             entry = {"turn": turn, "say": " | ".join(plan.reply)[:600],
                      "actions": [a.describe() if a else "screenshot" for a in ran] + ([denied] if denied else []),

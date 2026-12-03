@@ -23,6 +23,7 @@ import hashlib
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -606,6 +607,30 @@ class LocalEnv(Env):
             return out.split("=", 1)[1].strip().strip('"') or None
         except (OSError, subprocess.SubprocessError, IndexError):
             return None
+
+    def foreground(self) -> str | None:
+        """The app in front (macOS) or the focused window's title (Windows, Linux X11 with xdotool); None otherwise."""
+        try:
+            if self.mac:
+                asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=2).stdout.strip()
+                out = subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True,
+                                     timeout=2).stdout
+                return out.split("=", 1)[1].strip().strip('"') or None
+            if sys.platform == "win32":
+                import ctypes
+                user32 = ctypes.windll.user32                    # type: ignore[attr-defined]
+                hwnd = user32.GetForegroundWindow()
+                buf = ctypes.create_unicode_buffer(512)
+                user32.GetWindowTextW(hwnd, buf, 512)
+                return buf.value or None
+            if os.environ.get("DISPLAY") and shutil.which("xdotool"):
+                for how in ("getactivewindow", "getwindowfocus"):
+                    r = subprocess.run(["xdotool", how, "getwindowname"], capture_output=True, text=True, timeout=2)
+                    if r.returncode == 0 and r.stdout.strip():
+                        return r.stdout.strip()
+        except (OSError, subprocess.SubprocessError, IndexError, AttributeError, ValueError):
+            pass
+        return None
 
     def _refocus(self, bundle: str | None) -> None:
         if bundle:
