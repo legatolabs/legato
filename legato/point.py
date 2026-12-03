@@ -71,6 +71,8 @@ already waited for until it stops changing, before the next action runs: do not 
 Prefer reliable keyboard shortcuts. Save files in their current format. If something was not found or did not work, \
 do it another way."""
 
+FOCUS_LINE = '- {"focus": "<window title or app name>"}: brings that window to the front, faster than the taskbar or dock.\n'
+
 ACT_TOOL = {"type": "function", "function": {
     "name": "act", "description": "The next actions to run, or the task's end.",
     "parameters": {"type": "object", "properties": {
@@ -278,8 +280,9 @@ class Pointing:
     that has to be looked for on a screen nobody has yet: that one starts the following next(). max_calls counts
     every model call, the planner's and the pointer's."""
 
-    def __init__(self, h: "Harness", task: str, png: bytes, max_calls: int = 30):
+    def __init__(self, h: "Harness", task: str, png: bytes, max_calls: int = 30, focus: bool = True):
         self.h, self.p, self.task, self.max_calls = h, h.planner, task, max_calls
+        self.focus = focus                      # focus steps can run (run_pointed); a rollout runs desktop actions only
         self.ep = h.begin(task, png)            # for the sizes: the pointer is shown the screen at the model's size
         self.history: list[str] = []            # every action run, with what came of it
         self.frames: list[tuple[int, bytes]] = []   # the last batch's screens: (the action's number in history, png)
@@ -343,6 +346,8 @@ class Pointing:
             system += SHELL_NOTE.format(shell=p.shell_name or getattr(h.tools.get("bash"), "runs", "") or "bash", osa=OSA_NOTE.format() if "applescript" in self.shell else "")
         if p.notes:
             system += NOTES_NOTE
+        if not self.focus:
+            system = system.replace(FOCUS_LINE, "")
         system += REQUIREMENTS_NOTE.format(action='{"type_value": "R1.ticker"}')
         msgs = [{"role": "system", "content": system + (PROGRESS_NOTE if h.progress_note else "")},
                 {"role": "user", "content": content}]
@@ -456,6 +461,8 @@ class Pointing:
         from legato.actions import parse as parse_action
         h, ep = self.h, self.ep
         if isinstance(x.get("focus"), str) and x["focus"].strip():     # the desktop brings the window up
+            if not self.focus:
+                return None, None, "focus is not available here; the actions after it were not run"
             return ToolCall("focus", {"window": x["focus"].strip()}), None, None
         if "type_value" in x:
             v = self.reqs.value(str(x["type_value"]))
