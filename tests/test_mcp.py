@@ -511,6 +511,8 @@ def test_open_gives_its_id_and_real_size_as_structured_content_and_the_server_it
     if out is None:                                     # mcp 1: text and image only
         return
     did = r.content[0].text.split()[1]
+    caps = out.pop("capabilities")                      # what the desktop says it can do, up front
+    assert caps["drag"] is True and caps["apps"] == "all" and set(caps) == set(legato.Capabilities().to_dict())
     assert out == {"desktop_id": did, "width": 96, "height": 72, "started": None, "start_error": None}
     bad = getattr(r3, "structuredContent", None) or getattr(r3, "structured_content", None)
     assert (r3.isError if hasattr(r3, "isError") else r3.is_error) and "not found" in bad["start_error"]

@@ -32,7 +32,7 @@ from typing import Any, Callable
 
 from legato import safety
 from legato.actions import Action
-from legato.env import DesktopError, DesktopStartError, Env, Obs
+from legato.env import Capabilities, DesktopError, DesktopStartError, Env, Obs
 from legato.settle import LOCAL_RULES, Waiter
 from legato.tools import local_shell
 
@@ -360,6 +360,14 @@ def hide_x11_terminal() -> Callable[[], None]:
         return lambda: None
 
 
+def screen_capabilities(platform: str | None = None) -> Capabilities:
+    """This computer's whole screen: everything a person at it can do, with the person's own pointer and keyboard."""
+    platform = platform or sys.platform
+    os_name = "macos" if platform == "darwin" else "windows" if platform == "win32" else "linux"
+    return Capabilities(os=os_name, shell="powershell" if os_name == "windows" else "bash",
+                        applescript=os_name == "macos", own_input=False)
+
+
 class LocalEnv(Env):
     """This computer's primary screen. `mac_cmd` sends Ctrl shortcuts as Cmd on macOS, since models learn Linux and
     Windows shortcuts (ctrl+c, ctrl+s). `confirm(description) -> bool` is asked before a risky action
@@ -371,6 +379,9 @@ class LocalEnv(Env):
 
     _check_mac_input = False
     shell = staticmethod(local_shell)
+
+    def capabilities(self) -> Capabilities:
+        return screen_capabilities()
 
     def __init__(self, mac_cmd: bool = True, fixed_wait_s: float | None = None, *, gui: Any = None, grabber: Any = None,
                  paste: Any = "auto", confirm: safety.Confirm | str | None = "auto", wait_scope: str = "screen",

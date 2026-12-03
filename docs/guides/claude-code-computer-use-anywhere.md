@@ -7,18 +7,18 @@ doesn't show up in `/mcp`, add Legato's MCP server instead. It is open source an
 
 ```bash
 pip install legatolabs
-claude mcp add legato -- legato mcp --sandbox docker
+claude mcp add legato -- legato mcp --desktop docker
 ```
 
 | you are | built-in `computer-use` | Legato |
 |---|---|---|
-| on Linux | not available in the CLI | `--sandbox docker`, or `--local` for your own X11 screen |
-| on Windows, in the CLI | not available (the Desktop app has it) | `--local` for your screen, or `--sandbox docker` with Docker Desktop |
+| on Linux | not available in the CLI | `--desktop docker`, or `--local` for your own X11 screen |
+| on Windows, in the CLI | not available (the Desktop app has it) | `--local` for your screen, or `--desktop docker` with Docker Desktop |
 | on a Team or Enterprise plan | not available | works: it is a plain MCP server |
 | using Bedrock, Vertex AI or Foundry | not available | works with any model Claude Code runs on |
 | running `claude -p` in CI or a script | not available | works: `legato setup --mcp claude` allows the tools, or pass `--allowedTools "mcp__legato__*"` |
 | running several sessions at once | one session holds a lock on your screen | each `desktop_open` starts its own container |
-| wanting the agent off your real screen | it controls your actual desktop | `--sandbox docker` gives it a separate Linux desktop |
+| wanting the agent off your real screen | it controls your actual desktop | `--desktop docker` gives it a separate Linux desktop |
 
 For local Mac MCP use, Legato can work in a background window and limit the server to named apps with `--allow-app`. The full-screen Mac app has its own controls. [Choose a desktop](../mcp.md#choose-a-desktop).
 

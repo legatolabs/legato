@@ -678,7 +678,7 @@ def test_desktop_errors_are_typed_and_still_runtime_errors(monkeypatch):
 def test_a_desktop_name_that_is_none_is_worded_for_python(monkeypatch):
     with pytest.raises(ValueError) as e:
         legato.run("t", "nonsense", model="m", base_url="http://x/v1", api_key="")
-    assert str(e.value).startswith("desktop='nonsense' is not a desktop: use \"background\", \"screen\"")
+    assert str(e.value).startswith("desktop='nonsense' is not a desktop: use \"screen\", \"app\", \"app:NAME\"")
     assert "--sandbox" not in str(e.value)
 
 

@@ -433,8 +433,9 @@ def _desktop_step(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None]
                 "https://legato.computer/docs/sandboxes")
             picked = _text("   The function, as path/to/file.py:function", desktop if C.is_own(desktop) else "")
         desktop = picked
+    named_app = None
     try:
-        desktop = C.desktop_spec(desktop)
+        desktop, named_app = C.where(desktop)
         if C.is_own(desktop):
             from legato import providers
             providers.load(desktop)                        # imports it and finds the function; does not start it
@@ -445,8 +446,8 @@ def _desktop_step(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None]
         print("legato setup: background is macOS only; use screen or docker", file=sys.stderr)
         return 2
     cfg.desktop = desktop
-    if a.app is not None:
-        cfg.app = a.app
+    if a.app is not None or named_app:
+        cfg.app = a.app if a.app is not None else named_app
     elif asking and desktop == "background":
         cfg.app = _text("   Always work in one app? Name it, or Enter to use the app each task names "
                         "(else Safari)", cfg.app)
@@ -487,10 +488,9 @@ def _main(argv) -> int:
                     help="save a key for one more provider (anthropic, openai, gemini, xai, ...), for runs that name "
                          "one of its models; the default model and desktop stay as they are. With --api-key - to "
                          "read it from stdin")
-    ap.add_argument("--desktop", "--sandbox", help="where it works: background (macOS), screen, docker, e2b, or your own sandbox as "
-                                      "path/to/file.py:function (docs/sandboxes.md)")
-    ap.add_argument("--app", help="background mode: always work in this app (default: the app the task names, else "
-                                  "Safari)")
+    ap.add_argument("--desktop", "--sandbox", metavar="WHERE", help=f"where it works: {C.WHERE} (docs/sandboxes.md)")
+    ap.add_argument("--app", help="short for --desktop app:APP: always work in this app's window in the background "
+                                  "(with --desktop app alone: the app the task names, else Safari)")
     ap.add_argument("--mcp", help=f"add Legato to these coding agents ({', '.join(CLIENTS)}, all found, or none). "
                                   "Use this option alone to register desktop tools without setting up a model.")
     ap.add_argument("--no-allow", dest="allow", action="store_false",

@@ -10,7 +10,7 @@ agent a desktop with screenshots and, on supported desktops, an accessible windo
 | where | your machine (headed by default, `--headless` optional) | a Mac background window, your own screen, a Docker container, a Linux sandbox, or E2B |
 | the model sees | an accessibility snapshot by default; a screenshot when it asks; coordinate tools with `--caps=vision` | a settled screenshot by default, or accessible text on supported desktops |
 | finds things by | element references from the snapshot | screen coordinates, including optional control centers for a Mac background window |
-| install | `claude mcp add playwright npx @playwright/mcp@latest` | `claude mcp add legato -- legato mcp --sandbox docker` |
+| install | `claude mcp add playwright npx @playwright/mcp@latest` | `claude mcp add legato -- legato mcp --desktop docker` |
 | license | Apache-2.0 | Apache-2.0 |
 
 ## Use Playwright MCP when
@@ -27,7 +27,7 @@ agent a desktop with screenshots and, on supported desktops, an accessible windo
 - **It is not a web page.** An Electron, Tauri, Qt or GTK app, or anything else outside a browser
   ([guide](../guides/desktop-apps.md)).
 - **The flow leaves the page.** A system file picker or print dialog, a browser extension, or a second app.
-- **You want it off your machine.** `--sandbox docker` is a throwaway Linux desktop that needs only Docker, and your
+- **You want it off your machine.** `--desktop docker` is a throwaway Linux desktop that needs only Docker, and your
   dev server is reachable from it at `host.docker.internal` ([guide](../guides/coding-agent-computer.md)). Playwright
   MCP's `--isolated` keeps the browser profile in memory, but the browser still runs on your machine.
 - **A cheaper or local model should do the clicking.** `desktop_run_task` hands a task to any OpenAI-compatible

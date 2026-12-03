@@ -2,9 +2,20 @@
 
 ## Unreleased
 
-- **`legato vm create` makes a macOS guest for agents, and `legato run --vm` works in it** (experimental; Apple
-  silicon, with Tart). The agent gets a whole Mac desktop with its own pointer and keyboard, so several tasks can run
-  while you keep using your screen: `--vm` alone takes a guest no other agent is using, and a stopped one is started.
+- **A desktop has one name, and every command takes it as `--desktop`:** `screen`, `app:NAME` (one app's window in
+  the background on a Mac), `vm` or `vm:NAME`, `docker`, `e2b`, or your own function. `legato run`, `legato mcp`,
+  `legato setup`, `legato init` and `legato.run(desktop=...)` read the same names; `--app`, `--screen`,
+  `--background`, `--local`, `--mac-vm` and `--sandbox` still work as short forms.
+- **A desktop says what it can do.** `env.capabilities()` returns a `legato.Capabilities` (system, shell,
+  AppleScript, one app or all, drags, copy and paste, saving, whether your pointer and keyboard stay yours). The
+  agent's setup is chosen from it, not from the desktop's class, so a desktop of your own that declares a Mac with a
+  shell gets the Mac setup; `legato.attach(..., capabilities=...)` declares one. The MCP server's `desktop_open`
+  returns it and says in its first reply what the desktop cannot do. The table is in docs/sandboxes.md. No default
+  changed: each built-in desktop gets the setup it had.
+- **`legato vm create` makes a macOS guest for agents, and `legato run --desktop vm` works in it** (experimental;
+  Apple silicon, with Tart). The agent gets a whole Mac desktop with its own pointer and keyboard, so several tasks
+  can run while you keep using your screen: `vm` alone takes a guest no other agent is using, and a stopped one is
+  started.
   The agent, the model's key and the model calls stay on the host; actions, shell commands and screenshots cross to
   the guest over SSH, and a risky action there is asked about in your terminal. `legato mcp --mac-vm NAME` takes a
   guest made this way as well as an SSH alias of your own, and `vm` / `vm:NAME` is a desktop name for

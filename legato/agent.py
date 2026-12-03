@@ -98,7 +98,7 @@ def planner_choice(cfg: cfgmod.Config, *, model: str | None = None, provider: st
 
 
 # What legato.run says for a desktop name that is none of these (the CLI says it with --sandbox's words).
-DESKTOPS = ('"background", "screen", "vm", "vm:NAME", "docker", "docker:IMAGE", "e2b", "path/to/file.py:function" or '
+DESKTOPS = ('"screen", "app", "app:NAME", "vm", "vm:NAME", "docker", "docker:IMAGE", "e2b", "path/to/file.py:function" or '
             '"module:function", or a desktop you opened (legato.local(...), legato.attach(...))')
 
 
@@ -159,28 +159,27 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
 
 
 def desktop_kind(env: Env | None) -> str:
-    """"mac-background", "mac-screen" (this Mac's own screen), "mac-vm" (a macOS guest's screen, legato.vm), or
-    "other" (a sandbox, Linux, Windows)."""
+    """Which measured setup a desktop gets, from what it says it can do (`env.capabilities()`): "mac-background"
+    (macOS, one app's window), "mac-screen" (macOS, every app, the person's own pointer and keyboard), "mac-vm"
+    (macOS, every app, a pointer and keyboard of its own: a guest, legato.vm), or "other" (Linux, Windows, a
+    sandbox, a desktop that declares nothing)."""
     if env is None:
         return "other"
-    if type(env).__name__ == "GuestEnv" and type(env).__module__ == "legato.vm":
-        return "mac-vm"
-    from legato.local import LocalEnv
-    if not isinstance(env, LocalEnv):
-        return "other"
-    from legato.background import BackgroundEnv
-    if isinstance(env, BackgroundEnv):
+    declared = getattr(env, "capabilities", None)
+    caps = declared() if callable(declared) else None
+    if caps is None or caps.os != "macos" or not caps.applescript:
+        return "other"                       # the Mac setups need a shell and AppleScript beside the screen
+    if caps.apps == "one":
         return "mac-background"
-    if sys.platform == "darwin":
-        return "mac-screen"
-    return "other"
+    return "mac-vm" if caps.own_input else "mac-screen"
 
 
 def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None = None, width: int = 1280,
                  height: int = 800, confirm: Any = "auto", cfg: cfgmod.Config | None = None,
                  timeout_s: float | None = None) -> tuple[Env, Callable[[], None], str]:
-    """(env, close, what) for a desktop by name ("background", "screen", "vm" or "vm:NAME" for a macOS guest,
-    "docker", "e2b", or a --sandbox spec such as my_desktop.py:desktop). With none given: the saved one, else background on a Mac and the screen elsewhere. In the
+    """(env, close, what) for a desktop by name (legato.config.WHERE: "screen", "app" or "app:NAME" for one app's
+    window in the background, "vm" or "vm:NAME" for a macOS guest, "docker", "e2b", or your own function such as
+    my_desktop.py:desktop; "background" is the same as "app"). With none given: the saved one, else background on a Mac and the screen elsewhere. In the
     background, the app is `app`, else the saved one, else the one the task names, else Safari, and the desktop is a
     window of its own (a new browser window or document; `close` closes a browser window it opened). timeout_s bounds
     the
@@ -188,6 +187,9 @@ def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None 
     request; your own --sandbox function is not. Raises DesktopStartError when the desktop can't start, and
     legato.providers.SpecError (a ValueError) for a name that is no desktop."""
     cfg = cfg or cfgmod.load()
+    if desktop and (desktop == "app" or desktop.startswith("app:")):     # one app's window: background mode, in it
+        desktop, named = cfgmod.where(desktop)
+        app = app or named
     desktop = cfgmod.ALIASES.get(desktop or "", desktop) or cfg.desktop or cfgmod.default_desktop()
     if desktop == "background":
         if sys.platform != "darwin":
@@ -221,7 +223,8 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
         max_cost_usd: float | None = None, max_requests: int | None = None, record_dir: str | os.PathLike | None = None,
         **options: Any) -> RunResult:
     """Run one task with your saved model on your saved desktop (`legato setup`), or the ones given. `desktop` is a
-    name ("background", "screen", "docker", "e2b"), a --sandbox spec, or an Env you opened yourself. The result has
+    name ("screen", "app:Safari", "vm", "docker", "e2b": legato.config.WHERE), your own function as
+    path/to/file.py:function, or an Env you opened yourself. The result has
     status (how it ended: done, failed, max_steps, timeout, cancelled, stopped or error), done, answer (what the
     model said at the end), error, usage and report() (where the time went). The task is sent with a note asking
     for the answer in done's text; when its words ask for information and the model calls done without one, it gets

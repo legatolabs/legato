@@ -18,7 +18,7 @@ your app installed and your project mounted, and gives your coding agent the scr
 2. **The MCP server on that image, with your project mounted.**
 
    ```bash
-   claude mcp add legato -e LEGATO_DOCKER_ARGS="-v $PWD:/home/user/project" -- legato mcp --sandbox docker:my-app-desktop
+   claude mcp add legato -e LEGATO_DOCKER_ARGS="-v $PWD:/home/user/project" -- legato mcp --desktop docker:my-app-desktop
    ```
 
 3. **Ask.** "Open a terminal on the Legato desktop, start ~/project/dist/my-app, and check that the settings window

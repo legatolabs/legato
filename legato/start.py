@@ -141,13 +141,14 @@ def init_main(argv=None) -> int:
 
 
 def _init(argv) -> int:
+    from legato import config
     ap = argparse.ArgumentParser(prog="legato init", description="Pick a model and a desktop; write agent.py.")
     ap.add_argument("--provider", choices=list(PROVIDERS))
     ap.add_argument("--model")
     ap.add_argument("--base-url")
     ap.add_argument("--api-key-env", help="the environment variable holding the model key ('' for none)")
-    ap.add_argument("--desktop", "--sandbox", help="screen (local), background, docker[:IMAGE], e2b, or a sandbox adapter")
-    ap.add_argument("--app", help="with --desktop background: the app to work in (default: the app the task names, else Safari)")
+    ap.add_argument("--desktop", "--sandbox", metavar="WHERE", help=f"where it works: {config.WHERE}")
+    ap.add_argument("--app", help="short for --desktop app:APP (default: the app the task names, else Safari)")
     ap.add_argument("--out", default="agent.py")
     ap.add_argument("--force", action="store_true", help="overwrite --out if it exists")
     ap.add_argument("--yes", action="store_true", help="ask nothing: use the flags and the defaults")
@@ -161,7 +162,6 @@ def _init(argv) -> int:
         print(f"legato: {out} exists; pass --force to overwrite it, or --out another.py", file=sys.stderr)
         return 2
 
-    from legato import config
     saved = config.load(use_env=False)
     if not saved.ready and config.load().default_from:     # no setup yet: the default a key in the environment picks,
         saved = config.load()                              # which is what `legato run` is already using
@@ -196,7 +196,7 @@ def _init(argv) -> int:
     if asking and not chosen:
         chosen = _ask("Which desktop?", choices, "background" if mac else "local", lambda d: DESKTOPS[d])
     try:
-        desktop = config.desktop_spec(chosen or config.default_desktop())
+        desktop, named_app = config.where(chosen or config.default_desktop())
     except ValueError as e:
         print(f"legato init: {e}", file=sys.stderr)
         return 2
@@ -208,8 +208,8 @@ def _init(argv) -> int:
     if desktop == "background":
         from legato.config import BROWSERS_TESTED
         browser = default_browser()
-        app = a.app or saved.app or (browser if browser in BROWSERS_TESTED else "Safari")
-        if asking and not a.app and not (kept and saved.app):
+        app = a.app or named_app or saved.app or (browser if browser in BROWSERS_TESTED else "Safari")
+        if asking and not (a.app or named_app) and not (kept and saved.app):
             app = _text("Which app should it work in? (any app, by name)", app)
         from legato.background import other_browser
         if other_browser(app):

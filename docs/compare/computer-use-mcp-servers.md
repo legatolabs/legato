@@ -21,7 +21,7 @@ the desktop runs and how they see the screen. Checked against each project's own
 
 ## Which to use
 
-- **Keep the agent off your own screen, with nothing to set up but Docker:** Legato (`legato mcp --sandbox docker`).
+- **Keep the agent off your own screen, with nothing to set up but Docker:** Legato (`legato mcp --desktop docker`).
   For VMs or your own cloud account, also look at Cua's `cua mcp`.
 - **Test the app you are building:** Legato's container reaches your dev server at `host.docker.internal`
   ([guide](../guides/coding-agent-computer.md)).

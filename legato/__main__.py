@@ -2,8 +2,8 @@
 
   legato setup                    choose your model and where it works; adds Legato to your coding agents
   legato run "task"               do one task with that model and desktop, and print where the time went
-      [--app NAME | --screen | --vm [NAME] | --sandbox docker|e2b|path/to/file.py:function]   where (default: the
-                                  saved one; on a Mac, one app's window in the background, so you keep using the Mac)
+      [--desktop screen|app:NAME|vm|docker|e2b|path/to/file.py:function]   where (default: the saved one; on a
+                                  Mac, one app's window in the background, so you keep using the Mac)
       [--model M --base-url URL --api-key-env VAR]   another model for this run
       [--max-steps 40] [--max-requests N] [--timeout S] [--json] [--yes]
   legato mcp                      an MCP server: a computer for Claude Code, Codex, Cursor (see docs/mcp.md)
@@ -104,15 +104,10 @@ def run_main(argv) -> int:
                                  "(legato setup chooses both).")
     ap.add_argument("task")
     where = ap.add_mutually_exclusive_group()
-    where.add_argument("--app", "--background", dest="app", metavar="APP",
-                       help="macOS: work in this app's window in the background (e.g. Safari, Notes), so you keep "
-                            "using the Mac")
-    where.add_argument("--screen", action="store_true", help="use this whole screen (moves your real mouse)")
-    where.add_argument("--vm", nargs="?", const="", metavar="NAME",
-                       help="macOS: work in a macOS guest on this Mac (legato vm create), a whole desktop of its own; "
-                            "with no NAME, the first one no other agent is using")
-    where.add_argument("--sandbox", "--desktop", help="docker (a desktop container), e2b (a cloud desktop), local (= --screen), or "
-                                         "your own: path/to/file.py:function or module:function (docs/sandboxes.md)")
+    where.add_argument("--desktop", "--sandbox", dest="sandbox", metavar="WHERE",
+                       help=f"where it works: {config.WHERE} (docs/sandboxes.md)")
+    where.add_argument("--app", "--background", dest="app", metavar="APP", help="short for --desktop app:APP")
+    where.add_argument("--screen", action="store_true", help="short for --desktop screen (moves your real mouse)")
     ap.add_argument("--model", help="default: the one legato setup saved. Its name says where it runs: claude-... on "
                                      "Anthropic's API, gpt-... on OpenAI's, vendor/model on OpenRouter, each with "
                                      "that provider's key (legato setup --add-key PROVIDER, or its usual variable)")
@@ -152,8 +147,11 @@ def run_main(argv) -> int:
     if choice.missing():
         return fail(choice.missing())
     desktop = "background" if a.app else "screen" if a.screen else a.sandbox
-    if a.vm is not None:
-        desktop = f"vm:{a.vm}" if a.vm else "vm"
+    if desktop and (desktop == "app" or desktop.startswith("app:")):
+        try:
+            desktop, a.app = config.where(desktop)
+        except ValueError as e:
+            return fail(str(e))
     if (desktop or cfg.desktop) == "e2b":
         try:
             import e2b_desktop  # noqa: F401
@@ -161,8 +159,8 @@ def run_main(argv) -> int:
             return fail('E2B Desktop is not installed. Run: pip install "legatolabs[e2b]"')
         if not os.environ.get("E2B_API_KEY"):
             return fail("E2B_API_KEY is not set. Get a key at https://e2b.dev and export it, or use --screen.")
-    label = (f"--sandbox {a.sandbox}" if a.sandbox else f"{a.app}'s window" if a.app else "this screen" if a.screen
-             else "the VM" if a.vm is not None else "the desktop")
+    label = (f"{a.app}'s window" if a.app else "an app's window" if desktop == "background"
+             else f"--desktop {a.sandbox}" if a.sandbox else "this screen" if a.screen else "the desktop")
     from legato.agent import agent_for, open_desktop
     import time
     from legato.harness import RunResult, _Limits

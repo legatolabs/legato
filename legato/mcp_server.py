@@ -174,6 +174,7 @@ class OpenOutput(TypedDict):
     height: int
     started: str | None       # the url or app that was started first, if one was asked for and it started
     start_error: str | None   # why the url or app did not start; the desktop is open all the same
+    capabilities: NotRequired[dict]        # what this desktop can do (legato.Capabilities): os, shell, drag, ...
     warnings: NotRequired[list[str]]       # runtime conditions that affect subsequent input
 
 
@@ -217,6 +218,12 @@ def open_result(text: str, img: Any, out: dict, env: Env) -> Any:
     app that did not start marks it as an error (isError), with the desktop's id still there. With mcp 1, the text
     and the screen only."""
     from legato.local import LocalEnv
+    declared = getattr(env, "capabilities", None)
+    if callable(declared):                         # said once, up front: what this desktop is and cannot do
+        caps = declared()
+        out["capabilities"] = caps.to_dict()
+        if caps.cannot():
+            text += f"\nThis desktop cannot: {', '.join(caps.cannot())}."
     warnings = env.permission_warnings() if isinstance(env, LocalEnv) else []
     if warnings:
         out["warnings"] = warnings
@@ -283,12 +290,13 @@ def to_image(png: bytes, image_format: str = "jpeg", quality: int = 85, *, deskt
 def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory, about: str = "",
                  record: str | None = None, image_format: str = "jpeg",
                  background: Callable[[str], Env] | None = None, allowed_apps: tuple[str, ...] | None = None,
-                 max_requests_per_task: int | None = None) -> _Server:
+                 max_requests_per_task: int | None = None, background_app: str | None = None) -> _Server:
     """The MCP server. `factory(resolution)` returns (sandbox, env); the default starts an E2B desktop. `about` tells
     the agent what kind of desktop it gets. With `record`, every screenshot the agent gets is saved under
     record/<desktop_id>/, with a log.jsonl of the actions. `image_format`: "jpeg" (default) or "png" for the
     screenshots the agent gets; recordings stay PNG. With `background(app) -> Env`, desktop_open works in one app's
-    window in the background (macOS, `legato.background`). allowed_apps accepts app names or bundle IDs.
+    window in the background (macOS, `legato.background`), in background_app when desktop_open names none.
+    allowed_apps accepts app names or bundle IDs.
     The first becomes the default and desktop_shell is unavailable. max_requests_per_task sets the server owner's
     ceiling on model HTTP attempts for each desktop_run_task invocation."""
     if max_requests_per_task is not None and (type(max_requests_per_task) is not int or max_requests_per_task < 0):
@@ -452,7 +460,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 raise ToolError("Expected a URL, received an option")
         elif not app:
             from legato import config
-            app = config.pick_app("")                       # the saved app, else the browser
+            app = background_app or config.pick_app("")     # the app the server was started for, the saved one, else the browser
         try:
             env = background(app)                           # a window of its own: the person's stay as they are
             with ExitStack() as opening:
@@ -899,19 +907,17 @@ def main(argv=None) -> int:
     from legato import config, providers
     ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
     where = ap.add_mutually_exclusive_group()
-    where.add_argument("--sandbox", "--desktop", default=None,
-                    help="docker (a desktop container), e2b (a cloud desktop), local (this screen), or your own: "
-                         "path/to/file.py:function or module:function returning a legato Env (docs/sandboxes.md). "
-                         "Default: the desktop legato setup saved; with none saved, the background on a Mac and this "
-                         "screen elsewhere")
-    where.add_argument("--local", "--screen", action="store_true", help="the same as --sandbox local (moves your real mouse)")
-    where.add_argument("--mac-vm", metavar="NAME", help="control a persistent Apple silicon macOS VM: one `legato vm "
-                       "create` made (started if it is stopped), or the SSH alias of your own (experimental); "
-                       "--record writes inside the guest")
+    where.add_argument("--desktop", "--sandbox", dest="sandbox", default=None, metavar="WHERE",
+                    help=f"where the desktops are: {config.WHERE} (docs/sandboxes.md). Default: the desktop legato "
+                         "setup saved; with none saved, the background on a Mac and this screen elsewhere")
+    where.add_argument("--local", "--screen", action="store_true", help="short for --desktop screen (moves your real mouse)")
+    where.add_argument("--mac-vm", metavar="NAME", help="short for --desktop vm:NAME: a persistent Apple silicon "
+                       "macOS VM, one `legato vm create` made (started if it is stopped) or the SSH alias of your "
+                       "own (experimental); --record writes inside the guest")
     add_screen_options(ap)
     where.add_argument("--background", action="store_true",
-                    help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
-                         "the screen, so you can keep using the Mac (docs/sandboxes.md)")
+                    help="short for --desktop app: work in one app's window (desktop_open's app) without moving your "
+                         "mouse or taking the screen, so you can keep using the Mac (docs/sandboxes.md)")
     ap.add_argument("--allow-app", metavar="APP", action="append",
                     help="macOS background mode: allow an installed app by name or bundle identifier and disable "
                          "desktop_shell. Repeat for more apps; the first is the default for new desktops.")
@@ -936,7 +942,8 @@ def main(argv=None) -> int:
         return 0
     desktop = "background" if a.background else "screen" if a.local else a.sandbox
     try:
-        selected = config.desktop_spec(desktop or config.load().desktop or config.default_desktop())
+        # app:NAME is the background, with NAME the app a desktop opened without one works in
+        selected, background_app = config.where(desktop or config.load().desktop or config.default_desktop())
     except ValueError as e:
         ap.error(str(e))
     a.background = selected == "background"
@@ -974,7 +981,8 @@ def main(argv=None) -> int:
     try:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
-                              allowed_apps=tuple(a.allow_app) if a.allow_app else None)
+                              allowed_apps=tuple(a.allow_app) if a.allow_app else None,
+                              background_app=background_app)
     except ValueError as e:
         ap.error(str(e))
     _exit_on_hangup(getattr(server, "close_left", lambda: None))

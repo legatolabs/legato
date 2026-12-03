@@ -45,9 +45,9 @@ To save a Docker desktop for Claude Code, start Docker and run `legato setup --y
 
 ```bash
 claude mcp add legato -s user -- legato mcp                          # saved desktop
-claude mcp add legato -s user -- legato mcp --sandbox docker         # separate Linux desktop
+claude mcp add legato -s user -- legato mcp --desktop docker         # separate Linux desktop
 claude mcp add legato -s user -- legato mcp --local                  # whole screen
-claude mcp add legato -s user -- legato mcp --sandbox my_desktop.py:desktop
+claude mcp add legato -s user -- legato mcp --desktop my_desktop.py:desktop
 ```
 
 **No prompt per action.** `legato setup --mcp claude` and `--mcp codex` also let the client call Legato's tools

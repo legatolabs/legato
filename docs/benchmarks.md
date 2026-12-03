@@ -139,7 +139,7 @@ benchmark.
 
 ## A coding agent on a desktop container (single check)
 
-Claude Code with `legato mcp --sandbox docker` checked a signup form served from the host: it opened Firefox from the
+Claude Code with `legato mcp --desktop docker` checked a signup form served from the host: it opened Firefox from the
 desktop's terminal, tried an invalid and a valid email, and reported both messages correctly. The MCP server's
 `--record` log has every action and its wait.
 

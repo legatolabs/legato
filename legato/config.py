@@ -100,6 +100,26 @@ ALIASES = {"local": "screen", "bg": "background"}
 OWN = "your own sandbox or VM: a Python function that starts it and returns a desktop"
 
 
+# How a desktop is named, in every command and in Python (`--desktop`, `desktop=`).
+WHERE = ("screen (this whole screen), app or app:NAME (macOS: one app's window in the background, while you keep "
+         "working), vm or vm:NAME (macOS: a guest of its own, see `legato vm`), docker or docker:IMAGE (a desktop "
+         "container), e2b (a cloud desktop), or your own as path/to/file.py:function or module:function")
+
+
+def where(value: str) -> tuple[str, str | None]:
+    """(desktop, app) for a desktop as it is named everywhere: desktop_spec's names, and `app` or `app:NAME` for one
+    app's window in the background (`app` alone: the saved app, else the one the task names). ValueError otherwise."""
+    value = value.strip()
+    if value == "app":
+        return "background", None
+    if value.startswith("app:"):
+        name = value[4:].strip()
+        if not name:
+            raise ValueError("app: needs an app's name, as in app:Safari")
+        return "background", name
+    return desktop_spec(value), None
+
+
 def desktop_spec(value: str) -> str:
     """A desktop as setup saves it: a name from DESKTOPS (or an alias), docker:IMAGE, module:function, or
     path/to/file.py:function with the path made absolute, so it works from any directory. ValueError otherwise."""

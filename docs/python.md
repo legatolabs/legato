@@ -13,9 +13,10 @@ the task is done, 2 when it could not run (a setup, model or desktop error) and 
 
 | flag | what it does |
 |---|---|
-| `--app NAME` | macOS: work in that app's window in the background (`--app Notes`, `--app Safari`) |
-| `--screen` | use this whole screen; it moves your real mouse (macOS, Windows, Linux) |
-| `--sandbox docker` | a fresh Linux desktop container (needs Docker); also `e2b`, or your own `file.py:function` ([desktops](sandboxes.md)) |
+| `--desktop WHERE` | where it works, by its one name: `screen`, `app:Notes`, `vm`, `docker`, `e2b` or your own `file.py:function` ([desktops](sandboxes.md#one-name-everywhere)) |
+| `--app NAME` | short for `--desktop app:NAME`: that app's window in the background on a Mac |
+| `--screen` | short for `--desktop screen`: this whole screen; it moves your real mouse |
+| `--desktop docker` | a fresh Linux desktop container (needs Docker); also `e2b`, or your own `file.py:function` ([desktops](sandboxes.md)) |
 | `--model M --base-url URL --api-key-env VAR` | another model for this run |
 | `--max-requests N` | send at most N model HTTP requests during this run, including retries |
 | `--max-steps N` | model turns before it gives up (default 40) |
@@ -68,7 +69,7 @@ For example, after an export, open the saved file and check the requested values
 - **`timeout_s`** is a deadline for the whole call, opening the desktop included: an app's launch, a docker desktop
   (image pull included) and E2B's create request stop at the time left, and so does each model call. It is checked
   between steps, so a run ends a little after it: the action in progress and the wait for the screen after it
-  finish first. Your own `--sandbox` function and the first screenshot can't be cut short. An app Legato just opened
+  finish first. Your own `--desktop` function and the first screenshot can't be cut short. An app Legato just opened
   gets the rest of its launch time for its first window, so a cold start isn't an error. **`cancel`** is a
   `threading.Event`: set it from another thread and the run ends before its next model call. Both return what was
   done so far, usage included. A Python run with an already-set cancellation event or exhausted time or cost budget

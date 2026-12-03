@@ -40,7 +40,7 @@ from typing import Any
 
 from legato import safety
 from legato.actions import Action
-from legato.env import DesktopError, DesktopStartError, Env
+from legato.env import Capabilities, DesktopError, DesktopStartError, Env
 from legato.local import LocalEnv
 from legato.settle import LOCAL_RULES, Waiter, _ScreenSample
 
@@ -615,6 +615,12 @@ class MacApp:
         return self.attr(el, "AXVerticalScrollBar" if vertical else "AXHorizontalScrollBar")
 
 
+# One app's window, in the back: clicks go through Accessibility and keys to the app's process, so what needs the
+# front (drags, the clipboard, the Save, Export and Print menu items, other apps) is not possible there.
+BACKGROUND = Capabilities(os="macos", shell="bash", applescript=True, read=True, apps="one", drag=False,
+                          clipboard=False, save=False)
+
+
 class BackgroundEnv(LocalEnv):
     """A window of one app on this Mac, driven without taking the screen (see the module docstring).
 
@@ -625,6 +631,9 @@ class BackgroundEnv(LocalEnv):
     `legato.local`: risky keys and typed commands wait for the person's yes. The person's own stop signals (the mouse
     in a corner, Escape held) don't apply here, since the mouse and keyboard stay theirs: stop the run from the program
     running it."""
+
+    def capabilities(self) -> Capabilities:
+        return BACKGROUND
 
     def __init__(self, app: str, mac_cmd: bool = True, fixed_wait_s: float | None = None, *,
                  confirm: safety.Confirm | str | None = "auto", mac: Any = None, launch_s: float = 30.0,

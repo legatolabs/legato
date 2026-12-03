@@ -10,8 +10,8 @@ On an Apple silicon Mac with [Tart](https://tart.run/quick-start) installed:
 
 ```sh
 legato vm create                                        # once: a guest named legato-1, left running with no window
-legato run "Make a folder Reports on the Desktop" --vm  # your saved model works in a guest that is free
-legato mcp --mac-vm legato-1                            # or hand that desktop to a coding agent
+legato run "Make a folder Reports on the Desktop" --desktop vm   # your saved model, in a guest that is free
+legato mcp --desktop vm:legato-1                        # or hand that desktop to a coding agent
 ```
 
 `legato vm create` clones Cirrus Labs' macOS image (Tart downloads it the first time: tens of GB), boots it, gives it
@@ -19,10 +19,10 @@ an SSH key of its own, installs this version of Legato in it and checks that its
 A second `legato vm create` makes `legato-2`; macOS runs at most two macOS guests at once.
 
 - **Where things run:** the agent, your model's key and every model call stay on your Mac. Actions, shell commands
-  and screenshots cross to the guest over SSH, on the host-only network Tart gives it. `legato run --vm` uses the
+  and screenshots cross to the guest over SSH, on the host-only network Tart gives it. `legato run --desktop vm` uses the
   same setup as a Mac's own screen (one plan per turn, a shell and checked AppleScript), with the shell and
   AppleScript running in the guest.
-- **Which guest:** `--vm NAME` picks one, and `--vm` alone takes the first that no other agent is using. A guest
+- **Which guest:** `--desktop vm:NAME` picks one, and `--desktop vm` takes the first that no other agent is using. A guest
   holds one agent at a time. `legato setup --desktop vm` makes it the default; in Python,
   `legato.run(task, desktop="vm")` or `legato.vm.desktop("legato-1")`.
 - **A stopped guest is started** when a run needs it, and stays running afterwards with its apps open.
@@ -42,8 +42,8 @@ A second `legato vm create` makes `legato-2`; macOS runs at most two macOS guest
   says whether its screen can be driven; `legato vm ssh NAME` opens a shell in it; `legato vm delete NAME` removes it
   and its disk.
 
-The rest of this page sets a guest up by hand, in any VM manager. `--vm ALIAS` and `--mac-vm ALIAS` take its SSH
-alias the same way.
+The rest of this page sets a guest up by hand, in any VM manager. `--desktop vm:ALIAS` (or `--mac-vm ALIAS`) takes
+its SSH alias the same way.
 
 The MCP client runs on your Mac. OpenSSH carries its requests to a macOS guest on the same machine. Legato runs inside the guest's graphical login, where the OS routes clicks, typing, keyboard shortcuts and drags to guest apps. The VM keeps its apps, files and sign-ins between MCP connections. The whole guest screen is visible to the agent.
 

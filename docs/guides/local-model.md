@@ -7,11 +7,11 @@ No API key, and no screenshot leaves your machine.
 pip install legatolabs
 vllm serve Qwen/Qwen3.5-9B --enable-auto-tool-choice --tool-call-parser hermes --max-model-len 32768
 
-legato run "Create a folder named reports on the desktop" --sandbox docker \
+legato run "Create a folder named reports on the desktop" --desktop docker \
     --model Qwen/Qwen3.5-9B --base-url http://localhost:8000/v1
 ```
 
-`--sandbox docker` runs the agent in a container, so it can't touch your own screen. `--sandbox local` drives your
+`--desktop docker` runs the agent in a container, so it can't touch your own screen. `--desktop local` drives your
 real screen, mouse and keyboard ([setup and safety](../sandboxes.md#this-computer)). From Python:
 
 ```python

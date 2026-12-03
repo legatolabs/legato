@@ -2,13 +2,13 @@
 pointer and keyboard, and your screen is never touched.
 
     legato vm create                       # once: a macOS guest with Legato in it (name: legato-1)
-    legato run "..." --vm                  # your model works in a guest that is free, started if it is stopped
-    legato mcp --mac-vm legato-1           # or give that desktop to a coding agent
+    legato run "..." --desktop vm          # your model works in a guest that is free, started if it is stopped
+    legato mcp --desktop vm:legato-1       # or give that desktop to a coding agent
 
 The guests are Tart VMs (https://tart.run). The agent, the model's key and every model call stay on the host: only
 actions, shell commands and screenshots cross to the guest, over SSH on the host-only network Tart gives it, with a
 key and a known-hosts file kept beside this guest's settings. A guest you set up yourself (docs/guides/mac-vm.md)
-works too: `--vm ALIAS` takes its SSH alias.
+works too: `--desktop vm:ALIAS` takes its SSH alias.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from typing import Any, Callable
 from legato import config as cfgmod
 from legato import safety
 from legato.actions import Action
-from legato.env import DesktopError, DesktopStartError, Env, Obs
+from legato.env import Capabilities, DesktopError, DesktopStartError, Env, Obs
 from legato.mac_vm import GUEST_PYTHON, PROTOCOL, ssh_command
 
 IMAGE = "ghcr.io/cirruslabs/macos-tahoe-base:latest"   # SSH on, a logged-in desktop, screen and input allowed to SSH
@@ -259,7 +259,7 @@ def create(name: str | None = None, *, image: str = IMAGE, memory_mb: int = 5120
             except Exception:  # noqa: BLE001 - report what failed first
                 pass
         raise
-    say(f'Ready. Try: legato run "Open TextEdit and write a haiku" --vm {name}')
+    say(f'Ready. Try: legato run "Open TextEdit and write a haiku" --desktop vm:{name}')
     return name
 
 
@@ -345,6 +345,10 @@ def ready(name: str, tart: Tart | None = None, say: Say = _err) -> Path | None:
     else:
         _boot(name, tart)
     return ssh_config(name)
+
+
+# A whole Mac desktop of its own: what the Mac's screen can do, without the person's pointer and keyboard.
+GUEST = Capabilities(os="macos", shell="bash", applescript=True)
 
 
 class GuestEnv(Env):
@@ -455,6 +459,9 @@ class GuestEnv(Env):
     def describe(self) -> str:
         return f"the macOS VM {self.name}"
 
+    def capabilities(self) -> Capabilities:
+        return GUEST
+
     def close(self) -> None:
         """End this connection. The guest, and the apps open in it, keep running."""
         p = self._p
@@ -528,7 +535,7 @@ USAGE = """usage: legato vm COMMAND
   legato vm ssh NAME [CMD]    a shell in it, or one command
   legato vm delete NAME       remove it and its disk (--yes: without asking)
 
-Then: legato run "..." --vm [NAME]   or   legato mcp --mac-vm NAME   (docs/guides/mac-vm.md)"""
+Then: legato run "..." --desktop vm[:NAME]   or   legato mcp --desktop vm:NAME   (docs/guides/mac-vm.md)"""
 
 
 def main(argv: list[str] | None = None) -> int:

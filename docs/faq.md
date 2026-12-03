@@ -42,7 +42,7 @@ Yes, on your own computer: `legato.local()` drives the screen of a Mac, a Window
 desktops are Linux today; managed Windows and macOS desktops are planned for Legato Cloud.
 
 **Is it safe to let an agent use my computer?**
-Use a desktop container (`--sandbox docker`) or a cloud desktop when you can: the agent then never touches your own
+Use a desktop container (`--desktop docker`) or a cloud desktop when you can: the agent then never touches your own
 screen or files. On your own screen, move the mouse into a corner to stop it. Risky keys and typed commands (Cmd+Q,
 Alt+F4, `rm`, `sudo`, `Remove-Item`...) wait for your yes, and the Mac app also asks before clicking Send, Delete or Pay.
 

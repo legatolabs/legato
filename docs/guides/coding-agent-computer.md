@@ -7,8 +7,8 @@ For this guide, start Docker and register a separate Linux desktop that can reac
 ```bash
 pip install legatolabs
 
-claude mcp add legato -- legato mcp --sandbox docker        # Claude Code
-codex mcp add legato -- legato mcp --sandbox docker         # Codex CLI
+claude mcp add legato -- legato mcp --desktop docker        # Claude Code
+codex mcp add legato -- legato mcp --desktop docker         # Codex CLI
 gemini extensions install https://github.com/legatolabs/legato   # Gemini CLI (server and skills)
 ```
 
@@ -21,19 +21,19 @@ background) and two skills: `/plugin install legato
 Or add it by hand. For Cursor (`~/.cursor/mcp.json`), Claude Desktop, Windsurf or Gemini CLI (`settings.json`):
 
 ```json
-{"mcpServers": {"legato": {"command": "legato", "args": ["mcp", "--sandbox", "docker"]}}}
+{"mcpServers": {"legato": {"command": "legato", "args": ["mcp", "--desktop", "docker"]}}}
 ```
 
 For VS Code (`.vscode/mcp.json`): `{"servers": {"legato": {"type": "stdio", "command": "legato", "args": ["mcp",
-"--sandbox", "docker"]}}}`.
+"--desktop", "docker"]}}}`.
 
 | `args` | the agent gets |
 |---|---|
-| `["mcp", "--sandbox", "docker"]` | a fresh Linux desktop container with a terminal and Firefox |
+| `["mcp", "--desktop", "docker"]` | a fresh Linux desktop container with a terminal and Firefox |
 | `["mcp", "--local"]` | your own screen (macOS, Windows, Linux): it moves your real mouse |
-| `["mcp", "--sandbox", "my_desktop.py:desktop"]` | your sandbox: SSH, Daytona, a VM ([how](../sandboxes.md)) |
+| `["mcp", "--desktop", "my_desktop.py:desktop"]` | your sandbox: SSH, Daytona, a VM ([how](../sandboxes.md)) |
 | `["mcp"]` | the desktop `legato setup` saved; with none, one app's window in the background on a Mac, your screen elsewhere |
-| `["mcp", "--sandbox", "e2b"]` with `E2B_API_KEY` set | a cloud desktop on E2B |
+| `["mcp", "--desktop", "e2b"]` with `E2B_API_KEY` set | a cloud desktop on E2B |
 
 Then ask, for example, "A customer says the revenue chart looks wrong. Open the app on port 8799, check the chart,
 fix the bug, then reload the page to verify it."

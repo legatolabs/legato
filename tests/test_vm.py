@@ -1,4 +1,4 @@
-"""`legato vm` and `--vm`: macOS guests made with one command, and their screen as a desktop for an agent on the host.
+"""`legato vm` and `--desktop vm`: macOS guests made with one command, and their screen as a desktop for an agent on the host.
 
 No Mac or VM is needed: Tart and ssh are fakes, and the guest side of the connection is the real
 `legato.mac_vm --env` server in a child process with a fake screen."""

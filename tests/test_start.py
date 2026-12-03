@@ -177,7 +177,7 @@ def test_a_sandbox_that_cannot_start(tmp_path, capsys):
     f.write_text("def desktop(w, h):\n    raise RuntimeError('Docker is installed but not running')\n")
     assert main(["run", "a task", "--model", "m", "--base-url", "http://localhost:8000/v1", "--sandbox", f"{f}:desktop"]) == 2
     err = capsys.readouterr().err
-    assert err.startswith("legato: cannot start --sandbox") and "Docker is installed but not running" in err
+    assert err.startswith("legato: cannot start --desktop") and "Docker is installed but not running" in err
 
 
 def test_background_without_the_mac_extras(monkeypatch):

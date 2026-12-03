@@ -7,6 +7,39 @@ VMs), E2B cloud desktops, or anything you can screenshot and send input to.
 `legato setup` saves which one `legato run`, `legato mcp` and `legato.run()` use: on a Mac the default is the
 background, elsewhere the whole screen.
 
+## One name, everywhere
+
+A desktop has one name, and every command takes it as `--desktop` (`legato run`, `legato mcp`, `legato setup`,
+`legato init`); in Python it is `legato.run(task, desktop="...")`.
+
+| Name | Where the agent works |
+|---|---|
+| `screen` | this computer's whole screen (macOS, Windows, Linux) |
+| `app` or `app:NAME` | macOS: one app's window in the background, while you keep working (`app:Notes`; `app` alone: the app the task names, else Safari) |
+| `vm` or `vm:NAME` | macOS: a macOS guest with a desktop of its own ([`legato vm create`](guides/mac-vm.md)); `vm` alone takes one that is free |
+| `docker` or `docker:IMAGE` | a Linux desktop container on this machine |
+| `e2b` | a cloud desktop on E2B |
+| `path/to/file.py:function` | your own: any sandbox or VM you can start from Python |
+
+`--app NAME`, `--screen`, `--background`, `--local`, `--mac-vm NAME` and `--sandbox` are short forms of the same thing.
+
+What each can do. A desktop declares this (`env.capabilities()`), the MCP server's `desktop_open` returns it, and the
+agent is set up from it: on macOS with every app in reach it plans several steps a turn with a shell and AppleScript
+beside the screen; on other desktops it uses Legato's default loop.
+
+| `--desktop` | System | Shell | AppleScript | Apps | Drag | Copy and paste | Save, export, print | Your pointer and keyboard |
+|---|---|---|---|---|---|---|---|---|
+| `screen` | macOS | bash | yes | all | yes | yes | yes | the agent uses them |
+| `screen` | Windows | PowerShell | no | all | yes | yes | yes | the agent uses them |
+| `screen` | Linux | bash | no | all | yes | yes | yes | the agent uses them |
+| `app:NAME` | macOS | bash | yes | one | no | no | no | stay yours |
+| `vm` | macOS | bash | yes | all | yes | yes | yes | stay yours |
+| `docker` | Linux | bash | no | all | yes | yes | yes | stay yours |
+| `e2b` | Linux | bash | no | all | yes | yes | yes | stay yours |
+
+Your own desktop says what it can do with `legato.attach(..., capabilities=legato.Capabilities(os="windows",
+drag=False))`.
+
 ```python
 import legato
 
@@ -18,8 +51,8 @@ env = legato.attach(Sandbox.create())                         # E2B: from e2b_de
 env = legato.attach(screenshot=grab_png, execute=run_action)  # anything else
 ```
 
-From the shell and for coding agents, `--sandbox` takes the same choices: `local`, `docker` (or
-`docker:IMAGE`), `e2b` (with `pip install "legatolabs[e2b]"` and `E2B_API_KEY`), or your own function as `path/to/file.py:function` or `module:function`. The function gets `(width, height)` and returns a
+Your own function is named as `path/to/file.py:function` or `module:function` (`e2b` needs
+`pip install "legatolabs[e2b]"` and `E2B_API_KEY`). The function gets `(width, height)` and returns a
 `legato.attach(...)` result, or `(handle, env)` so Legato can call `handle.kill()` (or `close`, `stop`, `delete`) at
 the end. For example, a container on another machine over SSH works the same way as this one:
 
@@ -33,7 +66,7 @@ def desktop(width, height):
     return (lambda: subprocess.run(["docker", "rm", "-f", cid])), legato.attach(shell=run)
 ```
 
-`legato run "..." --sandbox my_desktop.py:desktop` or `legato mcp --sandbox my_desktop.py:desktop`. A plain function
+`legato run "..." --desktop my_desktop.py:desktop` or `legato mcp --desktop my_desktop.py:desktop`. A plain function
 works as the handle too: Legato calls it if it has none of those methods. `legato setup --desktop my_desktop.py:desktop`
 makes it the default for `legato run`, `legato mcp` and `legato.run()`. Over MCP, you can reuse an open desktop by ID, including a sandbox returned by a completed delegated task. Close it after retrieving your files. [Retrieve a sandbox export](mcp.md#retrieve-a-sandbox-export).
 
@@ -148,10 +181,10 @@ agent.run("Sign up with the name Ada Lovelace", env)
 
 ## A desktop container on this machine
 
-`--sandbox docker` starts a fresh container from `ghcr.io/legatolabs/desktop`: a small Linux desktop with a terminal and
+`--desktop docker` starts a fresh container from `ghcr.io/legatolabs/desktop`: a small Linux desktop with a terminal and
 Firefox ([Dockerfile](https://github.com/legatolabs/legato/blob/main/docker/desktop/Dockerfile)). It needs only
 Docker: no key, no cloud, and the agent can't touch your own screen. The first use pulls the image, or builds it from
-the repo. `--sandbox docker:IMAGE` uses your own image: one built `FROM ghcr.io/legatolabs/desktop` with your apps, or
+the repo. `--desktop docker:IMAGE` uses your own image: one built `FROM ghcr.io/legatolabs/desktop` with your apps, or
 any image with an X display on `:0`, `python3`, `xdotool` and `scrot`. `LEGATO_DOCKER_ARGS` adds `docker run`
 arguments, such as `-v "$PWD:/home/user/project"` ([testing a desktop app](guides/desktop-apps.md)).
 
@@ -177,9 +210,8 @@ On a Linux host with KVM, Legato drives OSWorld's VMs for our benchmarks: it rep
 signal and adds a fast reset that keeps the VM up and restores the task state. RL rollouts on them at scale are part
 of Legato Cloud, in beta ([rl.md](rl.md)).
 
-Use `--desktop` or `--sandbox` with the same desktop name in `legato setup`, `legato init`,
-`legato run` and `legato mcp`. For example, `legato mcp --desktop docker` uses a Docker desktop.
-For the machine running MCP, choose `--screen`. Choose one desktop per server invocation.
+`legato mcp --desktop docker` gives a coding agent Docker desktops; for the machine running the MCP server,
+`--desktop screen`. Choose one desktop per server invocation.
 
 The Linux screen desktop uses X11. A process started over SSH, in CI or in a service
 needs access to an X display for screen input. On a headless host, select Docker or a
@@ -188,6 +220,6 @@ custom sandbox explicitly. A pure Wayland session has no X11 display to attach t
 ## A persistent macOS VM (experimental)
 
 `legato vm create` makes a macOS guest on an Apple silicon Mac (it needs [Tart](https://tart.run/quick-start)), and
-`legato run "..." --vm` or `legato mcp --mac-vm legato-1` works in it: a whole Mac desktop with its own pointer and
+`legato run "..." --desktop vm` or `legato mcp --desktop vm:legato-1` works in it: a whole Mac desktop with its own pointer and
 keyboard, while yours stay yours. Two guests give two agents a Mac each. A guest you set up yourself works by its
 SSH alias. See [macOS VMs](guides/mac-vm.md) for what create does, where your key stays, and the isolation tests.

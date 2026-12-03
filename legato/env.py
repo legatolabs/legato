@@ -276,6 +276,35 @@ def xdotool_cmds(a: Action) -> tuple[list[list[str]], float]:
     return [], 0.0
 
 
+@dataclass(frozen=True)
+class Capabilities:
+    """What a desktop can do, said before anything is tried on it. Each desktop declares its own
+    (`env.capabilities()`); `legato.desktops` lists the built-in ones, and docs/sandboxes.md shows that list."""
+    os: str = "unknown"          # "macos", "windows", "linux", or "unknown" (a desktop attached by two functions)
+    shell: str = ""              # what `env.shell` runs there: "bash", "powershell", or "" for no shell
+    applescript: bool = False    # AppleScript can be run there (macOS with a shell)
+    read: bool = False           # `env.read()`: the window's text and controls, without a screenshot
+    apps: str = "all"            # "all": every app on the desktop; "one": a single app's window
+    drag: bool = True
+    clipboard: bool = True       # copy, cut and paste
+    save: bool = True            # saving, exporting and printing from an app's menus
+    own_input: bool = True       # it has a pointer and keyboard of its own: the person's stay theirs
+
+    def cannot(self) -> list[str]:
+        """What this desktop cannot do, in words, for a person or a model."""
+        out = [] if self.apps == "all" else ["work in more than one app"]
+        out += [words for ok, words in ((self.drag, "drag"), (self.clipboard, "copy and paste"),
+                                        (self.save, "save, export or print")) if not ok]
+        return out
+
+    def to_dict(self) -> dict:
+        from dataclasses import asdict
+        return asdict(self)
+
+
+LINUX_SANDBOX = Capabilities(os="linux", shell="bash")     # a Linux desktop reached through a shell (Docker, E2B, SSH)
+
+
 class Env:
     """An attached sandbox. `last` holds the timing of the latest act: act_s, settle_s, obs_s. With `fixed_wait_s` it
     sleeps that long after every action instead of waiting for the screen (to reproduce a fixed-sleep loop).
@@ -290,6 +319,11 @@ class Env:
         self.fixed_wait_s = fixed_wait_s
         self.waiter = Waiter(self._screen_sample)
         self.last: dict = {}
+
+    def capabilities(self) -> Capabilities:
+        """What this desktop can do. A desktop attached by a screenshot and an execute function says only what is
+        known of it: a shell if it was given one."""
+        return Capabilities(shell="bash" if callable(self.shell) else "")
 
     def _screen_sample(self) -> _ScreenSample:
         """Keep the full frame alongside its settle key so act can return the frame it just waited for."""
@@ -360,6 +394,9 @@ class Env:
 
 
 class E2BEnv(Env):
+    def capabilities(self) -> Capabilities:
+        return LINUX_SANDBOX
+
     def __init__(self, sb, blink_off: bool = True, fixed_wait_s: float | None = None):
         self.sb = sb
         self.helper = False
@@ -447,6 +484,9 @@ class ShellEnv(Env):
 
     PRE = "export DISPLAY=${DISPLAY:-:0}; "
 
+    def capabilities(self) -> Capabilities:
+        return LINUX_SANDBOX
+
     def __init__(self, run: Callable[[str], Any], blink_off: bool = True, fixed_wait_s: float | None = None):
         self.run = run
         if blink_off:
@@ -498,18 +538,24 @@ class ShellEnv(Env):
 
 def attach(sandbox=None, *, shell: Callable[[str], Any] | None = None, screenshot: Callable[[], bytes] | None = None,
            execute: Callable[[Action], Any] | None = None, blink_off: bool = True,
-           fixed_wait_s: float | None = None) -> Env:
+           fixed_wait_s: float | None = None, capabilities: Capabilities | None = None) -> Env:
     """Attach to a sandbox:
     - `attach(e2b_sandbox)`: an E2B Desktop.
     - `attach(shell=run)`: any Linux sandbox with an X display, where `run(cmd)` runs a shell command and returns
       stdout (Docker, SSH, Daytona, Modal, your own VMs). It needs python3, xdotool and scrot.
     - `attach(screenshot=fn, execute=fn)`: anything else.
     `fixed_wait_s` replaces the wait for the screen with a fixed sleep after each action (Anthropic's reference loop
-    sleeps 2.0 s). For this computer's own screen, use `legato.local()`."""
+    sleeps 2.0 s). For this computer's own screen, use `legato.local()`. `capabilities`: what your desktop can
+    do, when it differs from what Legato assumes (`legato.Capabilities(os="windows", drag=False)`); an agent and
+    the MCP server's desktop_open pass it on."""
     if sandbox is not None and hasattr(sandbox, "commands") and hasattr(sandbox, "screenshot"):
-        return E2BEnv(sandbox, blink_off=blink_off, fixed_wait_s=fixed_wait_s)
-    if shell is not None:
-        return ShellEnv(shell, blink_off=blink_off, fixed_wait_s=fixed_wait_s)
-    if screenshot is None or execute is None:
+        env: Env = E2BEnv(sandbox, blink_off=blink_off, fixed_wait_s=fixed_wait_s)
+    elif shell is not None:
+        env = ShellEnv(shell, blink_off=blink_off, fixed_wait_s=fixed_wait_s)
+    elif screenshot is None or execute is None:
         raise TypeError("attach(e2b_sandbox), attach(shell=run) or attach(screenshot=fn, execute=fn)")
-    return Env(screenshot, execute, fixed_wait_s=fixed_wait_s)
+    else:
+        env = Env(screenshot, execute, fixed_wait_s=fixed_wait_s)
+    if capabilities is not None:
+        env.capabilities = lambda: capabilities    # type: ignore[method-assign]
+    return env
