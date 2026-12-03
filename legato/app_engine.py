@@ -9,17 +9,22 @@ App to engine:
     {"type": "run", "id", "task", "context", "model", "base_url", "api_key", "max_steps", "max_cost_usd", "image_max",
      "wait_scope", "shell", "runs_dir"}
     {"type": "stop"}
+    {"type": "amend", "id", "text"}                    the person adds to the running task (merged as a new instruction)
     {"type": "test", "model", "base_url", "api_key"}
     {"type": "reply", "id", ...}                      the answer to a request
 
 Engine to app:
     {"type": "ready", "version", "pid", "screen": [w, h]}
-    {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "finished" | "test_result", ...}
+    {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "requirements" | "finished" | "test_result", ...}
     {"type": "request", "id", "method": "capture" | "will_act" | "confirm" | "auth_handoff", ...}   the engine waits for the reply
     {"type": "notify", "method": "acted"}             the action's input events have all been posted
 
 `max_cost_usd` (0 or missing: no cap) ends the run with status "cost_cap" once the model calls' reported cost reaches
 it. Only providers that report a cost (OpenRouter) count toward it.
+
+A "requirements" event ({"id", "items": [Requirement as a dict, ...]}) comes whenever the run's requirements list
+changes. A requirement the plan marks verified right after an applescript step with a `check` gets that check's output
+as its evidence, and stays unverified while its values are not all in it.
 
 `will_act` is asked before every action, with the action in screen points (origin top left of the main display).
 The app answers {"go": true}, {"stop": why}, {"deny": why} or {"replan": note}: replan drops the rest of the turn and
@@ -44,6 +49,7 @@ from typing import Any
 from legato import safety
 from legato.actions import Action
 from legato import plan as plans
+from legato.requirements import check_strings
 from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
@@ -59,6 +65,10 @@ REPEAT_NOTE = ("\n\nYou did this same task on this Mac before; these steps finis
                "They worked from the screen as it was then. If they would finish it from this screen too, do them as one "
                "plan in this reply (each labelled click is found again before it runs); if not, plan from what the screen "
                "shows now.")
+AMEND_NOTE = ("The person added to the task while it ran: “{text}”. Merge it into `requirements` as new or edited items "
+              "(cancel only what it cancels, with cancelled_by quoting it), and keep the work that is done.")
+CHECK_MISSING = ("{rid} is not verified: the applescript check's output does not have {missing}{near}. Fix it, check "
+                 "again, then mark it verified")
 REPEAT_MAX_STEPS = 12          # a routine longer than this is not a repeat worth suggesting
 _NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail|authentication handoff)$|^bash\(\{"command": "(echo|sleep|true)\b')
 
@@ -627,6 +637,13 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
             self.waiter.settle("click")
 
         # -------------------------------------------------- the person
+        def _activate(self, app: str) -> bool:
+            """focus_window's last step, done by the app, which has Accessibility access."""
+            r = link.request("focus", app=app)
+            if r.get("stop"):
+                raise safety.Stopped(r["stop"])
+            return bool(r.get("ok"))
+
         def _confirm(self, question: str) -> bool:
             r = link.request("confirm", question=question)
             if r.get("stop"):
@@ -690,6 +707,90 @@ class Run:
         base = Path(msg.get("runs_dir") or Path.home() / "Library/Application Support/Legato/runs")
         self.dir = base / self.id
         self.record: dict = {}
+        self.amends: list[str] = []          # what the person added mid-run, not yet shown to the model
+        self._lock = threading.Lock()
+        self.reqs: Any = None                # the episode's Requirements (plan mode)
+        self.last_check: str | None = None   # the output of the latest applescript check, this turn or the last
+        self.held: set[str] = set()          # marked verified in a plan whose applescript check has not run yet
+        self._sent: list = []
+
+    def amend(self, text: str) -> None:
+        """The person's addition to the running task; the model sees it at its next call."""
+        text = str(text or "").strip()
+        if text:
+            with self._lock:
+                self.amends.append(text[:2000])
+
+    def _take_amends(self) -> list[str]:
+        with self._lock:
+            out, self.amends = self.amends, []
+        return out
+
+    # -------------------------------------------------- requirements
+    def _publish(self) -> None:
+        """A requirements event when the list changed since the last one."""
+        items = self.reqs.to_list() if self.reqs is not None else []
+        if items != self._sent:
+            self._sent = items
+            self.link.event("requirements", id=self.id, items=items)
+
+    def _settle(self, rid: str, out: str) -> str | None:
+        """Verify requirement `rid` against a check's output: its evidence when all its values are there, else a
+        warning (and it stays done)."""
+        r = self.reqs.items.get(rid)
+        if r is None or r.status == "cancelled":
+            return None
+        got = check_strings(out, list(r.values.values()))
+        if got["missing"]:
+            r.status, r.evidence = ("done" if r.status == "verified" else r.status), ""
+            near = "".join(f'; it has "{v}" where {k!r} was expected' for k, v in got["near"].items())
+            return CHECK_MISSING.format(rid=rid, missing=", ".join(f'"{x}"' for x in got["missing"]), near=near)
+        r.status, r.evidence = "verified", f"applescript check: {out.strip()[:400]}"
+        return None
+
+    def _verified_by_check(self, plan: Any) -> None:
+        """Items the plan marks verified: held until this plan's applescript check runs, or checked now against the
+        last turn's check."""
+        if self.reqs is None:
+            return
+        marked = [str(i.get("id")).strip() for i in plans.plan_requirements(plan.rec) or []
+                  if isinstance(i, dict) and str(i.get("status") or "").strip().lower() == "verified" and i.get("id")]
+        checks = any(isinstance(a, ToolCall) and a.name == "applescript" and a.args.get("check") for a in plan.actions)
+        warn = list(getattr(plan, "warnings", None) or [])
+        for rid in marked:
+            if rid not in self.reqs.items:
+                continue
+            if checks:
+                self.held.add(rid)
+                r = self.reqs.items[rid]
+                r.status, r.evidence = ("done" if r.status == "verified" else r.status), ""
+                warn = [w for w in warn if not w.startswith(f"{rid} is not verified without evidence")]
+            elif self.last_check is not None:
+                warn = [w for w in warn if not w.startswith(f"{rid} is not verified without evidence")]
+                w = self._settle(rid, self.last_check)
+                if w:
+                    warn.append(w)
+        if hasattr(plan, "warnings"):
+            plan.warnings = warn
+        if checks or not marked:
+            self.last_check = None
+
+    def _checked(self, args: dict, out: str) -> str:
+        """The applescript tool's result, with the held items settled against its check."""
+        if not (isinstance(args.get("check"), str) and args["check"].strip()):
+            return out
+        _, sep, check = out.partition("\n\ncheck (exit 0):\n")
+        if not sep:
+            return out
+        self.last_check = check
+        warn = [w for rid in sorted(self.held) if (w := self._settle(rid, check))]
+        self.held.clear()
+        return out + "".join(f"\n\nWarning: {w}" for w in warn)
+
+    def _with_check(self, tool: Tool) -> Tool:
+        inner = tool.handler
+        return Tool(tool.name, tool.description, tool.parameters, lambda args: self._checked(args, inner(args)),
+                    tool.runs)
 
     # -------------------------------------------------- record
     def _save(self) -> None:
@@ -762,7 +863,7 @@ class Run:
         try:
             env = self.env_factory(self)
             activity.enter_context(awake_for_run(env))
-            tools = ([shell_tool(env._confirm, focus=getattr(env, "_focus", None)), applescript_tool(env._confirm)]
+            tools = ([shell_tool(env._confirm, focus=getattr(env, "_focus", None)), self._with_check(applescript_tool(env._confirm))]
                      if m.get("shell") else [])
             use_plans = m.get("plan", True) is not False      # one call carries several steps
             h = self.harness or Harness(model=m["model"], base_url=m["base_url"], api_key=m.get("api_key") or "",
@@ -775,6 +876,7 @@ class Run:
             plan_mode = bool(getattr(h, "plan_mode", False))
             obs = env.observe()
             ep = h.begin(full_task, obs.screenshot)
+            self.reqs = getattr(ep, "requirements", None)
             seen = obs.screenshot                             # the screenshot the model plans on
             if plan_mode:                                     # the text reader loads once (~1-10 s): during the 1st call
                 threading.Thread(target=plans.warm_up, args=(obs.screenshot,), daemon=True).start()
@@ -787,6 +889,8 @@ class Run:
                 except PolicyError as e:
                     status, error = "error", str(e)[:300]
                     break
+                self._verified_by_check(plan)
+                self._publish()
                 u = plan.rec.get("usage") or {}
                 for k in ("prompt", "completion", "cached"):
                     self.record["usage"][k] += u.get(k) or 0
@@ -894,6 +998,14 @@ class Run:
                     status, message = "cost_cap", (f"Stopped at ${self.record['usage']['cost_usd']:.2f}, the most a task "
                                                    f"may cost (${cap:.2f}). You can allow more in Settings.")
                     break
+                self._publish()
+                amends = self._take_amends()
+                if amends:
+                    self.record.setdefault("amends", []).extend(amends)
+                    if hasattr(ep, "task"):
+                        ep.task += "".join(f"\n\nAdded by the person while it ran: {a}" for a in amends)
+                    results = list(results or []) + [AMEND_NOTE.format(text=a) for a in amends]
+                    link.event("amended", id=self.id, texts=amends)
                 if pngs:
                     seen = pngs[-1]
                 h.feed(ep, plan, pngs or [seen], results or None, note)
@@ -965,6 +1077,9 @@ class Engine:
             if self.run:
                 self.run.stopping = True
                 self.link.stop()           # release a handoff even if the client only sent the stop command
+        elif t == "amend":
+            if self.run and self.thread and self.thread.is_alive() and msg.get("id") in (None, self.run.id):
+                self.run.amend(msg.get("text") or "")
         elif t == "test":
             threading.Thread(target=lambda: self.link.event("test_result", test_id=msg.get("test_id"), **test_connection(msg)), daemon=True).start()
 
