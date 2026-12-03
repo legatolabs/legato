@@ -709,7 +709,7 @@ class LocalEnv(Env):
     def focus_window(self, title: str) -> str:
         """macOS: activate and AXRaise; Windows: user32; Linux: xdotool on this X display."""
         from legato import focus
-        if self.mac:
+        if getattr(self, "mac", False):
             return mac_focus(title, self._activate)
         if sys.platform == "win32":
             return focus.win32(title)
