@@ -216,3 +216,18 @@ def test_run_task_without_a_planner_lists_requirements_in_the_task(monkeypatch):
     assert "requirements" in plain.structured_content     # what the run returned is reported either way
 
 
+
+
+def test_verify_on_an_attached_windows_desktop_uses_powershell():
+    import base64
+    sent = []
+    env = legato.attach(screenshot=lambda: png(), execute=lambda a: None, fixed_wait_s=0.0,
+                        powershell=lambda cmd, timeout_s=30.0: sent.append(cmd) or
+                        base64.b64encode(b"KSTL").decode() + "\r\n[exit 0]\n")
+    srv = server(env)
+
+    async def go():
+        did = await opened(srv)
+        return await srv.call_tool("desktop_verify", {"desktop_id": did, "expect": ["KSTL"], "file": "C:\\a.txt"})
+    assert asyncio.run(go()).content[0].text.startswith("1 of 1 present")
+    assert "ReadAllBytes" in sent[-1] and "base64 <" not in sent[-1]
