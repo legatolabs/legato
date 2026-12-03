@@ -899,3 +899,19 @@ def test_amend_reaches_the_running_task_and_the_next_model_call(tmp_path):
     assert "also cc Dana" in h.fed[0][-1] and "ignored" not in json.dumps(h.fed)
     assert "Added by the person while it ran: also cc Dana" in h.ep.task
     assert rec["amends"] == ["also cc Dana"] and link.events("amended")[0]["texts"] == ["also cc Dana"]
+
+
+def test_an_amend_that_arrives_as_the_model_finishes_keeps_the_run_going(tmp_path):
+    class Late(FakeHarness):
+        def decide(self, ep):
+            if len(self.script) == 2:
+                r.amend("and attach the PDF")
+            return super().decide(ep)
+
+        def feed(self, ep, plan, pngs, results=None, note=None):
+            self.fed.append(results)
+    h = Late(["done", "done"])
+    r = Run(FakeLink(), {"id": "a2", "task": "write the memo", "model": "m", "base_url": "http://x/v1",
+                         "runs_dir": str(tmp_path)}, env_factory=lambda run: ScriptEnv(), harness=h)
+    rec = r()
+    assert rec["status"] == "done" and rec["steps"] == 2 and "and attach the PDF" in h.fed[0][-1]
