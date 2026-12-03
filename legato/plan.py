@@ -461,9 +461,10 @@ def _read_lines(png: bytes) -> list:
 
 
 def tool_failed(result: str) -> bool:
-    """A tool result that reports a failure: a command's non-zero exit, or a handler's error."""
+    """A tool result that reports a failure: a command's non-zero exit or timeout, or a handler's error."""
+    from legato.tools import timed_out
     m = re.search(r"\[exit (-?\d+)\]\s*$", result)
-    return bool(m and m.group(1) != "0") or result.startswith(("error:", "did not compile", "compiled, then failed",
+    return bool(m and m.group(1) != "0") or timed_out(result) or result.startswith(("error:", "did not compile", "compiled, then failed",
                                                                "not run:"))
 
 
