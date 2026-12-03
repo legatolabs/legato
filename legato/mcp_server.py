@@ -821,13 +821,19 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if allowed_apps is not None or not callable(run):
             raise ToolError("desktop_verify(file=...) needs the desktop's shell, which this desktop does not have; "
                             "verify the window's text instead")
-        if windows_screen(env):
-            q = "'" + path.replace("'", "''") + "'"
-            cmd = f"[Convert]::ToBase64String([IO.File]::ReadAllBytes({q}))"
+        if windows_screen(env):                 # the path goes in as Base64, so no quote in it can end the string
+            p = base64.b64encode(path.encode()).decode()
+            cmd = ("[Convert]::ToBase64String([IO.File]::ReadAllBytes("
+                   f"[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{p}'))))")
         else:
             cmd = f"base64 < {shlex.quote(path)} | tr -d '\\n'"
         out = str(run(cmd, 30.0)).strip()
+        m = re.search(r"\[exit ([^\]]*)\]$", out)
+        if m:
+            out = out[:m.start()].strip()
         try:
+            if m and m.group(1) != "0":
+                raise ValueError
             return file_text(base64.b64decode(out, validate=True))
         except ValueError:
             raise ToolError(f"could not read {path}: {out[:300]}") from None

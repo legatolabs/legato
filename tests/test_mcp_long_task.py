@@ -90,7 +90,9 @@ def test_verify_reads_a_file_through_the_desktops_shell():
     def shell(cmd, timeout_s=30.0):
         ran.append(cmd)
         path = cmd.split("< ")[1].split(" |")[0].strip("'")
-        return base64.b64encode(files[path]).decode() if path in files else "base64: No such file or directory"
+        if path not in files:
+            return "base64: No such file or directory\n[exit 1]\n"
+        return base64.b64encode(files[path]).decode() + "[exit 0]\n"
     env = legato.attach(screenshot=lambda: png(), execute=lambda a: None, fixed_wait_s=0.0)
     env.shell = shell
     srv = server(env)
@@ -107,6 +109,24 @@ def test_verify_reads_a_file_through_the_desktops_shell():
             await srv.call_tool("desktop_verify", {"desktop_id": did, "expect": ["x"], "file": "/tmp/none.txt"})
     asyncio.run(go())
     assert ran[0] == "base64 < /tmp/memo.txt | tr -d '\\n'"
+
+
+def test_verify_on_windows_passes_the_path_as_base64(monkeypatch):
+    import base64
+
+    import legato.mcp_server as mcp_server
+    path = "C:\\Deals\\a’; Remove-Item x; ’.txt"
+    sent = []
+    env = legato.attach(screenshot=lambda: png(), execute=lambda a: None, fixed_wait_s=0.0)
+    env.shell = lambda cmd, timeout_s=30.0: sent.append(cmd) or base64.b64encode(b"KSTL").decode() + "\r\n[exit 0]\n"
+    monkeypatch.setattr(mcp_server, "windows_screen", lambda e: True)
+    srv = server(env)
+
+    async def go():
+        did = await opened(srv)
+        return await srv.call_tool("desktop_verify", {"desktop_id": did, "expect": ["KSTL"], "file": path})
+    assert asyncio.run(go()).content[0].text.startswith("1 of 1 present")
+    assert "Remove-Item" not in sent[0] and base64.b64encode(path.encode()).decode() in sent[0]
 
 
 def test_file_text_and_seeded_requirements():
