@@ -56,6 +56,11 @@ try:
         for name in names + names[:1]:
             check(name, front)
             open(f"local-shots/focus-{name}.png", "wb").write(env.observe().screenshot)
+        assert env.focus_window("xmessage").startswith("focused legato-"), "by class"
+        if "0x" in subprocess.run(["xprop", "-root", "_NET_CLIENT_LIST"], capture_output=True, text=True).stdout:
+            subprocess.run(["xdotool", "search", "--name", "legato-beta", "windowminimize"], timeout=5)
+            time.sleep(0.5)
+            check("legato-beta", front)                  # a window manager's minimised window comes back
         text = winread.text(local_shell)
         print("foreground text:", text.replace("\n", " | ")[:300])
         found = check_strings(text, ["KSTL", "1,250", "KSTR"])
@@ -80,6 +85,11 @@ try:
         for name in names + names[:1]:
             check(name, front)
             open(f"local-shots/focus-{name}.png", "wb").write(env.observe().screenshot)
+        assert env.focus_window("xmessage").startswith("focused legato-"), "by class"
+        if "0x" in subprocess.run(["xprop", "-root", "_NET_CLIENT_LIST"], capture_output=True, text=True).stdout:
+            subprocess.run(["xdotool", "search", "--name", "legato-beta", "windowminimize"], timeout=5)
+            time.sleep(0.5)
+            check("legato-beta", front)                  # a window manager's minimised window comes back
     assert env.focus_window("no such window").startswith("not found: no such window; open windows: ")
 finally:
     for p in procs:
