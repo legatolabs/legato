@@ -185,7 +185,7 @@ final class AppController: NSObject {
         guard settings.fnKey, settings.holdToTalk, !model.active || model.phase != .confirming else { return }
         guard VoiceInput.authorized else {                // the first hold asks; the next one listens
             VoiceInput.authorize { [weak self] problem in
-                if let problem { self?.finishWithError(task: "Hold Fn to talk", problem) }
+                if let problem { self?.voiceFailed(problem) }
             }
             return
         }
@@ -196,8 +196,13 @@ final class AppController: NSObject {
             try voice.start()
         } catch {
             bar.stopListening()
-            finishWithError(task: "Hold Fn to talk", error.localizedDescription)
+            voiceFailed(error.localizedDescription)
         }
+    }
+
+    /// A voice problem: shown on its own when idle, or beside the running task, which keeps its Stop control.
+    private func voiceFailed(_ problem: String) {
+        if model.active { model.did("Hold Fn to talk: \(problem)") } else { finishWithError(task: "Hold Fn to talk", problem) }
     }
 
     private func endTalking() {
