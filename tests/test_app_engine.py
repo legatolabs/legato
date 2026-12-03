@@ -927,3 +927,22 @@ def test_a_focus_held_through_a_pause_replans_instead_of_switching(tmp_path):
     with pytest.raises(Replan):
         env._activate("Finder")
     assert next(m for m in link.sent if m.get("method") == "focus")["step"] is True
+
+
+def test_the_ending_fix_does_not_end_a_task_with_open_requirements(tmp_path, monkeypatch, server):
+    import legato.app_engine as eng
+    from legato import plan as plans
+    from legato.harness import Harness
+
+    class Spy(Harness):
+        def __init__(self, **kw):
+            super().__init__(**{**kw, "base_url": server["url"]})
+    first = {"steps": [{"action": "wait", "seconds": 0}], "requirements": [{"id": "R1", "text": "send the reply"}]}
+    server["script"] = [{"content": json.dumps(first)}] + [{"content": "The task is complete."}] * 8
+    monkeypatch.setattr(eng, "Harness", Spy)
+    monkeypatch.setattr(plans, "warm_up", lambda png: None)
+    rec = Run(FakeLink(), {"id": "e1", "task": "t", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
+              env_factory=lambda run: ScriptEnv([].append))()
+    asked = [json.dumps(b["messages"]) for b in server["bodies"]]
+    assert "done was refused" in asked[3] and "R1" in asked[3]
+    assert rec["status"] == "done" and len(server["bodies"]) == 9
