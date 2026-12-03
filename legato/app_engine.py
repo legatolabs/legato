@@ -634,7 +634,8 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
             r = link.request("focus", **target)
             if r.get("stop"):
                 raise safety.Stopped(r["stop"])
-            self.waiter.settle("click")
+            if not r.get("replan"):
+                self.waiter.settle("click")
 
         # -------------------------------------------------- the person
         def _activate(self, app: str) -> bool:
@@ -642,6 +643,8 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
             r = link.request("focus", app=app)
             if r.get("stop"):
                 raise safety.Stopped(r["stop"])
+            if r.get("replan"):
+                raise Replan(r["replan"])
             return bool(r.get("ok"))
 
         def _confirm(self, question: str) -> bool:

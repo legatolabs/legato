@@ -505,6 +505,7 @@ final class AppController: NSObject {
                     self.engine.reply(id, ["stop": "stopped from the Legato app"])
                     return
                 }
+                if self.pausedSincePlan { self.replan(id); return }     // the person may have changed the screen
                 let ok = await AppFocus.bring(name: name, bundle: bundle, url: url)
                 self.engine.reply(id, ["ok": ok, "front": NSWorkspace.shared.frontmostApplication?.localizedName ?? ""])
             }
