@@ -202,7 +202,9 @@ final class AppController: NSObject {
 
     /// A voice problem: shown on its own when idle, or beside the running task, which keeps its Stop control.
     private func voiceFailed(_ problem: String) {
-        if model.active { model.did("Hold Fn to talk: \(problem)") } else { finishWithError(task: "Hold Fn to talk", problem) }
+        guard model.active else { finishWithError(task: "Hold Fn to talk", problem); return }
+        model.did("Hold Fn to talk: \(problem)")
+        if model.phase == .paused { model.pausedWhy = "Hold Fn to talk: \(problem)" }   // the paused panel hides the feed
     }
 
     private func endTalking() {
