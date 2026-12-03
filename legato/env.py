@@ -396,6 +396,10 @@ class E2BEnv(Env):
         r = self.sb.commands.run(wrap_command(cmd, timeout_s), timeout=timeout_s + 15)
         return (r.stdout or "") + (r.stderr or "")
 
+    def focus_window(self, title: str) -> str:
+        from legato import focus
+        return focus.x11(lambda c: self.sb.commands.run(c, timeout=focus.FOCUS_TIMEOUT_S).stdout or "", title)
+
     def _screenshot(self) -> bytes:
         b = self.sb.screenshot()
         return bytes(b) if not isinstance(b, (bytes, bytearray)) else bytes(b)
@@ -450,6 +454,20 @@ class E2BEnv(Env):
             time.sleep(1.0)
 
 
+class PowerShellEnv(Env):
+    """A Windows desktop reached through `screenshot` and `execute`, whose `powershell(cmd, timeout_s) -> output` runs
+    PowerShell there: the agent's shell, window focus, and `legato.winread`."""
+
+    def __init__(self, screenshot: Callable[[], bytes], execute: Callable[[Action], Any],
+                 powershell: Callable[[str, float], str], fixed_wait_s: float | None = None):
+        super().__init__(screenshot, execute, fixed_wait_s=fixed_wait_s)
+        self.shell = powershell
+
+    def focus_window(self, title: str) -> str:
+        from legato import focus
+        return focus.powershell(self.shell, title)
+
+
 class ShellEnv(Env):
     """Any Linux sandbox with an X display where `run(cmd) -> stdout` runs a shell command: Legato installs its helper
     there, and each action is then one call that acts, waits for the screen and returns the screenshot."""
@@ -482,6 +500,10 @@ class ShellEnv(Env):
     def shell(self, cmd: str, timeout_s: float = 30.0) -> str:
         return _stdout(self.run(self.PRE + wrap_command(cmd, timeout_s)))
 
+    def focus_window(self, title: str) -> str:
+        from legato import focus
+        return focus.x11(lambda c: _stdout(self.run(self.PRE + c)), title)
+
     def _screenshot(self) -> bytes:
         out = self._call({"cmds": [], "rule": {**LOCAL_RULES["default"], "cap": 0}, "shot": True})
         if not out.get("png"):
@@ -507,12 +529,13 @@ class ShellEnv(Env):
 
 def attach(sandbox=None, *, shell: Callable[[str], Any] | None = None, screenshot: Callable[[], bytes] | None = None,
            execute: Callable[[Action], Any] | None = None, blink_off: bool = True,
-           fixed_wait_s: float | None = None) -> Env:
+           fixed_wait_s: float | None = None, powershell: Callable[[str, float], str] | None = None) -> Env:
     """Attach to a sandbox:
     - `attach(e2b_sandbox)`: an E2B Desktop.
     - `attach(shell=run)`: any Linux sandbox with an X display, where `run(cmd)` runs a shell command and returns
       stdout (Docker, SSH, Daytona, Modal, your own VMs). It needs python3, xdotool and scrot.
-    - `attach(screenshot=fn, execute=fn)`: anything else.
+    - `attach(screenshot=fn, execute=fn)`: anything else. On Windows, add `powershell=run`, where `run(cmd, timeout_s)`
+      runs PowerShell there, for the shell tool and window focus.
     `fixed_wait_s` replaces the wait for the screen with a fixed sleep after each action (Anthropic's reference loop
     sleeps 2.0 s). For this computer's own screen, use `legato.local()`."""
     if sandbox is not None and hasattr(sandbox, "commands") and hasattr(sandbox, "screenshot"):
@@ -521,4 +544,6 @@ def attach(sandbox=None, *, shell: Callable[[str], Any] | None = None, screensho
         return ShellEnv(shell, blink_off=blink_off, fixed_wait_s=fixed_wait_s)
     if screenshot is None or execute is None:
         raise TypeError("attach(e2b_sandbox), attach(shell=run) or attach(screenshot=fn, execute=fn)")
+    if powershell is not None:
+        return PowerShellEnv(screenshot, execute, powershell, fixed_wait_s=fixed_wait_s)
     return Env(screenshot, execute, fixed_wait_s=fixed_wait_s)

@@ -409,7 +409,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     note = " (this desktop has no shell, so url and app were not opened)"
                     failed = "this desktop has no shell, so url and app were not opened"
                 else:
-                    platform = sys.platform if env.shell is local_shell else "linux"
+                    from legato.env import PowerShellEnv
+                    platform = sys.platform if env.shell is local_shell else "win32" if isinstance(env, PowerShellEnv) else "linux"
                     before = digest(env.observe().screenshot)
                     t = time.monotonic()
                     launch = launch_command(platform, url, app)
