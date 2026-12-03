@@ -241,7 +241,7 @@ def seed_requirements(items: list[str | dict] | None) -> list[dict]:
     return out
 
 
-_RUNS = re.compile(r"<([wa]:rPr)\b[^>]*>.*?</\1>|<a:rPr\b[^>]*/>|</?(?:w:r|w:t|a:r|a:t|text:span)(?:\s[^>]*)?/?>",
+_RUNS = re.compile(r"<([wa]:rPr)\b[^>]*(?<!/)>.*?</\1>|<[wa]:rPr\b[^>]*/>|</?(?:w:r|w:t|a:r|a:t|text:span)(?:\s[^>]*)?/?>",
                    re.S)     # a styled run's own tags: a word split into runs reads as one word
 
 
