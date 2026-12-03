@@ -533,13 +533,17 @@ def test_mac_focus_window_activates_the_app_then_raises_the_titled_window(monkey
     assert lo.pick_window("deal", wins) == ("Numbers", "Deal model")
     assert lo.pick_window("Finder.app", wins) == ("Finder", "") and lo.pick_window("Keynote", wins) is None
     ran, up = [], []
-    monkeypatch.setattr(lo.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
+    code = [0]
+    monkeypatch.setattr(lo.subprocess, "run",
+                        lambda cmd, **kw: ran.append(cmd) or lo.subprocess.CompletedProcess(cmd, code[0]))
     e = env(mac=True)
     monkeypatch.setattr(lo, "mac_windows", lambda timeout_s=5.0: wins)
     monkeypatch.setattr(e, "_activate", lambda app: up.append(app) or True)
     assert e.focus_window("Report.rtf") == "focused TextEdit: Report.rtf"
     assert up == ["TextEdit"] and ran[-1][-2:] == ["TextEdit", "Report.rtf"]
     assert e.focus_window("Finder") == "focused Finder" and len(ran) == 1
+    code[0] = 1
+    assert e.focus_window("Report.rtf") == "could not raise the window Report.rtf of TextEdit"
     said = e.focus_window("Keynote")
     assert said.startswith("not found: Keynote; open windows: Finder, TextEdit: Untitled")
     monkeypatch.setattr(e, "_activate", lambda app: False)
