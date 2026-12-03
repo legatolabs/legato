@@ -164,6 +164,7 @@ class RunTaskOutput(TypedDict):
     steps: int                # model turns
     error: str | None         # why it failed, for error and timeout
     cost_usd: float | None    # what the model calls cost, where the provider reports it (OpenRouter does)
+    stats: dict               # switch_only_s, shell_timeouts, per_app_s, undo_bursts (RunResult.stats)
     desktop_id: NotRequired[str]  # a new sandbox to collect results from and close
 
 
@@ -195,7 +196,8 @@ def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any
     text = f"status: {res.status}\n" + desktop + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:])
     cost = (getattr(res, "usage", None) or {}).get("cost_usd")
     out = {"status": res.status, "answer": res.answer, "seconds": round(res.wall_s, 2), "steps": res.steps,
-           "error": res.error, "cost_usd": round(cost, 6) if cost else None}
+           "error": res.error, "cost_usd": round(cost, 6) if cost else None,
+           "stats": dict(getattr(res, "stats", None) or {})}
     if desktop_id:
         out["desktop_id"] = desktop_id
     return run_result(text, img, out)
@@ -786,6 +788,8 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             from legato.local import LocalEnv
             new_sandbox = close_after and background is None and not isinstance(get(desktop_id)["env"], LocalEnv)
             res, img = run_task(desktop_id, task, choice, max_steps, limits, start)
+            if allowed_apps is not None:        # the app in front may be one the client is not allowed to see
+                res.stats["per_app_s"] = {}
             if new_sandbox and res.status == "done":
                 result = _task_result(res, img, desktop_id)
                 close_after = False             # the client now has the ID it needs to retrieve files and close

@@ -370,7 +370,7 @@ def test_run_task_reports_its_status_and_a_desktop_error(monkeypatch):
         r = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "click it"})
         assert kinds(r) == ["text", "image"] and r.content[0].text.startswith("status: done\n")
         assert r.structured_content["status"] == "done" and r.structured_content["steps"] == 2 and not r.is_error
-        assert set(r.structured_content) == {"status", "answer", "seconds", "steps", "error", "cost_usd"}
+        assert set(r.structured_content) == {"status", "answer", "seconds", "steps", "error", "cost_usd", "stats"}
         shots["fail_after"] = shots["n"] + 1               # the first screenshot works, the one after the click fails
         r = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "click it"})
         assert kinds(r) == ["text"] and r.content[0].text.startswith(
@@ -402,7 +402,7 @@ def test_run_task_passes_its_deadline_and_says_status_in_its_description(monkeyp
         r = await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "timeout_s": 90, "max_requests": 5})
         assert r.content[0].text.startswith("status: timeout\n") and r.is_error            # a client can branch on it
         assert r.structured_content["status"] == "timeout"
-        assert tool.output_schema["required"] == ["status", "answer", "seconds", "steps", "error", "cost_usd"]
+        assert tool.output_schema["required"] == ["status", "answer", "seconds", "steps", "error", "cost_usd", "stats"]
         await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t"})
         await srv.call_tool("desktop_run_task", {"desktop_id": did, "task": "t", "max_requests": 1})
         blocked = await srv.call_tool("desktop_run_task", {"task": "t", "max_requests": 0})

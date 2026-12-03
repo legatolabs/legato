@@ -201,7 +201,8 @@ def plan_tool(max_steps: int, progress: bool = False, actions: list[str] | None 
         "text": {"type": "string", "description": "type: the text; click_text and wait_for: the label"},
         "keys": {"type": "string"}, "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
         "amount": {"type": "integer"}, "command": {"type": "string", "description": "shell: the bash command"},
-        "timeout_s": {"type": "number", "description": f"wait_for: at most {MAX_WAIT_S:g}"},
+        "timeout_s": {"type": "number", "description": f"wait_for: at most {MAX_WAIT_S:g}; shell: seconds "
+                                                        "before the command is stopped, for one known to be slow"},
         "script": {"type": "string", "description": "applescript: the script"},
         "check": {"type": "string", "description": "applescript: a read-only script that reads back what changed"},
         "double": {"type": "boolean"}, "right": {"type": "boolean"},
@@ -212,8 +213,8 @@ def plan_tool(max_steps: int, progress: bool = False, actions: list[str] | None 
             "steps": {"type": "array", "items": step, "maxItems": max_steps},
             "requirements": REQUIREMENTS}}}}
     if actions and not set(STEP_ACTIONS).issubset(actions):      # only what can run here is offered
-        gone = {"shell": ("command",), "applescript": ("script", "check"), "wait_for": ("timeout_s",),
-                "click_text": ("double", "right")}
+        gone = {"shell": ("command",), "applescript": ("script", "check"),
+                "wait_for": () if "shell" in actions else ("timeout_s",), "click_text": ("double", "right")}
         for name, keys in gone.items():
             if name not in actions:
                 for k in keys:
