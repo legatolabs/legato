@@ -143,3 +143,9 @@ def test_plan_loop_warns_the_model_and_fills_stats():
     assert res.done and res.stats["switch_only_s"] >= 0 and set(res.stats) == {
         "switch_only_s", "shell_timeouts", "per_app_s", "undo_bursts"}
     assert SWITCH_NOTE in json.dumps(sent[4]) and SWITCH_NOTE not in json.dumps(sent[3])
+
+
+def test_a_timed_out_step_is_a_failed_check():
+    from legato.plan import tool_failed
+    assert tool_failed("partial\n" + TIMED_OUT.format(s=15) + "\n[exit timeout after 15 s]")
+    assert tool_failed("[exit 124]") and not tool_failed("ok\n[exit 0]")
