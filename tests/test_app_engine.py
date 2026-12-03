@@ -918,3 +918,11 @@ def test_an_amend_that_arrives_as_the_model_finishes_keeps_the_run_going(tmp_pat
                          "runs_dir": str(tmp_path)}, env_factory=lambda run: ScriptEnv(), harness=h)
     rec = r()
     assert rec["status"] == "done" and rec["steps"] == 2 and "and attach the PDF" in h.fed[0][-1]
+
+
+def test_a_focus_held_through_a_pause_replans_instead_of_switching(tmp_path):
+    link = app_link(tmp_path)
+    link.answer = lambda method, p: {"replan": "The person paused the run."} if method == "focus" else {}
+    env = app_env(link, _Run(), gui=FakeGui())
+    with pytest.raises(Replan):
+        env._activate("Finder")
