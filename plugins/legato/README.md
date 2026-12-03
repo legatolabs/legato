@@ -29,7 +29,8 @@ Code's terminal in System Settings → Privacy & Security, under both Screen Rec
 ## What it adds
 
 - **The `legato` MCP server**, with `desktop_open`, `desktop_act` (click, type, key, scroll, drag),
-  `desktop_screenshot`, `desktop_read`, `desktop_wait`, `desktop_shell`, `desktop_run_task` and `desktop_close`
+  `desktop_screenshot`, `desktop_read`, `desktop_wait`, `desktop_focus`, `desktop_verify`, `desktop_shell`,
+  `desktop_run_task` and `desktop_close`
   ([reference](https://legato.computer/docs/mcp)).
 - **Two skills:** `desktop`, on using the desktop tools well, and `use-legato`, on setting up Legato and running a
   whole task with a model of your choice.
