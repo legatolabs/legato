@@ -1139,7 +1139,7 @@ class Harness:
     def run(self, task: str, env: Env, max_steps: int = 40, on_step: Callable | None = None, *,
             timeout_s: float | None = None, cancel: threading.Event | None = None,
             raise_desktop_errors: bool = True, max_cost_usd: float | None = None, max_requests: int | None = None,
-            record_dir: str | os.PathLike | None = None) -> RunResult:
+            record_dir: str | os.PathLike | None = None, requirements: list[dict] | None = None) -> RunResult:
         """Run `task` on an attached desktop. on_step(turn, actions, timing) is called after each model turn: actions
         are the Action and ToolCall objects it ran, and timing its seconds, with timing["usage"] the run's usage so
         far (legato.Usage: tokens and cost) and timing["screenshot"] the saved screen's path with record_dir.
@@ -1159,7 +1159,9 @@ class Harness:
         thread) the run ends before its next model call with status "cancelled". Both keep the steps, actions and
         usage so far. raise_desktop_errors: a desktop that fails (a screenshot or an action raises) raises out of
         run(), as it always has; False returns it as a result with status "error" (what legato.run and `legato run`
-        do). An exception raised by on_step is always raised."""
+        do). An exception raised by on_step is always raised. requirements: items ({id, text, values, status}) the
+        run starts with, kept and checked as the planner's own (legato.requirements); result.requirements has them at
+        the end."""
         res, t0 = RunResult(task), time.monotonic()
         self._timeouts, self._stats = {}, res.stats
         lim = _Limits(timeout_s, cancel, max_cost_usd, os.fspath(record_dir) if record_dir else None,
@@ -1188,9 +1190,10 @@ class Harness:
                     pass
                 elif self.planner is not None:
                     from legato.point import run_pointed
-                    run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
+                    run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim,
+                                requirements=requirements)
                 else:
-                    self._loop(task, env, max_steps, step, res, lim)
+                    self._loop(task, env, max_steps, step, res, lim, requirements)
         except Exception as e:  # noqa: BLE001 - the desktop failed: returned with what was done so far, if asked
             if raise_desktop_errors or mine:
                 raise
@@ -1207,7 +1210,8 @@ class Harness:
                 res.error = f"max_steps ({max_steps}) ran out before the model called done"
         return res
 
-    def _loop(self, task: str, env: Env, max_steps: int, on_step, res: RunResult, lim: _Limits) -> None:
+    def _loop(self, task: str, env: Env, max_steps: int, on_step, res: RunResult, lim: _Limits,
+              requirements: list[dict] | None = None) -> None:
         """run() without a planner: one model turn, then its actions, until done, fail or a limit."""
         res.status = "max_steps"                    # unless a turn ends it first
         obs = env.observe()
@@ -1215,6 +1219,8 @@ class Harness:
         if ask and self.ask_answer is None and ANSWER_NOTE not in task:
             task += ANSWER_NOTE                     # a question: the answer is asked for in done's text
         ep = self.begin(task, obs.screenshot)
+        if requirements:
+            ep.requirements.merge(requirements)
         lim.shot(obs.screenshot, "start.png")
         seen = obs.screenshot                       # the screenshot the model plans on
         idle = 0                                    # replies in a row with no action (end_fix)

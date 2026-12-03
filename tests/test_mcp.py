@@ -39,7 +39,7 @@ def test_open_act_screenshot_close():
     async def go():
         names = {t.name for t in await srv.list_tools()}
         assert names == {"desktop_open", "desktop_act", "desktop_screenshot", "desktop_read", "desktop_wait",
-                         "desktop_shell", "desktop_run_task", "desktop_close"}
+                         "desktop_focus", "desktop_verify", "desktop_shell", "desktop_run_task", "desktop_close"}
         r = await srv.call_tool("desktop_open", {"width": 64, "height": 40})
         assert kinds(r) == ["text", "image"]
         did = r.content[0].text.split()[1]
@@ -1030,10 +1030,11 @@ def _hints(srv) -> dict[str, bool | None]:
 def test_tools_that_only_look_are_marked_read_only():
     """Clients that skip the prompt for read-only tools (or let a user allow them once) then do so for these."""
     hints = _hints(build_server(lambda res: (None, legato.attach(screenshot=lambda: png(*res), fixed_wait_s=0.0))))
-    assert {n for n, h in hints.items() if h} == {"desktop_screenshot", "desktop_read", "desktop_wait"}
+    assert {n for n, h in hints.items() if h} == {"desktop_screenshot", "desktop_read", "desktop_wait",
+                                                         "desktop_verify"}
 
 
 def test_tools_that_change_the_desktop_are_not_marked_read_only():
     hints = _hints(build_server(lambda res: (None, legato.attach(screenshot=lambda: png(*res), fixed_wait_s=0.0))))
-    for name in ("desktop_open", "desktop_act", "desktop_shell", "desktop_run_task", "desktop_close"):
+    for name in ("desktop_open", "desktop_act", "desktop_focus", "desktop_shell", "desktop_run_task", "desktop_close"):
         assert not hints[name], name

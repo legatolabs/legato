@@ -580,7 +580,8 @@ def _items(v) -> list:
 
 
 def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
-                on_step: Callable | None = None, *, res: "RunResult | None" = None, limits=None) -> "RunResult":
+                on_step: Callable | None = None, *, res: "RunResult | None" = None, limits=None,
+                requirements: list[dict] | None = None) -> "RunResult":
     """Harness.run with a planner whose style is "point" (see the module docstring). max_steps counts every model
     call, the planner's and the pointer's, and so does the result's steps; its usage and timings hold both models'
     tokens, cost and seconds (result.planner has the planner's share, and its final notes). res: the result to fill
@@ -597,6 +598,8 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
     obs = env.observe()
     png = obs.screenshot
     s = Pointing(h, task, png, max_calls=max_steps)
+    if requirements:
+        s.reqs.merge(requirements)
     res.planner, res.trace = s.planner, s.trace
     if limits is not None:
         limits.shot(png, "start.png")

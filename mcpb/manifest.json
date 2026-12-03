@@ -60,6 +60,14 @@
       "description": "Wait for text to appear in the window or for the screen to change and settle"
     },
     {
+      "name": "desktop_focus",
+      "description": "Bring a window to the front by its title or app name"
+    },
+    {
+      "name": "desktop_verify",
+      "description": "Check which exact strings are in the window's text or a file, with close misses"
+    },
+    {
       "name": "desktop_shell",
       "description": "Run a shell command on the desktop's computer; returns its output and exit code"
     },
