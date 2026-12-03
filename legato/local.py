@@ -465,9 +465,12 @@ def mac_focus(title: str, activate: Callable[[str], bool] | None = None,
         return f"could not bring {app} to the front"
     if win:
         try:
-            subprocess.run(["osascript", "-e", MAC_RAISE, app, win], capture_output=True, timeout=5)
+            raised = subprocess.run(["osascript", "-e", MAC_RAISE, app, win], capture_output=True,
+                                    timeout=5).returncode == 0
         except (OSError, subprocess.SubprocessError):
-            pass
+            raised = False
+        if not raised:          # the app is in front, but maybe with another of its windows on top
+            return f"could not raise the window {win} of {app}"
     return f"focused {app}" + (f": {win}" if win else "")
 
 

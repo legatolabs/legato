@@ -973,7 +973,10 @@ class Run:
                     if silent and not plan.handoff and not plan.actions and not plan.done and not plan.failed and \
                             not getattr(plan, "cut_off", False):
                         idle += 1
-                        if idle >= 2:
+                        refusal = self.reqs.gate() if idle >= 2 and self.reqs else None
+                        if refusal:
+                            idle, results = 0, list(results or []) + [refusal]
+                        elif idle >= 2:
                             plan.done, timing["ended"] = True, "no action twice"
                             ran.append("done")
                         else:
