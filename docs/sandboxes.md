@@ -18,6 +18,11 @@ env = legato.attach(Sandbox.create())                         # E2B: from e2b_de
 env = legato.attach(screenshot=grab_png, execute=run_action)  # anything else
 ```
 
+`env.focus_window("Book1 - Excel")` brings a window to the front by its title or app name, on Windows (also through
+`attach(screenshot=..., execute=..., powershell=run)`, where `run(cmd, timeout_s)` runs PowerShell there) and on Linux
+desktops with xdotool. `legato.winread.text(shell, window=None)` returns a Windows window's text, to check values with
+`legato.requirements.check_strings`.
+
 From the shell and for coding agents, `--sandbox` takes the same choices: `local`, `docker` (or
 `docker:IMAGE`), `e2b` (with `pip install "legatolabs[e2b]"` and `E2B_API_KEY`), or your own function as `path/to/file.py:function` or `module:function`. The function gets `(width, height)` and returns a
 `legato.attach(...)` result, or `(handle, env)` so Legato can call `handle.kill()` (or `close`, `stop`, `delete`) at
