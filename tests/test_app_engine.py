@@ -761,6 +761,9 @@ def test_a_repeat_is_the_shortest_done_run_of_the_same_words_without_waits(tmp_p
              [['bash({"command": "open music://search?term=morning"})'], ['double click text "Morning Mix"']])
     _run_dir(tmp_path, "20261118-1000-c", "play my morning mix", "stopped", [["key Return"]])
     _run_dir(tmp_path, "20261118-1100-d", "play something else", "done", [["key Return"]])
+    _run_dir(tmp_path, "20261118-1200-e", "play my morning mix", "done", [["key Return"]])
+    amended = tmp_path / "20261118-1200-e" / "run.json"
+    amended.write_text(json.dumps({**json.loads(amended.read_text()), "amends": ["and turn it up"]}))
     r = known_routine(tmp_path, "PLAY my morning, mix")
     assert r["id"] == "20261118-0900-b" and len(r["steps"]) == 2
     assert known_routine(tmp_path, "play my morning") is None and known_routine(None, "x") is None
