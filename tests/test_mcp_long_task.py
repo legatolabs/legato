@@ -131,6 +131,8 @@ def test_verify_on_windows_passes_the_path_as_base64(monkeypatch):
 
 def test_file_text_and_seeded_requirements():
     assert "Gull & Kestrel" in file_text(docx("Gull &amp; Kestrel"))
+    split = docx('KS</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">TL 42.10')
+    assert "KSTL 42.10" in file_text(split)
     assert file_text("KSTL".encode("utf-16")) == "KSTL" and file_text(b"PK not a zip") == "PK not a zip"
     assert seed_requirements(["ticker KSTL in the deck", {"id": "send", "text": "mail it", "values": {"to": "a@b.c"}}]) \
         == [{"text": "ticker KSTL in the deck", "id": "R1"}, {"id": "send", "text": "mail it", "values": {"to": "a@b.c"}}]
