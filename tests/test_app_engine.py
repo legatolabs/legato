@@ -761,6 +761,9 @@ def test_a_repeat_is_the_shortest_done_run_of_the_same_words_without_waits(tmp_p
              [['bash({"command": "open music://search?term=morning"})'], ['double click text "Morning Mix"']])
     _run_dir(tmp_path, "20261118-1000-c", "play my morning mix", "stopped", [["key Return"]])
     _run_dir(tmp_path, "20261118-1100-d", "play something else", "done", [["key Return"]])
+    _run_dir(tmp_path, "20261118-1200-e", "play my morning mix", "done", [["key Return"]])
+    amended = tmp_path / "20261118-1200-e" / "run.json"
+    amended.write_text(json.dumps({**json.loads(amended.read_text()), "amends": ["and turn it up"]}))
     r = known_routine(tmp_path, "PLAY my morning, mix")
     assert r["id"] == "20261118-0900-b" and len(r["steps"]) == 2
     assert known_routine(tmp_path, "play my morning") is None and known_routine(None, "x") is None
@@ -835,3 +838,92 @@ def test_printing_the_environment_asks_but_applescript_set_does_not():
                    'tell application "Numbers"\n set x to 1\nend tell']:
         assert command_risk(f"osascript -e {shlex.quote(script)}") is None, script
     assert command_risk("set -e; ls") is None
+
+
+# ---------------------------------------------------------------- requirements, checks and amends (Mac app)
+def _check_tool(outputs):
+    from legato.tools import Tool
+    return lambda ask, **kw: Tool("applescript", "checked", {"type": "object", "properties": {}},
+                                  lambda args: "ran (exit 0). Result:\n(nothing)\n\ncheck (exit 0):\n" + outputs.pop(0))
+
+
+def test_an_applescript_check_is_the_evidence_and_its_values_must_be_in_it(tmp_path, monkeypatch, server):
+    import legato.app_engine as eng
+    from legato import plan as plans
+    from legato.harness import Harness
+
+    class Stub(Harness):
+        def __init__(self, **kw):
+            super().__init__(**{**kw, "base_url": server["url"]})
+
+    def call(args):
+        return {"tool_calls": [{"type": "function", "function": {"name": "plan", "arguments": json.dumps(args)}}]}
+    r1 = {"id": "R1", "text": "Put the ticker in B2", "values": {"ticker": "KSTL"}}
+    script = {"action": "applescript", "script": 'tell application "Numbers" to set value of cell "B2" to "KSTL"',
+              "check": 'tell application "Numbers" to get value of cell "B2"'}
+    server["script"] = [call({"requirements": [{**r1, "status": "verified"}], "steps": [script, {"action": "done"}]}),
+                        call({"requirements": [{**r1, "status": "verified"}], "steps": [script]}),
+                        call({"steps": [{"action": "done"}]})]
+    monkeypatch.setattr(eng, "Harness", Stub)
+    monkeypatch.setattr(eng, "applescript_tool", _check_tool(["KSTR", "KSTL"]))
+    monkeypatch.setattr(plans, "warm_up", lambda png: None)
+
+    class OkEnv(ScriptEnv):
+        def _confirm(self, question):
+            return True
+    link = FakeLink()
+    rec = Run(link, {"id": "c1", "task": "put the ticker in the model", "model": "m", "base_url": "http://x/v1",
+                     "shell": True, "runs_dir": str(tmp_path)}, env_factory=lambda run: OkEnv())()
+    first = json.dumps(server["bodies"][1]["messages"])
+    assert "R1 is not verified" in first and "KSTL" in first and "KSTR" in first
+    assert rec["status"] == "done"
+    sent = [e["items"] for e in link.events("requirements")]
+    assert [i[0]["status"] for i in sent] == ["done", "verified"]
+    assert sent[-1][0]["evidence"].startswith("applescript check: KSTL")
+
+
+def test_amend_reaches_the_running_task_and_the_next_model_call(tmp_path):
+    class Keeps(FakeHarness):
+        def begin(self, task, png):
+            self.task = task
+            self.ep = type("Ep", (), {"task": task})()
+            return self.ep
+
+        def feed(self, ep, plan, pngs, results=None, note=None):
+            self.fed.append(results)
+    link, h = FakeLink(), Keeps([[Action("click", x=1, y=2)], "done"])
+    r = Run(link, {"id": "a1", "task": "write the memo", "model": "m", "base_url": "http://x/v1",
+                   "runs_dir": str(tmp_path)}, env_factory=lambda run: ScriptEnv(), harness=h)
+    e = Engine(link=link)
+    e.run, e.thread = r, type("T", (), {"is_alive": lambda self: True})()
+    e.handle({"type": "amend", "id": "other", "text": "ignored"})
+    e.handle({"type": "amend", "id": "a1", "text": "also cc Dana"})
+    rec = r()
+    assert "also cc Dana" in h.fed[0][-1] and "ignored" not in json.dumps(h.fed)
+    assert "Added by the person while it ran: also cc Dana" in h.ep.task
+    assert rec["amends"] == ["also cc Dana"] and link.events("amended")[0]["texts"] == ["also cc Dana"]
+
+
+def test_an_amend_that_arrives_as_the_model_finishes_keeps_the_run_going(tmp_path):
+    class Late(FakeHarness):
+        def decide(self, ep):
+            if len(self.script) == 2:
+                r.amend("and attach the PDF")
+            return super().decide(ep)
+
+        def feed(self, ep, plan, pngs, results=None, note=None):
+            self.fed.append(results)
+    h = Late(["done", "done"])
+    r = Run(FakeLink(), {"id": "a2", "task": "write the memo", "model": "m", "base_url": "http://x/v1",
+                         "runs_dir": str(tmp_path)}, env_factory=lambda run: ScriptEnv(), harness=h)
+    rec = r()
+    assert rec["status"] == "done" and rec["steps"] == 2 and "and attach the PDF" in h.fed[0][-1]
+
+
+def test_a_focus_held_through_a_pause_replans_instead_of_switching(tmp_path):
+    link = app_link(tmp_path)
+    link.answer = lambda method, p: {"replan": "The person paused the run."} if method == "focus" else {}
+    env = app_env(link, _Run(), gui=FakeGui())
+    with pytest.raises(Replan):
+        env._activate("Finder")
+    assert next(m for m in link.sent if m.get("method") == "focus")["step"] is True

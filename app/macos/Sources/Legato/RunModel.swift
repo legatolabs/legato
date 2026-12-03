@@ -20,6 +20,7 @@ final class RunModel: ObservableObject {
     @Published var stopping = false
     @Published var feed: [String] = []         // what it has done this run, oldest first (the HUD shows the last few)
     @Published var routine = ""                // "Repeating steps that worked on 18 Nov" when the engine found some
+    @Published var requirements: [Requirement] = []   // the run's checklist, from the engine's "requirements" event
 
     var active: Bool { [.starting, .thinking, .acting, .paused, .confirming].contains(phase) }
 
@@ -40,6 +41,7 @@ final class RunModel: ObservableObject {
         stopping = false
         feed = []
         routine = ""
+        requirements = []
     }
 
     /// Add a done step to the feed, in the past tense ("Typing “x”" -> "Typed “x”"), skipping repeats and waits.
@@ -70,6 +72,33 @@ final class RunModel: ObservableObject {
             }
             if a.hasPrefix("applescript(") { return "Ran AppleScript" }
             return nil
+        }
+    }
+
+    /// One item of the run's requirements list, as the engine sends it.
+    struct Requirement: Equatable, Identifiable {
+        let id: String
+        let text: String
+        let status: String          // todo, doing, done, verified, cancelled
+        let evidence: String
+
+        var glyph: String {
+            switch status {
+            case "verified": return "checkmark.circle.fill"
+            case "done": return "checkmark.circle"
+            case "doing": return "circle.dotted"
+            case "cancelled": return "xmark.circle"
+            default: return "circle"
+            }
+        }
+
+        /// The `items` of a "requirements" event (anything else in it is skipped).
+        static func list(_ items: Any?) -> [Requirement] {
+            (items as? [[String: Any]] ?? []).compactMap { d in
+                guard let id = d["id"] as? String, !id.isEmpty else { return nil }
+                return Requirement(id: id, text: d["text"] as? String ?? "", status: d["status"] as? String ?? "todo",
+                                   evidence: d["evidence"] as? String ?? "")
+            }
         }
     }
 

@@ -21,6 +21,18 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(ModelCatalog.parse(Data(body.utf8), provider: "openrouter"), ["vision"])
     }
 
+    func testRequirementsEventDecodes() throws {
+        let line = #"{"type":"event","event":"requirements","id":"r1","items":[{"id":"R1","text":"Type the ticker","values":{"ticker":"KSTL"},"status":"verified","evidence":"check: KSTL","cancelled_by":""},{"id":"R2","text":"Send it","values":{},"status":"todo"},{"text":"no id"}]}"#
+        let msg = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        let items = RunModel.Requirement.list(msg["items"])
+        XCTAssertEqual(items.map(\.id), ["R1", "R2"])
+        XCTAssertEqual(items[0].status, "verified")
+        XCTAssertEqual(items[0].evidence, "check: KSTL")
+        XCTAssertEqual(items[0].glyph, "checkmark.circle.fill")
+        XCTAssertEqual(items[1].glyph, "circle")
+        XCTAssertEqual(RunModel.Requirement.list(nil), [])
+    }
+
     func testChangingConnectionInvalidatesPendingReply() {
         let state = TestState()
         state.requestID = "previous"

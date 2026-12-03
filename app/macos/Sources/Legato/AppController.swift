@@ -48,7 +48,8 @@ final class AppController: NSObject {
             answer: { [weak self] yes in self?.answer(yes) },
             history: { [weak self] in self?.showHistory(select: self?.model.runID) },
             close: { [weak self] in self?.hud.hide(); self?.model.phase = .idle; self?.refreshMenu() },
-            settings: { [weak self] in self?.showSettings() }))
+            settings: { [weak self] in self?.showSettings() },
+            amend: { [weak self] text in self?.amend(text) }))
         bar = CommandBarController(model: model, settings: settings,
                                    prior: { [weak self] in self?.lastResult.flatMap { Date().timeIntervalSince($0.at) < 600 ? $0 : nil } },
                                    submit: { [weak self] text, ctx, fu in self?.startRun(task: text, context: ctx, followUp: fu) },
@@ -181,7 +182,7 @@ final class AppController: NSObject {
     let voice = VoiceInput()
 
     private func startTalking() {
-        guard settings.fnKey, settings.holdToTalk, !model.active else { return }
+        guard settings.fnKey, settings.holdToTalk, !model.active || model.phase != .confirming else { return }
         guard VoiceInput.authorized else {                // the first hold asks; the next one listens
             VoiceInput.authorize { [weak self] problem in
                 if let problem { self?.finishWithError(task: "Hold Fn to talk", problem) }
@@ -205,8 +206,16 @@ final class AppController: NSObject {
     }
 
     // ------------------------------------------------------------ a run
+    /// The person's addition to the running task (typed in the HUD, or said with Fn while it runs).
+    func amend(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard model.active, !t.isEmpty else { return }
+        engine.send(["type": "amend", "id": model.runID, "text": t])
+        model.did("Added to task: \(t.count > 40 ? String(t.prefix(39)) + "…" : t)")
+    }
+
     func startRun(task: String, context: AX.Context, followUp: PriorResult? = nil) {
-        if model.active { return }
+        if model.active { amend(task); return }
         if let problem = settings.problem {
             finishWithError(task: task, problem)
             showSettings()
@@ -392,6 +401,8 @@ final class AppController: NSObject {
             let text = (m["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { model.thought = text.replacingOccurrences(of: "\n", with: " ") }
             if let u = m["usage"] as? [String: Any] { model.cost = u["cost_usd"] as? Double ?? model.cost }
+        case "requirements":
+            model.requirements = RunModel.Requirement.list(m["items"])
         case "step":
             model.turn = m["turn"] as? Int ?? model.turn
             for l in RunModel.toolLines(m["actions"] as? [String] ?? []) { model.did(l) }
@@ -487,6 +498,17 @@ final class AppController: NSObject {
             // an app the agent opened with the shell: bring it to the front (see AppFocus)
             let name = m["app"] as? String, bundle = m["bundle"] as? String, url = m["url"] as? String
             Task { @MainActor in
+                while self.model.phase == .paused && !self.model.stopping {     // no window switch while paused
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                if self.model.stopping || !self.model.active {
+                    self.engine.reply(id, ["stop": "stopped from the Legato app"])
+                    return
+                }
+                if self.pausedSincePlan, m["step"] as? Bool == true {   // a focus step: look again first, like will_act
+                    self.replan(id)
+                    return
+                }
                 let ok = await AppFocus.bring(name: name, bundle: bundle, url: url)
                 self.engine.reply(id, ["ok": ok, "front": NSWorkspace.shared.frontmostApplication?.localizedName ?? ""])
             }

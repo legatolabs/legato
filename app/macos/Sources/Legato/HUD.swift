@@ -17,8 +17,8 @@ final class HUDController {
 
     init(model: RunModel, actions: HUDActions) {
         self.model = model
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: HUDController.width, height: 64),
-                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        panel = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: HUDController.width, height: 64),
+                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -96,11 +96,13 @@ struct HUDActions {
     var history: () -> Void
     var close: () -> Void
     var settings: () -> Void
+    var amend: (String) -> Void = { _ in }
 }
 
 struct HUDView: View {
     @ObservedObject var model: RunModel
     let actions: HUDActions
+    @State private var addition = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -168,8 +170,48 @@ struct HUDView: View {
                     .lineLimit(2)
                     .padding(.leading, 20)
             }
+            if !model.requirements.isEmpty {
+                checklist
+            }
+            if !model.stopping {
+                TextField("Add to task…", text: $addition)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.line, lineWidth: 1))
+                    .padding(.leading, 20)
+                    .onSubmit {
+                        let t = addition.trimmingCharacters(in: .whitespacesAndNewlines)
+                        addition = ""
+                        if !t.isEmpty { actions.amend(t) }
+                    }
+                    .accessibilityLabel("Add to task")
+            }
         }
         .animation(.easeOut(duration: 0.15), value: model.feed.count)
+        .animation(.easeOut(duration: 0.15), value: model.requirements)
+    }
+
+    private var checklist: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(model.requirements.suffix(8)) { r in
+                HStack(spacing: 6) {
+                    Image(systemName: r.glyph)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(r.status == "verified" ? Theme.neon : Theme.dim)
+                    Text(r.id).font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    Text(r.text).lineLimit(1).truncationMode(.tail)
+                        .strikethrough(r.status == "cancelled")
+                }
+                .help(r.evidence.isEmpty ? r.status : "\(r.status): \(r.evidence)")
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundColor(Theme.dim)
+        .padding(.leading, 20)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Requirements")
     }
 
     private var confirm: some View {

@@ -148,7 +148,7 @@ struct CommandBarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.active {
+            if model.active && state.mode != .listening {
                 busy
             } else if state.mode == .model {
                 picker

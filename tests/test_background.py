@@ -1640,3 +1640,11 @@ def test_read_control_centers_use_the_owned_window_and_omit_disabled_or_off_wind
     lines = e.read(include_points=True).splitlines()
     assert '- button "Apply" [center x=33, y=34]' in lines
     assert all("center" not in line for line in lines if '"Outside"' in line or '"Disabled"' in line)
+
+
+def test_focus_window_is_its_own_window_or_a_refusal():
+    e, _ = env()
+    assert e.focus_window("TextEdit") == "focused TextEdit"
+    assert e.focus_window("textedit.app") == "focused TextEdit"
+    said = e.focus_window("Finder")
+    assert said.startswith("not available in background mode") and "TextEdit" in said and "Finder" in said
