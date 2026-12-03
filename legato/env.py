@@ -296,6 +296,11 @@ class Env:
         frame = self._shot()
         return _ScreenSample(frame, digest(frame))
 
+    def focus_window(self, title: str) -> str:
+        """Bring the window whose title or app name is `title` to the front: "focused <name>", or "not found:
+        <title>; open windows: <list>". Desktops that can do it override this."""
+        return "focus_window is not available on this desktop"
+
     def observe(self) -> Obs:
         t = time.monotonic()
         b = self._shot()

@@ -28,6 +28,9 @@ import re
 import time
 from typing import TYPE_CHECKING, Callable
 
+from legato.requirements import NOTE as REQUIREMENTS_NOTE
+from legato.requirements import SCHEMA as REQUIREMENTS
+from legato.requirements import UNDO_NOTE, Requirements, undos, watches
 from legato.rl.policy import PolicyError
 from legato.safety import Denied, Stopped, Unavailable
 from legato.tools import ToolCall, clip
@@ -63,6 +66,8 @@ the list (an item of a menu the list opens, a button of a dialog it opens): the 
 screen as it is then. The screen now is {w}x{h} pixels; "at" is [x, y] in its pixels, from the top-left corner.
 - {{"wait": 5}}: only for something that keeps loading for several seconds. After every action the screen is \
 already waited for until it stops changing, before the next action runs: do not add waits between actions.
+- {{"type_value": "R1.ticker"}}: types the value stored under that requirement, exactly, where the keyboard focus is.
+- {{"focus": "<window title or app name>"}}: brings that window to the front, faster than the taskbar or dock.
 Prefer reliable keyboard shortcuts. Save files in their current format. If something was not found or did not work, \
 do it another way."""
 
@@ -78,9 +83,10 @@ ACT_TOOL = {"type": "function", "function": {
             "amount": {"type": "number"}, "drag": {"type": "string"}, "to": {"type": "string"},
             "at": {"type": "array", "items": {"type": "number"}},
             "to_at": {"type": "array", "items": {"type": "number"}},
-            "wait": {"type": "number"}}}},
+            "wait": {"type": "number"}, "type_value": {"type": "string"}, "focus": {"type": "string"}}}},
         "answer": {"type": "string", "description": "with done: what the task asked to find out, if anything; "
-                                                    "with fail: why"}},
+                                                    "with fail: why"},
+        "requirements": REQUIREMENTS},
         "required": ["status", "actions"]}}}
 
 POINTER_SYSTEM = """You find things on a screenshot of a computer desktop ({w}x{h} pixels). You are given a \
@@ -128,6 +134,8 @@ def inert(x: dict) -> bool:
     """A planner action that only edits the focused field: text without a line break, or one of INERT_KEYS."""
     if "type" in x:
         return "\n" not in str(x["type"]) and "\r" not in str(x["type"])
+    if "type_value" in x:
+        return True
     if "key" in x:
         return "+".join(k.strip().lower() for k in str(x["key"]).split("+") if k.strip()) in INERT_KEYS
     return False
@@ -292,6 +300,9 @@ class Pointing:
         # the harness's bash and applescript tools, if it has them: the planner may then name commands to run
         self.shell = tuple(k for k, t in (("shell", "bash"), ("applescript", "applescript")) if t in h.tools)
         self.notes = ""                         # the planner's own notes (Planner(notes=True)), given back every call
+        self.reqs = Requirements(watch=watches(task))   # the task's requirements, kept and shown at every call
+        self.warnings: list[str] = []           # for the next call: what was not taken, near misses, undone work
+        self.undos = 0                          # undo keys sent in the latest batch
 
     @property
     def ended(self) -> bool:
@@ -309,7 +320,15 @@ class Pointing:
         first = max(0, len(self.history) - 40)
         ran = "\n".join(f"{first + i + 1}. {x}" for i, x in enumerate(self.history[first:])) or "nothing yet"
         kept = f"\n\nYour notes:\n{self.notes}" if self.notes else ""
-        content = [{"type": "text", "text": f"Task: {self.task}{kept}\n\nRun so far:\n{ran}\n\n{why}"}]
+        if self.undos >= 3:
+            self.warnings.append(UNDO_NOTE.format(n=self.undos))
+        self.undos = 0
+        pinned = f"\n\n{self.reqs.pinned()}" if self.reqs else ""
+        warned = "".join(f"\nWarning: {w}" for w in self.warnings)
+        if warned:
+            warned = "\n" + warned
+        self.warnings = []
+        content = [{"type": "text", "text": f"Task: {self.task}{pinned}{kept}{warned}\n\nRun so far:\n{ran}\n\n{why}"}]
         shown = pick_frames(self.frames)
         for n, f in shown:
             url = h._image_url(base64.b64encode(small_png(f)).decode())
@@ -324,6 +343,7 @@ class Pointing:
             system += SHELL_NOTE.format(shell=p.shell_name or getattr(h.tools.get("bash"), "runs", "") or "bash", osa=OSA_NOTE.format() if "applescript" in self.shell else "")
         if p.notes:
             system += NOTES_NOTE
+        system += REQUIREMENTS_NOTE.format(action='{"type_value": "R1.ticker"}')
         msgs = [{"role": "system", "content": system + (PROGRESS_NOTE if h.progress_note else "")},
                 {"role": "user", "content": content}]
         rec = p.client.chat(msgs, max_tokens=p.max_tokens, temperature=p.temperature,
@@ -333,7 +353,8 @@ class Pointing:
         a = _args(rec)
         status = str(a.get("status") or "").lower()
         acts = [x for x in _actions(a) if
-                any(k in x for k in ("click", "key", "type", "scroll", "drag", "wait") + self.shell)][: p.max_steps]
+                any(k in x for k in ("click", "key", "type", "scroll", "drag", "wait", "type_value", "focus") + self.shell)
+                ][: p.max_steps]
         noted = isinstance(a.get("notes"), str) and bool(a["notes"].strip())
         if status not in ("continue", "done", "fail"):
             status = "continue" if acts or noted else "fail"
@@ -346,6 +367,11 @@ class Pointing:
             notes = a.get("notes").strip()[:300] if isinstance(a.get("notes"), str) else ""
             status, a = "fail", {**a, "answer": a.get("answer") or "the planner gave no actions to run, three calls in a row"
                                  + (f" (its notes: {notes})" if notes else "")}
+        if a.get("requirements") is not None:
+            self.warnings += self.reqs.merge(_items(a["requirements"]))
+        refusal = self.reqs.gate() if status == "done" and self.reqs else None
+        if refusal:
+            status, acts, empty, self.empty = "continue", [], False, 0
         if p.notes and isinstance(a.get("notes"), str) and a["notes"].strip():
             self.notes = a["notes"].strip()[:NOTES_MAX]
         progress = " ".join(str(a.get("progress") or "").split())[:400]
@@ -369,7 +395,10 @@ class Pointing:
         self.frames.clear()
         self.status, self.pending = status, (acts if status == "continue" else [])
         self.why = ("next", "Those actions ran. This is the screen now.")
-        if empty and status == "continue":
+        if refusal:
+            self.why = ("refused", f"{refusal}\nThis is the screen now.")
+            entry["refused"] = True
+        elif empty and status == "continue":
             self.why = ("empty", "Your last reply had no actions, so nothing ran" + (" (your notes are kept)" if p.notes else "") +
                         ". Give the next actions to run now, or done, or fail with why. This is the screen now.")
         if status == "done" and not self.answer and self.ask and key != "answer" and \
@@ -426,6 +455,14 @@ class Pointing:
         """A planned action as a legato Action: (action, what it is on, None), or (None, None, why not)."""
         from legato.actions import parse as parse_action
         h, ep = self.h, self.ep
+        if isinstance(x.get("focus"), str) and x["focus"].strip():     # the desktop brings the window up
+            return ToolCall("focus", {"window": x["focus"].strip()}), None, None
+        if "type_value" in x:
+            v = self.reqs.value(str(x["type_value"]))
+            if v is None:
+                return None, None, f'there is no stored value "{x["type_value"]}"; the actions after it were not run'
+            a, why = parse_action({"action": "type", "text": v}, ep.w, ep.h)
+            return a, None, None
         for k in self.shell:                    # a command: run by the harness's tool, no screen needed
             if isinstance(x.get(k), str) and x[k].strip():
                 return (ToolCall("bash", {"command": x[k]}) if k == "shell" else
@@ -488,7 +525,7 @@ class Pointing:
                 self.running.append((a, what, x))
         for i, (_a, _what, x) in enumerate(self.running):
             nxt = self.running[i + 1][2] if i + 1 < len(self.running) else None
-            self.quick.append(inert(x) and nxt is not None and ("key" in nxt or "type" in nxt))
+            self.quick.append(inert(x) and nxt is not None and any(k in nxt for k in ("key", "type", "type_value")))
         return [a for a, _what, _x in self.running]
 
     def ran(self, png: bytes, result: str | None = None) -> str:
@@ -498,7 +535,12 @@ class Pointing:
         if isinstance(a, ToolCall):
             k = "shell" if a.name == "bash" else a.name
             said = f"{k}: {clip(str(x.get(k)), 600)}\n   -> {clip(str(result or '').strip(), SHELL_OUT)}"
+            self.reqs.observe(str(result or ""))
         else:
+            if "type" in x:
+                self.warnings += self.reqs.near_misses(str(x["type"]))
+            if "key" in x:
+                self.undos += undos(str(x["key"]))
             said = f'{a.describe()} on "{what}"' if what else a.describe()
         self.history.append(said)
         self.frames.append((len(self.history), png))
@@ -509,6 +551,16 @@ class Pointing:
         self.running, self.pending = [], []
         self.history.append(said)
         self.why = ("denied", "The last action was not allowed and was not run. This is the screen now.")
+
+
+def _items(v) -> list:
+    """The requirements of a reply: a list, one object, or the list as a JSON string."""
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return []
+    return [v] if isinstance(v, dict) else v if isinstance(v, list) else []
 
 
 def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
@@ -578,7 +630,7 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
                 for a, quick in zip(actions, list(s.quick)):
                     if isinstance(a, ToolCall):     # a command: its output goes into the list the planner reads
                         t1 = time.monotonic()
-                        out = h.call_tool(a)
+                        out = env.focus_window(a.args["window"]) if a.name == "focus" else h.call_tool(a)
                         elapsed = time.monotonic() - t1
                         timing["act_s"] += elapsed
                         timing["shell"] = timing.get("shell", 0) + 1
@@ -621,6 +673,9 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
             res.done, res.failed = s.status == "done", s.status == "fail"
             res.actions.append("done" if res.done else "fail")
             res.answer = s.answer
+        res.requirements, res.refused_done = s.reqs.to_list(), s.reqs.refused
+        if res.done and s.reqs:
+            res.answer = f"{res.answer}\n\nRequirements:\n{s.reqs.summary()}".strip()
         if not ended:
             res.status = ("stopped" if res.stopped else "max_steps" if res.error and res.error == s.error else
                           "error" if res.error else "done" if res.done else "failed")

@@ -42,6 +42,8 @@ from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError, RequestBud
 from legato.safety import Denied, Stopped, Unavailable, NeedsYes
 from legato.tools import Tool, ToolCall
 from legato import plan as plans
+from legato.requirements import NOTE as REQUIREMENTS_NOTE
+from legato.requirements import UNDO_NOTE, Requirements, undos, watches
 
 if TYPE_CHECKING:
     from legato.delegate import Planner
@@ -302,6 +304,7 @@ class Episode:
     mw: int
     mh: int
     turns: list = field(default_factory=list)   # {"role": "user", "pngs": [b64...]} / {"role": "assistant", "text"}
+    requirements: Requirements = field(default_factory=Requirements)   # plan mode: kept and shown at every call
 
 
 @dataclass
@@ -317,6 +320,8 @@ class Plan:
     cut_off: bool = False       # the reply hit the token limit before any action (a thinking model ran out of room)
     invalid: str = ""           # plan mode: why a step could not be read; it and the steps after it did not run
     handoff: bool = False       # yield to the person after the preceding steps finish
+    warnings: list = field(default_factory=list)  # plan mode: requirements not taken, shown with this plan's results
+    reqs: Requirements | None = None              # plan mode: the run's requirements (Episode.requirements)
 
 
 # How a run ended (RunResult.status); docs/python.md has the table of what to do about each:
@@ -378,6 +383,8 @@ class RunResult:
     planner: dict = field(default_factory=dict)   # with a planner: its calls, by trigger, seconds, tokens, cost, notes
     trace: list = field(default_factory=list)     # each turn, in order (with a planner: each planner call too)
     status: RunStatus = "error"  # how it ended (RunStatus above); every run sets it
+    requirements: list = field(default_factory=list)  # with a planner or plan=True: the task's requirements at the end
+    refused_done: int = 0       # done calls refused while a requirement was not verified
 
     def report(self) -> str:
         tot = {k: sum(t.get(k, 0.0) for t in self.timings) for k in ("model_s", "act_s", "settle_s", "obs_s", "tool_s")}
@@ -593,7 +600,7 @@ class Harness:
             png = resize_png(png, (ep.mw, ep.mh))
         return base64.b64encode(png).decode()
 
-    def _messages(self, task: str, w: int, h: int, turns: list) -> list:
+    def _messages(self, task: str, w: int, h: int, turns: list, pinned: str = "") -> list:
         """System + task, then one user turn per observation and one assistant turn per reply. Old screenshots are
         replaced by a placeholder `fold` at a time, so the prefix stays identical for several turns."""
         if self.plan_mode:
@@ -609,6 +616,7 @@ class Harness:
                              "end the plan with auth_handoff. The person completes it in the app.")
             if self.progress_note:
                 sys_text += plans.PROGRESS_NOTE
+            sys_text += REQUIREMENTS_NOTE.format(action='a type_value step (ref "R1.ticker")')
         else:
             sys_text = (self.system or SYSTEM).format(w=w, h=h, coords=COORDS[self.coords], batch=self.max_batch or "several")
         if not self.native_tools:
@@ -624,7 +632,7 @@ class Harness:
         msgs, seen, first = [{"role": "system", "content": sys_text}], 0, True
         for t in turns:
             if t["role"] == "user":
-                parts = [{"type": "text", "text": f"Task: {task}"}] if first else []
+                parts = [{"type": "text", "text": f"Task: {task}" + (f"\n\n{pinned}" if pinned else "")}] if first else []
                 first = False
                 if t.get("note"):
                     parts.append({"type": "text", "text": t["note"]})
@@ -706,7 +714,7 @@ class Harness:
     def begin(self, task: str, png: bytes) -> Episode:
         w, h = png_size(png)
         mw, mh = self._size(w, h)
-        ep = Episode(task, w, h, mw, mh)
+        ep = Episode(task, w, h, mw, mh, requirements=Requirements(watch=watches(task)))
         ep.turns.append({"role": "user", "pngs": [self._png(ep, png)]})
         return ep
 
@@ -725,7 +733,8 @@ class Harness:
 
     def decide(self, ep: Episode) -> Plan:
         """One model call: the actions to run next. Raises PolicyError when the call fails."""
-        msgs = self._messages(ep.task, ep.mw, ep.mh, ep.turns)
+        msgs = self._messages(ep.task, ep.mw, ep.mh, ep.turns,
+                              pinned=ep.requirements.pinned() if self.plan_mode else "")
         names = CLAUDE_STYLE_ACTIONS + (["screenshot"] if self.screenshot_action else [])
         if self.plan_mode:
             actions = plans.step_actions(*self._plan_can())
@@ -812,10 +821,13 @@ class Harness:
     def _decide_plan(self, rec: dict, msgs: list, ep: Episode) -> Plan:
         """A plan reply: its steps, in order, as Action / ToolCall / plans.FindClick / plans.WaitFor; done or fail last
         (asked for: run() decides whether it counts)."""
-        plan = Plan(rec, msgs, [], [])
+        plan = Plan(rec, msgs, [], [], reqs=ep.requirements)
         text = (rec.get("content") or "").strip()
         if text and rec.get("tool_calls"):
             plan.reply.append(text[:2000])
+        items = plans.plan_requirements(rec)
+        if items is not None:
+            plan.warnings = ep.requirements.merge(items)
         if self.progress_note:
             note = _progress(rec)
             if note:
@@ -854,6 +866,21 @@ class Harness:
                                     "there is no applescript step on this computer: use the screen")
                     break
                 plan.actions.append(ToolCall("applescript", {k: st[k] for k in ("script", "check") if st.get(k)}))
+                continue
+            if kind == "type_value":
+                ref = str(st.get("ref") or st.get("text") or "")
+                v = ep.requirements.value(ref)
+                if v is None:
+                    plan.invalid = f'there is no stored value "{ref}"'
+                    break
+                plan.actions.append(Action("type", text=v))
+                continue
+            if kind == "focus":
+                title = str(st.get("text") or st.get("window") or "").strip()
+                if not title:
+                    plan.invalid = "focus needs text: the window title or app name"
+                    break
+                plan.actions.append(ToolCall("focus", {"window": title}))
                 continue
             if kind == "shell":
                 if shell is None or not isinstance(st.get("command"), str):
@@ -921,14 +948,26 @@ class Harness:
                 timing["find_s"] = timing.get("find_s", 0.0) + time.monotonic() - t
         checked_screen = None
         n = len(plan.actions)
+        reqs, warned, undone = plan.reqs, list(plan.warnings), 0
         for i, st in enumerate(plan.actions, 1):
             checked_screen = None
             try:
-                if isinstance(st, ToolCall):
+                if isinstance(st, ToolCall) and st.name == "focus":
+                    out = env.focus_window(st.args["window"])
+                    results.append(f"focus result:\n{out}")
+                    if reqs is not None:
+                        reqs.observe(out)
+                    changed, check = True, None
+                    if not out.startswith("focused"):
+                        stop = f"step {i} (focus): {out[:300]}"
+                        break
+                elif isinstance(st, ToolCall):
                     t = time.monotonic()
                     out = self.call_tool(st)
                     timing["tool_s"] = timing.get("tool_s", 0.0) + time.monotonic() - t
                     results.append(f"{st.name} result:\n{out}")
+                    if reqs is not None:
+                        reqs.observe(out)
                     changed = True
                     check = not plans.tool_failed(out)
                     if check and self.strict_done and not plans.printed(out):
@@ -972,6 +1011,10 @@ class Harness:
                         break
                     acted(env.act(st))
                     changed, check = True, None
+                    if reqs is not None and st.type == "type" and st.text:
+                        warned += reqs.near_misses(st.text)
+                    if st.type == "key":
+                        undone += undos(st.keys or "")
                     if st.x is not None:
                         last_xy = (st.x, st.y)
             except RuntimeError as e:          # no text reader here
@@ -992,6 +1035,14 @@ class Harness:
                               "done was not taken: it counts only in a plan of its own, once you have seen the "
                               "screen your steps left.") + " Look at the screen, then call done if it is finished.")
             plan.done = False
+        if plan.done and reqs:
+            refusal = reqs.gate()
+            if refusal:
+                notes.append(refusal)
+                plan.done = False
+        if undone >= 3:
+            warned.append(UNDO_NOTE.format(n=undone))
+        notes += [f"Warning: {w}" for w in warned]
         if plan.failed and stop:                # fail was never reached: the model sees why the plan stopped first
             plan.failed = False
         timing["plan_steps"], timing["plan_ran"] = n, ran
@@ -1234,6 +1285,10 @@ class Harness:
                         break
                     asked, note = turn + 1, ANSWER_ASK       # one more turn to read the answer off the screen
             self.feed(ep, plan, pngs or [seen], results, note)
+        reqs = ep.requirements
+        res.requirements, res.refused_done = reqs.to_list(), reqs.refused
+        if res.done and reqs:
+            res.answer = f"{res.answer}\n\nRequirements:\n{reqs.summary()}".strip()
 
 
 def _answer(rec: dict, actions: list) -> str:
@@ -1258,7 +1313,7 @@ def _answer(rec: dict, actions: list) -> str:
         except ValueError:
             return match.group()
         steps = plans.plan_steps({"content": raw}) if isinstance(obj, dict) else None
-        if steps and all(step.get("action") in plans.STEP_ACTIONS for step in steps):
+        if steps and all(step.get("action") in plans.STEP_ACTIONS + plans.VALUE_ACTIONS for step in steps):
             return ""
         return match.group()
 
