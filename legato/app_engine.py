@@ -1001,6 +1001,7 @@ class Run:
                     break
                 self._publish()
                 if amends:
+                    idle = 0
                     self.record.setdefault("amends", []).extend(amends)
                     if hasattr(ep, "task"):
                         ep.task += "".join(f"\n\nAdded by the person while it ran: {a}" for a in amends)
