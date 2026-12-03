@@ -926,3 +926,4 @@ def test_a_focus_held_through_a_pause_replans_instead_of_switching(tmp_path):
     env = app_env(link, _Run(), gui=FakeGui())
     with pytest.raises(Replan):
         env._activate("Finder")
+    assert next(m for m in link.sent if m.get("method") == "focus")["step"] is True

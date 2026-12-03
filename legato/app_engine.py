@@ -634,13 +634,12 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
             r = link.request("focus", **target)
             if r.get("stop"):
                 raise safety.Stopped(r["stop"])
-            if not r.get("replan"):
-                self.waiter.settle("click")
+            self.waiter.settle("click")
 
         # -------------------------------------------------- the person
         def _activate(self, app: str) -> bool:
             """focus_window's last step, done by the app, which has Accessibility access."""
-            r = link.request("focus", app=app)
+            r = link.request("focus", app=app, step=True)
             if r.get("stop"):
                 raise safety.Stopped(r["stop"])
             if r.get("replan"):
