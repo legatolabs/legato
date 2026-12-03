@@ -989,7 +989,8 @@ class Run:
                 if stopped:
                     status, message = "stopped", stopped
                     break
-                if not note and (plan.done or plan.failed):
+                amends = self._take_amends()
+                if not note and (plan.done or plan.failed) and not amends:
                     # the done step's own words, not the whole reply (which can carry the step's JSON too)
                     status, message = ("done" if plan.done else "failed"), _answer(plan.rec, plan.actions) or text
                     break
@@ -999,7 +1000,6 @@ class Run:
                                                    f"may cost (${cap:.2f}). You can allow more in Settings.")
                     break
                 self._publish()
-                amends = self._take_amends()
                 if amends:
                     self.record.setdefault("amends", []).extend(amends)
                     if hasattr(ep, "task"):
