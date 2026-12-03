@@ -160,8 +160,10 @@ foreach ($x in $ws) { [Console]::Out.WriteLine('W' + [char]9 + $x.MainWindowTitl
 
 
 def ps_quote(s: str) -> str:
-    """A PowerShell single-quoted string: its quotes are ' and the curly ‘ ’ ‚ ‛, each doubled to be literal."""
-    return "'" + re.sub("([\u0027\u2018\u2019\u201a\u201b])", r"\1\1", s.replace('"', "")) + "'"
+    """`s` as a PowerShell expression with no double quote in it: single-quoted (its quotes are ' and the curly
+    ‘ ’ ‚ ‛, each doubled to be literal), with any " as [char]34."""
+    parts = ["'" + re.sub("([\u0027\u2018\u2019\u201a\u201b])", r"\1\1", p) + "'" for p in s.split('"')]
+    return parts[0] if len(parts) == 1 else "(" + "+[char]34+".join(parts) + ")"
 
 
 def powershell(shell: Callable[[str, float], str], title: str, timeout_s: float = FOCUS_TIMEOUT_S) -> str:
@@ -184,9 +186,13 @@ def powershell(shell: Callable[[str, float], str], title: str, timeout_s: float 
 
 # ---- Linux (X11) ------------------------------------------------------------------------------------------------
 
-LIST_X11 = ("for w in $(xdotool search --onlyvisible --name . 2>/dev/null); do "
-            "printf 'W\\t%s\\t%s\\n' \"$w\" \"$(xdotool getwindowname \"$w\" 2>/dev/null)\"; done; "
-            "for w in $(xdotool search --onlyvisible --class {q} 2>/dev/null); do printf 'C\\t%s\\n' \"$w\"; done")
+# Visible windows first, then the window manager's other clients (minimised ones); C marks a class or instance name
+# equal to the query (xdotool's patterns ignore case).
+LIST_X11 = ("for w in $({{ xdotool search --onlyvisible --name . 2>/dev/null; "
+            "xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -o '0x[0-9a-fA-F]*' | while read h; do printf '%d\\n' $h; done; "
+            "}} | awk '!s[$0]++'); do printf 'W\\t%s\\t%s\\n' \"$w\" \"$(xdotool getwindowname \"$w\" 2>/dev/null)\"; done; "
+            "for w in $(xdotool search --class {q} 2>/dev/null; xdotool search --classname {q} 2>/dev/null); do "
+            "printf 'C\\t%s\\n' \"$w\"; done")
 # windowactivate needs a window manager (_NET_ACTIVE_WINDOW), as wmctrl does; a bare X server gets raise + focus.
 ACTIVATE_X11 = ("w={w}; f() {{ xdotool getactivewindow 2>/dev/null || xdotool getwindowfocus 2>/dev/null; }}; "
                 "timeout 3 xdotool windowactivate --sync $w >/dev/null 2>&1 || timeout 3 wmctrl -i -a $w >/dev/null 2>&1; "
@@ -211,7 +217,7 @@ def x11(run: Callable[[str], Any], title: str) -> str:
     q = title.strip()
     if not q:
         return not_found(title, [])
-    out = run(LIST_X11.format(q=shlex.quote(_ere(q))))
+    out = run(LIST_X11.format(q=shlex.quote("^" + _ere(q) + "$")))
     windows = x11_windows(out if isinstance(out, str) else getattr(out, "stdout", "") or "")
     w = pick([(i, t, title if a else "") for i, t, a in windows], title)
     if w is None:

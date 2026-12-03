@@ -113,6 +113,8 @@ def test_powershell_script_is_bounded_quotes_the_title_and_reads_the_answer():
     assert focus.powershell(shell, "it’s notes") == "focused notes.txt - Notepad"
     cmd, timeout_s = sent[0]
     assert timeout_s <= 10 and '"' not in cmd and "$q = 'it’’s notes'" in cmd
+    focus.powershell(shell, 'say "hi"')
+    assert '"' not in sent[1][0] and "$q = ('say '+[char]34+'hi'+[char]34+'')" in sent[1][0]
     assert focus.powershell(lambda c, t: "none\nW\tBook1 - Excel\n[exit 0]", "Word") == \
         "not found: Word; open windows: Book1 - Excel"
     assert focus.powershell(lambda c, t: "failed\tBook1 - Excel\nW\tBook1 - Excel\n", "excel").startswith(
@@ -138,9 +140,9 @@ class Xdo:
     def __call__(self, cmd):
         self.sent.append(cmd)
         if "getwindowname" in cmd:
-            q = cmd.split("--class ")[1].split(" 2>")[0].strip("'").lower()
+            q = cmd.split("--class ")[1].split(" 2>")[0].strip("'^$").lower()
             return "".join(f"W\t{w}\t{t}\n" for w, (t, _) in self.wins.items()) + \
-                "".join(f"C\t{w}\n" for w, (_, c) in self.wins.items() if q in c.lower())
+                "".join(f"C\t{w}\n" for w, (_, c) in self.wins.items() if q == c.lower())
         w = cmd.split(";")[0].split("=")[1]
         return f"F\t{self.active or w}\n"
 
@@ -151,7 +153,7 @@ def test_x11_picks_by_title_or_class_and_activates_with_fallbacks():
     assert "windowactivate --sync $w" in run.sent[1] and "wmctrl -i -a" in run.sent[1] and run.sent[1].startswith("w=12;")
     assert focus.x11(run, "firefox") == "focused Mozilla Firefox"
     assert focus.x11(run, "a.b") .startswith("not found: a.b; open windows: one - xterm")
-    assert "--class 'a\\.b'" in run.sent[-1]                 # a literal, not a pattern
+    assert "--class '^a\\.b$'" in run.sent[-1]               # the whole name, as a literal
     assert focus.x11(Xdo(active="11"), "two").startswith("could not bring two - xterm to the front")
 
 
