@@ -360,6 +360,13 @@ def hide_x11_terminal() -> Callable[[], None]:
         return lambda: None
 
 
+def _sh(cmd: str) -> str:
+    try:
+        return subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, timeout=10).stdout
+    except subprocess.TimeoutExpired:
+        return ""
+
+
 class LocalEnv(Env):
     """This computer's primary screen. `mac_cmd` sends Ctrl shortcuts as Cmd on macOS, since models learn Linux and
     Windows shortcuts (ctrl+c, ctrl+s). `confirm(description) -> bool` is asked before a risky action
@@ -594,6 +601,15 @@ class LocalEnv(Env):
             # that would delete or overwrite is worth one question even if the focus did move
             return None, (typed if safety.text_risk(typed) else "")
         return None, typed
+
+    def focus_window(self, title: str) -> str:
+        """Windows: user32; Linux: xdotool on this X display."""
+        from legato import focus
+        if sys.platform == "win32":
+            return focus.win32(title)
+        if sys.platform.startswith("linux") and os.environ.get("DISPLAY"):
+            return focus.x11(_sh, title)
+        return super().focus_window(title)
 
     def _front(self) -> str | None:
         """The bundle id of the app in front (macOS), to bring it back after the person answers in the terminal."""

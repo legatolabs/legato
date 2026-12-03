@@ -51,6 +51,15 @@ while ($true) {
   if ($up -eq $null -or [System.Windows.Automation.Automation]::Compare($up, $desk)) { break }
   $win = $up
 }
+$want = __WINDOW__
+if ($want) {
+  $tops = $desk.FindAll($S::Children, [System.Windows.Automation.Condition]::TrueCondition)
+  $hit = $null
+  foreach ($t in $tops) { if ([string]$t.Current.Name -eq $want) { $hit = $t; break } }
+  if ($hit -eq $null) { foreach ($t in $tops) { if (([string]$t.Current.Name).ToLower().Contains($want.ToLower())) { $hit = $t; break } } }
+  if ($hit -eq $null) { [Console]::Out.WriteLine('#nowindow'); return }
+  $win = $hit
+}
 $web = New-Object System.Windows.Automation.AndCondition (New-Object $PC ($A::ControlTypeProperty, $C::Document)),
   (New-Object System.Windows.Automation.OrCondition (New-Object $PC ($A::FrameworkIdProperty, 'Chrome')),
     (New-Object $PC ($A::FrameworkIdProperty, 'Gecko')))
@@ -122,10 +131,13 @@ QUIET_TYPES = {"Pane", "Group", "Custom", "ScrollBar", "Thumb", "Separator", "Im
 SKIP_TYPES = {"ScrollBar", "Thumb", "TitleBar"}                # left out with all they hold
 
 
-def script(max_chars: int = 8000, max_nodes: int = 4000, max_depth: int = 60, max_s: float = 8.0) -> str:
-    """The PowerShell that prints the foreground window's elements; `outline` turns its output into the text."""
+def script(max_chars: int = 8000, max_nodes: int = 4000, max_depth: int = 60, max_s: float = 8.0,
+           window: str | None = None) -> str:
+    """The PowerShell that prints the foreground window's elements (or those of the top-level window titled
+    `window`, else whose title contains it); `outline` turns its output into the text."""
+    from legato.focus import ps_quote
     text = min(max(int(max_chars), 1), 200_000)
-    out = SCRIPT
+    out = SCRIPT.replace("__WINDOW__", ps_quote(window or ""))
     for k, v in (("__NODES__", max_nodes), ("__TEXT__", text), ("__OUT__", 4 * text + 4000), ("__DEPTH__", max_depth),
                  ("__MS__", int(max_s * 1000))):
         out = out.replace(k, str(int(v)))
@@ -255,3 +267,25 @@ def read(shell: Callable[[str, float], str], max_chars: int = 8000, timeout_s: f
     on the Windows machine (`legato.tools.local_shell` on this one). In a browser it is the page only."""
     command = script(max_chars, max_s=min(8.0, max(0.0, timeout_s)))
     return outline(shell(command, timeout_s), max_chars)
+
+
+def text(shell: Callable[[str, float], str], window: str | None = None, max_chars: int = 50_000,
+         timeout_s: float = 10.0) -> str:
+    """The plain text of the foreground window, or of the window titled `window`: its title, then each element's name
+    and value, one per line, unquoted (for `legato.requirements.check_strings`). Bounded by `timeout_s`. Raises
+    LookupError when no window has that title."""
+    raw = shell(script(max_chars, max_s=min(8.0, max(0.0, timeout_s - 2.0)), window=window), timeout_s)
+    out: list[str] = []
+    for line in (raw or "").splitlines():
+        line = line.rstrip("\r")
+        if line.startswith("#nowindow"):
+            raise LookupError(f"no window titled {window!r}")
+        if line.startswith("[exit ") or line.startswith("#stopped"):
+            continue
+        parts = line.split("\t")
+        if line.startswith(("#window", "#page")):
+            out += [_unesc(x) for x in parts[1:] if x]
+        elif len(parts) >= 4 and "p" not in parts[2]:
+            out += [_unesc(x) for x in parts[3:5] if x]
+    return "\n".join(out)[:max_chars]
+
