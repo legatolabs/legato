@@ -709,7 +709,9 @@ class LocalEnv(Env):
         return None, typed
 
     def focus_window(self, title: str) -> str:
-        """Windows: user32; Linux: xdotool on this X display."""
+        """macOS: activate and AXRaise; Windows: user32; Linux: xdotool on this X display."""
+        if getattr(self, "mac", False):
+            return mac_focus(title, self._activate)
         from legato import focus
         if sys.platform == "win32":
             return focus.win32(title)
@@ -736,11 +738,6 @@ class LocalEnv(Env):
                 time.sleep(0.5)
             except (OSError, subprocess.SubprocessError):
                 pass
-
-    def focus_window(self, title: str) -> str:
-        if self.mac:
-            return mac_focus(title, self._activate)
-        return super().focus_window(title)
 
     def _activate(self, app: str) -> bool:
         return mac_activate(app)
