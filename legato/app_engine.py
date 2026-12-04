@@ -755,6 +755,7 @@ class Run:
         last turn's check."""
         if self.reqs is None:
             return
+        self.held.clear()                     # a hold lasts only until its own plan's check: never a later plan's
         marked = [str(i.get("id")).strip() for i in plans.plan_requirements(plan.rec) or []
                   if isinstance(i, dict) and str(i.get("status") or "").strip().lower() == "verified" and i.get("id")]
         checks = any(isinstance(a, ToolCall) and a.name == "applescript" and a.args.get("check") for a in plan.actions)
@@ -782,7 +783,8 @@ class Run:
         if not (isinstance(args.get("check"), str) and args["check"].strip()):
             return out
         _, sep, check = out.partition("\n\ncheck (exit 0):\n")
-        if not sep:
+        if not sep:                           # the check failed: what it would have verified stays unverified
+            self.held.clear()
             return out
         self.last_check = check
         warn = [w for rid in sorted(self.held) if (w := self._settle(rid, check))]

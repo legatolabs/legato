@@ -946,3 +946,28 @@ def test_the_ending_fix_does_not_end_a_task_with_open_requirements(tmp_path, mon
     asked = [json.dumps(b["messages"]) for b in server["bodies"]]
     assert "done was refused" in asked[3] and "R1" in asked[3]
     assert rec["status"] == "done" and len(server["bodies"]) == 9
+
+
+def test_a_failed_check_does_not_let_a_later_unrelated_check_verify_its_items(tmp_path):
+    """The deck's read-back fails; the next plan's check reads the same ticker from the sheet. The deck's item must
+    stay unverified: a held item settles only against its own plan's check."""
+    from legato.requirements import Requirements
+    from legato.tools import ToolCall
+    r = Run(FakeLink(), {"id": "h1", "task": "t", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
+            env_factory=lambda run: ScriptEnv())
+    r.reqs = Requirements()
+    r.reqs.merge([{"id": "R1", "text": "Ticker on the deck", "values": {"ticker": "KSTL"}, "status": "done"}])
+
+    def plan(marks, check):
+        args = {"requirements": [{"id": "R1", "status": "verified"}] if marks else []}
+        acts = [ToolCall("applescript", {"script": "x", "check": "y"})] if check else []
+        return type("P", (), {"rec": {"tool_calls": [{"function": {"arguments": json.dumps(args)}}]},
+                              "actions": acts, "warnings": []})()
+    args = {"script": "x", "check": "y"}
+    r._verified_by_check(plan(True, True))
+    assert r.held == {"R1"}
+    r._checked(args, "error: no document (exit 1)")
+    assert r.held == set()
+    r._verified_by_check(plan(False, True))
+    r._checked(args, "ran (exit 0).\n\ncheck (exit 0):\nKSTL")
+    assert r.reqs.items["R1"].status != "verified"
