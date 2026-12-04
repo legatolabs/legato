@@ -826,7 +826,9 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if allowed_apps is not None or not callable(run):
             raise ToolError("desktop_verify(file=...) needs the desktop's shell, which this desktop does not have; "
                             "verify the window's text instead")
-        ask_first(env, f"cat {shlex.quote(path)}")   # a private file asks first, as desktop_shell would
+        from legato.app_engine import _PRIVATE
+        if _PRIVATE.search(path):               # a private file asks first, as desktop_shell would
+            ask_first(env, f"cat {shlex.quote(path)}")
         if windows_screen(env):                 # the path goes in as Base64, so no quote in it can end the string
             p = base64.b64encode(path.encode()).decode()
             cmd = ("[Convert]::ToBase64String([IO.File]::ReadAllBytes("

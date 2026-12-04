@@ -240,3 +240,4 @@ def test_verify_of_a_private_file_on_this_computer_asks_first_like_desktop_shell
         go("/home/me/.ssh/id_rsa")
     assert ran == []
     assert go("/home/me/deal/memo.txt").content[0].text.startswith("1 of 1 present")
+    assert go("/home/me/sudo guide.txt").content[0].text.startswith("1 of 1 present")   # only the path is checked
