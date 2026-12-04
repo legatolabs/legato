@@ -76,7 +76,7 @@ def main(argv=None) -> int:
         usage = ("usage: legato bench COMMAND ...\n\n"
                  "  legato bench wait                        the wait by itself: the same scripted actions on a Docker\n"
                  "                                           desktop with a fixed sleep and with Legato's wait (no model,\n"
-                 "                                           no key, about a minute)\n"
+                 "                                           no key, about two minutes)\n"
                  "  legato bench office generate --out DIR   Legato Office Bench: Excel-to-PowerPoint tasks, as files\n"
                  "                                           and a tasks.json for `legato rl collect` (OSWorld backend)\n"
                  "  legato bench h2h --tasks tasks.json --arm NAME=RUN_DIR ... --ref NAME --out DIR\n"

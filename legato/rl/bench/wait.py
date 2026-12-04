@@ -1,14 +1,16 @@
 """The wait, measured by itself: the same scripted actions on a desktop, once with a fixed sleep after every action and
 once with Legato's wait, which returns when the screen stops changing. No model and no API key.
 
-    legato bench wait                 # needs Docker; about a minute
-    legato bench wait --sleep 5       # OSWorld's fixed sleep; Anthropic's reference loop sleeps 2 s (the default)
+    legato bench wait                 # needs Docker; about two minutes
+    legato bench wait --sleep 5       # a longer fixed sleep; Anthropic's reference loop sleeps 2 s (the default)
     legato bench wait --desktop my_desktop.py:desktop --json
 
 Each run starts from a fresh desktop and performs the same actions: typing commands in a terminal, opening and closing
-a menu and a second window, selecting text. After each action it records how long the loop waited and keeps the
+a menu and a second window, selecting text. Most are drawn within half a second; two take about a second to finish
+(a job printing its progress), as a page load does. After each action it records how long the loop waited and keeps the
 screenshot an agent would be given next. The report says how long each run waited, and for how many actions the two
-runs gave the agent the same screen. The last action is there to show the limit: a command that prints after a second
+runs gave the agent the same screen. It also runs shorter fixed sleeps (0 and 0.5 s), because the obvious fix is to
+sleep less: the report shows how many screens that gets wrong. The last action is there to show the limit: a command that prints after a second
 of silence. A wait that watches the screen returns before that line appears; a fixed 2 s sleep catches it, and misses
 anything slower.
 """
@@ -50,10 +52,12 @@ SCRIPT: list[tuple[Action, str]] = [
     (Action("type", text="exit\n"), "close it"),
     (Action("click", x=300, y=200), "back to the first terminal"),
     (Action("type", text="clear\n"), "clear"),
-    (Action("type", text="printf 'line %s\\n' 1 2 3 4 5\n"), "print five lines"),
+    # two actions whose effect arrives over about a second, as a page load or an opening dialog does
+    (Action("type", text="for i in 1 2 3 4 5 6 7 8; do echo step $i; sleep 0.12; done\n"),
+     "a job that reports progress for a second"),
     (Action("double_click", x=40, y=66), "select a word"),
     (Action("click", x=300, y=300), "deselect"),
-    (Action("type", text="python3 -c 'print(sum(range(10**6)))'\n"), "run a short program"),
+    (Action("type", text="for i in 1 2 3 4 5; do echo row $i; sleep 0.2; done\n"), "another, five lines over a second"),
     (Action("key", keys="ctrl+l"), "clear"),
     (Action("type", text="echo done\n"), "run another command"),
     # last, because a scripted replay cannot look before it acts: the next action would be typed into the command
@@ -98,12 +102,18 @@ def run_once(make: Callable[[int, int], tuple[Any, Any]], fixed_sleep_s: float |
 
 
 def compare(make: Callable[[int, int], tuple[Any, Any]], sleep_s: float = 2.0, repeat: int = 1,
-            script: list[tuple[Action, str]] = SCRIPT, say: Callable[[str], None] = lambda s: None) -> dict:
-    """Run the script `repeat` times each way and compare. Returns the per-action rows and the totals."""
+            script: list[tuple[Action, str]] = SCRIPT, say: Callable[[str], None] = lambda s: None,
+            shorter: tuple[float, ...] = ()) -> dict:
+    """Run the script `repeat` times each way and compare. Returns the per-action rows and the totals. shorter:
+    other fixed sleeps to run as well (0 for none at all), each compared with the screens the `sleep_s` run gave."""
     fixed_runs, settle_runs = [], []
+    short_runs: dict[float, list] = {s: [] for s in shorter}
     for i in range(repeat):
         say(f"run {i + 1} of {repeat}: fixed {sleep_s:g} s sleep...")
         fixed_runs.append(run_once(make, sleep_s, script))
+        for s in shorter:
+            say(f"run {i + 1} of {repeat}: fixed {s:g} s sleep...")
+            short_runs[s].append(run_once(make, s, script))
         say(f"run {i + 1} of {repeat}: Legato's wait...")
         settle_runs.append(run_once(make, None, script))
     rows = []
@@ -120,7 +130,14 @@ def compare(make: Callable[[int, int], tuple[Any, Any]], sleep_s: float = 2.0, r
     settle_wait = sum(r["settle_wait_s"] for r in rows)
     fixed_step = sum(x["step_s"] for run in fixed_runs for x in run) / repeat
     settle_step = sum(x["step_s"] for run in settle_runs for x in run) / repeat
-    return {"sleep_s": sleep_s, "repeat": repeat, "actions": len(script), "rows": rows,
+    others = []
+    for s, runs in short_runs.items():
+        same = [sum(differing_pixels(f[k]["png"], r[k]["png"]) <= SAME_PX for f, r in zip(fixed_runs, runs))
+                for k in range(len(script))]
+        others.append({"sleep_s": s, "wait_s": sum(x["wait_s"] for run in runs for x in run) / repeat,
+                       "total_s": sum(x["step_s"] for run in runs for x in run) / repeat,
+                       "same_screens": sum(same), "same_by_action": same})
+    return {"sleep_s": sleep_s, "repeat": repeat, "actions": len(script), "rows": rows, "shorter": others,
             "fixed_wait_s": fixed_wait, "settle_wait_s": settle_wait,
             "wait_ratio": settle_wait / fixed_wait if fixed_wait else None,
             "fixed_total_s": fixed_step, "settle_total_s": settle_step,
@@ -141,6 +158,12 @@ def table(res: dict) -> str:
     lines.append(f"all {res['actions']} actions, acting included: {res['fixed_total_s']:.1f} s and "
                  f"{res['settle_total_s']:.1f} s ({res['total_ratio']:.2f}x)")
     lines.append(f"the agent would be given the same screen after {res['same_screens']} of {res['screens']} actions")
+    if res.get("shorter"):
+        lines.append("")
+        lines.append(f"a shorter fixed sleep, on the same script (screens compared with the {res['sleep_s']:g} s run):")
+        for o in res["shorter"]:
+            lines.append(f"  {o['sleep_s']:g} s sleep: {o['total_s']:.1f} s for all {res['actions']} actions, the same "
+                         f"screen after {o['same_screens']} of {res['screens']}")
     return "\n".join(lines)
 
 
@@ -150,13 +173,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sleep", type=float, default=2.0, metavar="S",
                     help="the fixed sleep to compare with (default 2: Anthropic's reference loop; OSWorld uses 5)")
     ap.add_argument("--repeat", type=int, default=1, metavar="N", help="run the comparison N times and average")
+    ap.add_argument("--shorter", type=float, nargs="*", default=[0.0, 0.5], metavar="S",
+                    help="shorter fixed sleeps to run as well, to see what sleeping less does to the screens (default: "
+                         "0 and 0.5; give none to skip them)")
     ap.add_argument("--desktop", "--sandbox", default="docker", metavar="WHERE",
                     help="docker (default), docker:IMAGE, e2b, or your own path/to/file.py:function. The script's "
                          "clicks fit ghcr.io/legatolabs/desktop at 1280x800")
     ap.add_argument("--json", action="store_true", help="print one JSON object instead of the table")
     a = ap.parse_args(argv)
-    if a.repeat < 1 or a.sleep <= 0:
-        ap.error("--repeat must be at least 1 and --sleep above 0")
+    if a.repeat < 1 or a.sleep <= 0 or any(s < 0 or s >= a.sleep for s in a.shorter):
+        ap.error("--repeat must be at least 1, --sleep above 0, and each --shorter sleep from 0 to below --sleep")
     try:
         desktop, _ = config.where(a.desktop)
         if desktop in ("screen", "background") or desktop == "vm" or desktop.startswith("vm:"):
@@ -167,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(str(e))
     say = (lambda s: None) if a.json else (lambda s: print(s, file=sys.stderr, flush=True))
     try:
-        res = compare(make, a.sleep, a.repeat, say=say)
+        res = compare(make, a.sleep, a.repeat, say=say, shorter=tuple(a.shorter))
     except (RuntimeError, OSError) as e:
         print(f"legato bench wait: {e}", file=sys.stderr)
         return 1

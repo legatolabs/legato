@@ -3,8 +3,9 @@
 ## Unreleased
 
 - **`legato bench wait` measures the wait by itself, with no model and no key.** It runs the same 20 scripted
-  actions on a fresh Docker desktop with a fixed sleep after each (`--sleep`, 2 s by default) and with Legato's
-  wait, and reports how long each waited and after how many actions an agent would have been given the same screen.
+  actions on a fresh Docker desktop with a fixed sleep after each (`--sleep`, 2 s by default), with shorter sleeps
+  (`--shorter`, 0 and 0.5 s by default) and with Legato's wait, and reports how long each took and after how many
+  actions an agent would have been given the same screen as the long sleep showed.
   Our run is in docs/benchmarks.md. The speed guide shows how to use the wait in a loop of your own
   (`legato.wrap(screenshot)`).
 - **A desktop has one name, and every command takes it as `--desktop`:** `screen`, `app:NAME` (one app's window in

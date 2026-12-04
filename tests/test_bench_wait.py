@@ -86,6 +86,20 @@ def test_the_comparison_counts_the_wait_and_the_screens_an_agent_would_get(monke
     assert "waiting for the screen: 6.0 s with a fixed 2 s sleep, 1.5 s with Legato's wait (0.25x)" in text
     assert "the agent would be given the same screen after 4 of 6 actions" in text
     assert "the slow one" in text and "0 of 2" in text and json.dumps(res)   # the result is plain JSON
+    assert res["shorter"] == [] and "shorter fixed sleep" not in text
+
+
+def test_shorter_fixed_sleeps_are_compared_with_the_same_reference_screens(monkeypatch):
+    Desk.made.clear()
+    monkeypatch.setattr(wait, "SETUP", [])
+    script = [(Action("click", x=1, y=1), "click"), (Action("type", text="a\n"), "type")]
+    res = wait.compare(fake(), sleep_s=2.0, script=script, shorter=(0.0, 0.5))
+    assert [o["sleep_s"] for o in res["shorter"]] == [0.0, 0.5] and len(Desk.made) == 4
+    assert res["shorter"][1]["wait_s"] == 1.0 and res["shorter"][1]["same_screens"] == 2
+    assert res["shorter"][1]["same_by_action"] == [1, 1]
+    text = wait.table(res)
+    assert "a shorter fixed sleep, on the same script (screens compared with the 2 s run):" in text
+    assert "0.5 s sleep:" in text and "the same screen after 2 of 2" in text
 
 
 def test_the_script_ends_with_the_case_a_screen_wait_cannot_see():
@@ -99,9 +113,14 @@ def test_the_command_line(capsys, monkeypatch):
         with pytest.raises(SystemExit):
             main(["bench", "wait", *bad])
     assert "not your own screen" in capsys.readouterr().err
-    monkeypatch.setattr(wait, "compare", lambda make, sleep, repeat, say: {"sleep_s": sleep, "repeat": repeat})
+    monkeypatch.setattr(wait, "compare", lambda make, sleep, repeat, say, shorter: {
+        "sleep_s": sleep, "repeat": repeat, "shorter": list(shorter)})
     assert main(["bench", "wait", "--sleep", "5", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"sleep_s": 5.0, "repeat": 1}
+    assert json.loads(capsys.readouterr().out) == {"sleep_s": 5.0, "repeat": 1, "shorter": [0.0, 0.5]}
+    assert main(["bench", "wait", "--shorter", "--json"]) == 0             # none: only the two main runs
+    assert json.loads(capsys.readouterr().out)["shorter"] == []
+    with pytest.raises(SystemExit):
+        main(["bench", "wait", "--shorter", "3"])                          # not shorter than the 2 s reference
 
 
 def _docker_image():

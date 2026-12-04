@@ -22,7 +22,7 @@ What Legato does about each:
 The result, with the same Claude model on the same 24 office tasks: 1.48x faster than the reference loop, 48/48 tasks
 in both. Per task, Legato waited 14.0 s for the screen against 44.5 s, and each model call took 3.02 s against 4.17 s.
 
-## Check the wait in a minute
+## Check the wait in two minutes
 
 With Docker running and no model or key:
 
@@ -30,9 +30,9 @@ With Docker running and no model or key:
 legato bench wait
 ```
 
-It performs the same scripted actions on a fresh desktop with a fixed 2 s sleep and with Legato's wait, and prints
-how long each waited and whether the agent would have been given the same screen
-([what we measured](../benchmarks.md#the-wait-by-itself-no-model-about-a-minute)).
+It performs the same scripted actions on a fresh desktop with a fixed 2 s sleep, with shorter sleeps and with
+Legato's wait, and prints how long each took and whether the agent would have been given the same screen
+([what we measured](../benchmarks.md#the-wait-by-itself-no-model-two-minutes)).
 
 ## Use the wait in your own loop
 

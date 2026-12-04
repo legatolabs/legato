@@ -58,22 +58,26 @@ official OSWorld-Verified submission.
 
 With fixed sleeps, 40–53% of rollout time was idle.
 
-## The wait by itself (no model, about a minute)
+## The wait by itself (no model, two minutes)
 
-`legato bench wait` runs the same 20 scripted actions on a fresh Docker desktop twice: with a fixed 2 s sleep after
-each action, and with Legato's wait. No model is called, so anyone with Docker can check it. It keeps the screenshot
-an agent would be given after each action and compares the two runs. Raw data:
-[benchmarks/results/wait](../benchmarks/results/wait).
+`legato bench wait` runs the same 20 scripted actions on a fresh Docker desktop under four waits: a fixed 2 s sleep
+after each action, no sleep, a 0.5 s sleep, and Legato's wait. No model is called, so anyone with Docker can check
+it. It keeps the screenshot an agent would be given after each action and compares each run with the 2 s one. Raw
+data: [benchmarks/results/wait](../benchmarks/results/wait).
 
-| | fixed 2 s sleep | Legato's wait |
+| after every action | all 20 actions | the same screen as the 2 s sleep showed |
 |---|---|---|
-| waiting for the screen, 20 actions | 40.0 s | 9.7 s (0.24x) |
-| all 20 actions, acting included | 46.3 s | 13.9 s (0.30x) |
-| the same screen as the 2 s sleep showed | | 57 of 60 actions (3 runs) |
+| sleep 2 s | 46.2 s | the reference |
+| no sleep | 6.1 s | 39 of 60 |
+| sleep 0.5 s | 16.2 s | 51 of 60 |
+| Legato's wait | 15.2 s | 57 of 60 |
 
-The three that differ are the script's last action in each run, put there to show the limit: a command that prints
-after a second of silence. The wait watches the screen, so it returns before that line appears; a 2 s sleep catches
-it and misses anything slower. Mean of three runs on one 4-core Linux VM: times depend on the machine.
+Legato's wait spent 11.1 s waiting against the 2 s sleep's 40.0 s (0.28x). Seventeen of the actions are drawn within
+half a second, two are jobs that print their progress for about a second, and the last is there to show the limit:
+a command that prints after a second of silence. A short fixed sleep misses the slow jobs; the wait takes as long as
+each action needs and misses only the last one, in all three runs, because it watches the screen and that screen
+is still. A 2 s sleep catches it and misses anything slower. Mean of three runs on one 4-core Linux VM: times
+depend on the machine.
 
 ## Windows desktop apps
 
