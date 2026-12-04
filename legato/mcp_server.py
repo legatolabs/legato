@@ -48,7 +48,7 @@ from pydantic import StrictInt
 from typing_extensions import NotRequired, TypedDict
 
 from legato.actions import ALIASES, KINDS, Action, norm_keys
-from legato.env import Env, Obs
+from legato.env import Env, Obs, PowerShellEnv
 from legato.harness import RunResult, _Limits
 from legato.requirements import check_strings
 from legato.safety import Denied, Stopped, Unavailable
@@ -471,7 +471,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                     note = " (this desktop has no shell, so url and app were not opened)"
                     failed = "this desktop has no shell, so url and app were not opened"
                 else:
-                    from legato.env import PowerShellEnv
                     platform = sys.platform if env.shell is local_shell else "win32" if isinstance(env, PowerShellEnv) else "linux"
                     before = digest(env.observe().screenshot)
                     t = time.monotonic()
@@ -831,7 +830,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         from legato.app_engine import _PRIVATE
         if _PRIVATE.search(path):               # a private file asks first, as desktop_shell would
             ask_first(env, f"cat {shlex.quote(path)}")
-        if windows_screen(env):                 # the path goes in as Base64, so no quote in it can end the string
+        if windows_screen(env) or isinstance(env, PowerShellEnv):     # the path goes in as Base64, so no quote in it can end the string
             p = base64.b64encode(path.encode()).decode()
             cmd = ("[Convert]::ToBase64String([IO.File]::ReadAllBytes("
                    f"[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{p}'))))")
