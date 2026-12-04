@@ -1,0 +1,45 @@
+# The long-task scenario on real desktops with a scripted planner (tests/desktop/long_task_smoke.py): Linux under
+# Xvfb, the docker/desktop container (--sandbox docker), Windows and macOS. No model is called.
+name: long-task-e2e
+on:
+  workflow_dispatch:
+  pull_request:
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool x11-utils wmctrl fluxbox xterm
+      - run: pip install -e ".[local]"
+      - if: runner.os == 'Linux'
+        name: smoke (Xvfb)
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 -nolisten tcp &
+          sleep 1
+          fluxbox >/dev/null 2>&1 &
+          sleep 1
+          python tests/desktop/long_task_smoke.py
+        env:
+          DISPLAY: ":99"
+      - if: runner.os == 'Linux'
+        name: smoke (--sandbox docker)
+        run: |
+          docker build -q -t ghcr.io/legatolabs/desktop:latest docker/desktop
+          python tests/desktop/long_task_smoke.py --sandbox docker
+      - if: runner.os != 'Linux'
+        name: smoke
+        run: python tests/desktop/long_task_smoke.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: long-task-shots-${{ matrix.os }}
+          path: long-task-shots/

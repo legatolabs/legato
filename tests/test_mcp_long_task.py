@@ -220,6 +220,21 @@ def test_run_task_without_a_planner_lists_requirements_in_the_task(monkeypatch):
 
 
 
+def test_verify_on_an_attached_windows_desktop_uses_powershell():
+    import base64
+    sent = []
+    env = legato.attach(screenshot=lambda: png(), execute=lambda a: None, fixed_wait_s=0.0,
+                        powershell=lambda cmd, timeout_s=30.0: sent.append(cmd) or
+                        base64.b64encode(b"KSTL").decode() + "\r\n[exit 0]\n")
+    srv = server(env)
+
+    async def go():
+        did = await opened(srv)
+        return await srv.call_tool("desktop_verify", {"desktop_id": did, "expect": ["KSTL"], "file": "C:\\a.txt"})
+    assert asyncio.run(go()).content[0].text.startswith("1 of 1 present")
+    assert "ReadAllBytes" in sent[-1] and "base64 <" not in sent[-1]
+
+
 def test_verify_of_a_private_file_on_this_computer_asks_first_like_desktop_shell(monkeypatch):
     """desktop_verify(file=) on this computer reads through the shell, so ~/.ssh/id_rsa is refused under
     `legato mcp` without --yes, as `cat ~/.ssh/id_rsa` is in desktop_shell."""
