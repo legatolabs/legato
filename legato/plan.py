@@ -12,6 +12,8 @@ import re
 import sys
 from dataclasses import dataclass
 
+from legato.requirements import SCHEMA as REQUIREMENTS
+
 PLAN_SYSTEM = """You control a computer desktop ({w}x{h} pixels) to complete the user's task. Each turn you see the \
 current screenshot. Act by calling the `plan` tool once with `steps`: a list of up to {batch} steps that run in order, \
 so one turn can do a whole part of the task.
@@ -31,6 +33,8 @@ faster than the screen: open apps (open -a "Name") and links (open https://...),
 script is compiled against the app's dictionary first; an error comes back with the app's real classes and commands, \
 so use exactly those names. check is a read-only script that reads back what you changed.
 - wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen.
+- type_value (ref, such as "R1.ticker"): types the value stored under that requirement, exactly, into the focused field.
+- focus (text: a window title or app name): brings that window to the front, faster than the taskbar or dock.
 - done or fail, last.
 The plan stops at the first step that cannot go on (a label not found, a command or script that fails, a wait that \
 times out) and you then see what ran, why it stopped, and the screen. done counts in the same plan only right after a \
@@ -43,6 +47,7 @@ current format."""
 
 STEP_ACTIONS = ["left_click", "right_click", "double_click", "triple_click", "left_click_drag", "type", "key",
                 "scroll", "wait", "click_text", "shell", "applescript", "wait_for", "done", "fail"]
+VALUE_ACTIONS = ["type_value", "focus"]     # steps on the run's requirements and windows, offered on every desktop
 LABELLED = ("left_click", "right_click", "double_click", "triple_click")     # clicks that may carry their target's label
 MODIFIERS = {"shift", "cmd", "command", "ctrl", "control", "alt", "option", "super"}
 POINTER = ("click", "double_click", "triple_click", "right_click", "drag", "scroll")
@@ -179,11 +184,18 @@ PROGRESS_NOTE = ("\nEach plan also carries `progress`: one line, what is done so
                  "screenshots are left out of what you see, so your progress lines are how you keep your place.")
 
 
+def _with_values(actions: list[str]) -> list[str]:
+    """`actions` with type_value and focus, ahead of done and fail."""
+    rest = [a for a in actions if a not in VALUE_ACTIONS]
+    end = [a for a in rest if a in ("done", "fail")]
+    return [a for a in rest if a not in end] + VALUE_ACTIONS + end
+
+
 def plan_tool(max_steps: int, progress: bool = False, actions: list[str] | None = None) -> dict:
     """The `plan` tool in OpenAI function format (progress: a required one-line `progress` beside the steps; actions:
     the steps it offers, as step_actions gives them, default all)."""
     step = {"type": "object", "required": ["action"], "properties": {
-        "action": {"type": "string", "enum": actions or STEP_ACTIONS},
+        "action": {"type": "string", "enum": _with_values(actions or STEP_ACTIONS)},
         "coordinate": {"type": "array", "items": {"type": "number"}, "description": "[x, y] on the screenshot you see now"},
         "end_coordinate": {"type": "array", "items": {"type": "number"}, "description": "[x, y] for left_click_drag"},
         "text": {"type": "string", "description": "type: the text; click_text and wait_for: the label"},
@@ -192,11 +204,13 @@ def plan_tool(max_steps: int, progress: bool = False, actions: list[str] | None 
         "timeout_s": {"type": "number", "description": f"wait_for: at most {MAX_WAIT_S:g}"},
         "script": {"type": "string", "description": "applescript: the script"},
         "check": {"type": "string", "description": "applescript: a read-only script that reads back what changed"},
-        "double": {"type": "boolean"}, "right": {"type": "boolean"}}}
+        "double": {"type": "boolean"}, "right": {"type": "boolean"},
+        "ref": {"type": "string", "description": 'type_value: the stored value to type, as "R1.ticker"'}}}
     tool = {"type": "function", "function": {
         "name": "plan", "description": "Run steps in order: screen actions, click_text, shell, wait_for, then done.",
         "parameters": {"type": "object", "required": ["steps"], "properties": {
-            "steps": {"type": "array", "items": step, "maxItems": max_steps}}}}}
+            "steps": {"type": "array", "items": step, "maxItems": max_steps},
+            "requirements": REQUIREMENTS}}}}
     if actions and not set(STEP_ACTIONS).issubset(actions):      # only what can run here is offered
         gone = {"shell": ("command",), "applescript": ("script", "check"), "wait_for": ("timeout_s",),
                 "click_text": ("double", "right")}
@@ -256,6 +270,34 @@ def plan_steps(rec: dict) -> list[dict] | None:
                 continue
         take(fn.get("name"), a)
     return steps or None
+
+
+def plan_requirements(rec: dict) -> list | None:
+    """The `requirements` a reply's plan carries (its tool call, or an object in its text), or None."""
+    import json
+    for tc in rec.get("tool_calls") or []:
+        a = (tc.get("function") or {}).get("arguments")
+        if isinstance(a, str):
+            try:
+                a = json.loads(a)
+            except json.JSONDecodeError:
+                continue
+        if isinstance(a, dict) and a.get("requirements") is not None:
+            v = a["requirements"]
+            if isinstance(v, str):
+                try:
+                    v = json.loads(v)
+                except json.JSONDecodeError:
+                    continue
+            return [v] if isinstance(v, dict) else v if isinstance(v, list) else None
+    content = rec.get("content") or ""
+    for obj in _objects(content if isinstance(content, str) else ""):
+        if isinstance(obj, dict) and isinstance(obj.get("arguments"), dict) and "steps" not in obj \
+                and "action" not in obj:        # {"name": "plan", "arguments": {...}}, as plan_steps reads it
+            obj = obj["arguments"]
+        if isinstance(obj, dict) and isinstance(obj.get("requirements"), list):
+            return obj["requirements"]
+    return None
 
 
 def _objects(text: str) -> list:
