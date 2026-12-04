@@ -80,7 +80,8 @@ Check it on your own tasks: `examples/compare_with_reference.py`.
 
 Most of a computer-use agent's time goes to waiting: on the model, and on the screen.
 
-- It waits until the screen stops changing, not a fixed 2 s after every action.
+- It waits until the screen stops changing, not a fixed 2 s after every action. `legato bench wait` shows it in a
+  minute, with Docker and no model.
 - Up to three actions per turn, with one screenshot after them; on a Mac, one plan per turn, with a shell and
   AppleScript beside the screen where they are faster.
 - Screenshots go as JPEG, and old ones are dropped in chunks so the prompt cache keeps hitting.

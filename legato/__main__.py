@@ -13,7 +13,7 @@
   legato init                     write agent.py, a working agent to copy into your own code
   legato                          what to do first
 
-  legato bench office|h2h ...     benchmarks (docs/benchmarks.md)
+  legato bench wait|office|h2h ...   benchmarks (docs/benchmarks.md); `wait` needs only Docker, no model or key
   legato rl probe|collect|export|profile ...   graded rollouts for RL (docs/rl.md)
   legato app-engine               the engine the Legato Mac app starts (JSON lines on stdin/stdout)
 """
@@ -70,7 +70,13 @@ def main(argv=None) -> int:
         if which == "h2h":
             from legato.rl.bench.h2h import main as h2h_main
             return h2h_main(argv[2:])
+        if which == "wait":
+            from legato.rl.bench.wait import main as wait_main
+            return wait_main(argv[2:])
         usage = ("usage: legato bench COMMAND ...\n\n"
+                 "  legato bench wait                        the wait by itself: the same scripted actions on a Docker\n"
+                 "                                           desktop with a fixed sleep and with Legato's wait (no model,\n"
+                 "                                           no key, about a minute)\n"
                  "  legato bench office generate --out DIR   Legato Office Bench: Excel-to-PowerPoint tasks, as files\n"
                  "                                           and a tasks.json for `legato rl collect` (OSWorld backend)\n"
                  "  legato bench h2h --tasks tasks.json --arm NAME=RUN_DIR ... --ref NAME --out DIR\n"

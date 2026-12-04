@@ -1,0 +1,215 @@
+{
+ "sleep_s": 2.0,
+ "repeat": 3,
+ "actions": 20,
+ "rows": [
+  {
+   "action": "click (300, 200)",
+   "what": "click the terminal",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.4237376136666666,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"echo hello\\n\"",
+   "what": "run a command",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.326885054,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"seq 1 400\\n\"",
+   "what": "print 400 lines",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.6492377349999999,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "key ctrl+l",
+   "what": "clear the terminal",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.42281337966666666,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"ls /usr/bin | head -20\\n\"",
+   "what": "list files",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.328227075,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "right click (900, 600)",
+   "what": "open the desktop menu",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.7830568269999999,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "key Escape",
+   "what": "close the menu",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.425962317,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"(xterm -T second -geometry 60x12+700+300...\"",
+   "what": "open a second window",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.32839625133333333,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "click (860, 380)",
+   "what": "click the second window",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.5868197596666667,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"echo second window\\n\"",
+   "what": "type in it",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.3280302366666667,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"exit\\n\"",
+   "what": "close it",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.3257219173333334,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "click (300, 200)",
+   "what": "back to the first terminal",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.7454089093333334,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"clear\\n\"",
+   "what": "clear",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.3269218913333333,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"printf 'line %s\\n' 1 2 3 4 5\\n\"",
+   "what": "print five lines",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.32766159866666666,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "double click (40, 66)",
+   "what": "select a word",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.685712591,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "click (300, 300)",
+   "what": "deselect",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.8097647683333333,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"python3 -c 'print(sum(range(10**6)))'\\n\"",
+   "what": "run a short program",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.6291685946666666,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "key ctrl+l",
+   "what": "clear",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.4230296986666667,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"echo done\\n\"",
+   "what": "run another command",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.32761641733333335,
+   "hit_cap": 0,
+   "same_screen": 3,
+   "of": 3,
+   "differing_pixels": 0
+  },
+  {
+   "action": "type \"sleep 1; echo slow\\n\"",
+   "what": "a command that prints after 1 s (the limit)",
+   "fixed_wait_s": 2.0,
+   "settle_wait_s": 0.5438064910000001,
+   "hit_cap": 0,
+   "same_screen": 0,
+   "of": 3,
+   "differing_pixels": 205
+  }
+ ],
+ "fixed_wait_s": 40.0,
+ "settle_wait_s": 9.747979126666667,
+ "wait_ratio": 0.24369947816666668,
+ "fixed_total_s": 46.25274941733331,
+ "settle_total_s": 13.87387024766675,
+ "total_ratio": 0.2999577413762886,
+ "same_screens": 57,
+ "screens": 60
+}

@@ -58,6 +58,23 @@ official OSWorld-Verified submission.
 
 With fixed sleeps, 40–53% of rollout time was idle.
 
+## The wait by itself (no model, about a minute)
+
+`legato bench wait` runs the same 20 scripted actions on a fresh Docker desktop twice: with a fixed 2 s sleep after
+each action, and with Legato's wait. No model is called, so anyone with Docker can check it. It keeps the screenshot
+an agent would be given after each action and compares the two runs. Raw data:
+[benchmarks/results/wait](../benchmarks/results/wait).
+
+| | fixed 2 s sleep | Legato's wait |
+|---|---|---|
+| waiting for the screen, 20 actions | 40.0 s | 9.7 s (0.24x) |
+| all 20 actions, acting included | 46.3 s | 13.9 s (0.30x) |
+| the same screen as the 2 s sleep showed | | 57 of 60 actions (3 runs) |
+
+The three that differ are the script's last action in each run, put there to show the limit: a command that prints
+after a second of silence. The wait watches the screen, so it returns before that line appears; a 2 s sleep catches
+it and misses anything slower. Mean of three runs on one 4-core Linux VM: times depend on the machine.
+
 ## Windows desktop apps
 
 Legato on one EC2 Windows Server 2022 machine (m7i.xlarge, 1024x768) with two models: GPT-6.1 Terra plans and
