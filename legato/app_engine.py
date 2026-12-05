@@ -126,7 +126,7 @@ def applescript_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, apps: 
     return tools.applescript_tool(ask, timeout_s, apps, inner=applescript(timeout_s=timeout_s), quits=quits)
 
 
-_app_plan_system = plans.app_plan_system      # the old name; the prompt lives in legato.plan
+_app_plan_system = plans.app_plan_system      # the old name; the prompt lives in legato.loop.plan
 
 
 # ------------------------------------------------------------------ quitting apps: the app does it, not AppleScript

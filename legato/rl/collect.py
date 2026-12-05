@@ -374,7 +374,7 @@ class ComputerToolHarness:
 
 
 class PlannedHarness:
-    """legato.Harness with a planner, in the planner-and-pointer style (legato.point), on an OSWorld desktop.
+    """legato.Harness with a planner, in the planner-and-pointer style (legato.loop.point), on an OSWorld desktop.
 
     HarnessConfig.options carries, beside Harness keyword arguments:
       "planner":   Planner fields: model, base_url, style ("point"), extra_body, max_steps, ..., and "api_key_env",

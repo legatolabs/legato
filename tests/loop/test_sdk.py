@@ -87,7 +87,7 @@ def test_triple_click_everywhere():
     assert sb.log[-1] == "xdotool mousemove 5 6 click --repeat 3 --delay 60 1"
     from legato.rl.collect import to_pyautogui
     assert to_pyautogui(A.Action("triple_click", x=5, y=6)) == "pyautogui.tripleClick(5, 6)"
-    assert "triple_click" in legato.loop.harness.CLAUDE_STYLE_ACTIONS
+    assert "triple_click" in legato.loop.replies.CLAUDE_STYLE_ACTIONS
 
 
 def test_e2b_adapter_uses_one_call_per_action():

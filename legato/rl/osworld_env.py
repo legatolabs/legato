@@ -1,7 +1,7 @@
 """OSWorld desktops for legato.rl: OSWorld's DesktopEnv (Docker/QEMU provider) with legato's two environment changes.
 
 1. Ready signal. A persistent watcher inside the VM records when the screen last changed; after each action one small
-   reader call returns as soon as the screen is ready under the SDK's settle rules (legato.settle), instead of a fixed
+   reader call returns as soon as the screen is ready under the SDK's settle rules (legato.desktops.settle), instead of a fixed
    sleep. The same signal replaces OSWorld's fixed 60 s wait after reset and 20 s wait before evaluation.
 2. Fast reset. The VM stays up between rollouts: task apps are killed, their absence is checked (nothing from the
    previous rollout survives), the clean /home/user baseline is restored, then OSWorld's own task setup runs. Domains

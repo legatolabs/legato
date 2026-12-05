@@ -85,7 +85,7 @@ class RunResult:
     status: RunStatus = "error"  # how it ended (RunStatus above); every run sets it
     requirements: list = field(default_factory=list)  # with a planner or plan=True: the task's requirements at the end
     refused_done: int = 0       # done calls refused while a requirement was not verified
-    # switch_only_s: seconds of batches that only switched windows (legato.bounce); shell_timeouts; per_app_s:
+    # switch_only_s: seconds of batches that only switched windows (legato.loop.bounce); shell_timeouts; per_app_s:
     # seconds per app in front, where the desktop can tell; undo_bursts: batches with 3 or more undo keys
     stats: dict = field(default_factory=_no_stats)
 

@@ -221,7 +221,7 @@ def test_one_decode_per_capture_and_a_lossless_history_where_it_is_scaled_later(
     png = _screens(1)[0]
     assert decoded(png) is decoded(png)
     h = legato.Harness("anthropic/claude-sonnet-4.5", "http://x/v1", "k")
-    small = h._image_url(h._encoded(png, small_size(png)))           # the planner's smaller frames (legato.point)
+    small = h._image_url(h._encoded(png, small_size(png)))           # the planner's smaller frames (legato.loop.point)
     assert small == h._image_url(base64.b64encode(small_png(png)).decode())
     assert h._shot(h.begin("t", png), png).startswith("/9j/")              # JPEG
     h = legato.Harness("m", "http://x/v1", "k", history_scale=0.5)          # scaled later: kept lossless
@@ -385,7 +385,7 @@ def test_tools_run_in_order_and_results_reach_the_next_turn(server):
 def test_no_tools_sends_the_same_request_as_before(server):
     legato.Harness("m", server["url"]).run("t", fake_env([]))
     body = server["bodies"][0]
-    assert body["tools"] == [legato.computer_tool(legato.loop.harness.CLAUDE_STYLE_ACTIONS)]
+    assert body["tools"] == [legato.computer_tool(legato.loop.replies.CLAUDE_STYLE_ACTIONS)]
     assert "Besides" not in body["messages"][0]["content"]
 
 

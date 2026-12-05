@@ -3,7 +3,7 @@
     b = Bounce()
     note = b.batch(actions, screens, seconds)   # after each planner batch; a note for its next call, or None
 
-Both loops call it: legato.point's planner-and-pointer loop and Harness's own loop (plan mode included). The
+Both loops call it: legato.loop.point's planner-and-pointer loop and Harness's own loop (plan mode included). The
 seconds of such batches add up in `switch_only_s`; batches with 3 or more undo keys count in `undo_bursts`.
 """
 from __future__ import annotations

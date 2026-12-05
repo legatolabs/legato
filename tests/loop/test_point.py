@@ -1,4 +1,4 @@
-"""legato.point: the planner names actions, the harness's model only points; scripted fake models, a fake desktop."""
+"""legato.loop.point: the planner names actions, the harness's model only points; scripted fake models, a fake desktop."""
 from __future__ import annotations
 
 import json

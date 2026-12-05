@@ -319,7 +319,7 @@ class Pointing:
         self.reqs = Requirements(watch=watches(task))   # the task's requirements, kept and shown at every call
         self.warnings: list[str] = []           # for the next call: what was not taken, near misses, undone work
         self.undos = 0                          # undo keys sent in the latest batch
-        self.alerts: list[str] = []             # lines for the next planner call only (legato.bounce)
+        self.alerts: list[str] = []             # lines for the next planner call only (legato.loop.bounce)
 
     @property
     def ended(self) -> bool:

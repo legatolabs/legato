@@ -1,7 +1,7 @@
 """Settle: wait exactly as long as the screen needs, never longer than the sleep it replaces.
 
 Two places it can run:
-- inside the sandbox (legato.env's E2B adapter). The action and the wait happen in one remote call, polling the
+- inside the sandbox (legato.desktops.env's E2B adapter). The action and the wait happen in one remote call, polling the
   local framebuffer every few ms. This is the fast path.
 - client-side, from any screenshot function (`Waiter`). Each grab is a network round trip, so the rule is coarser.
 
