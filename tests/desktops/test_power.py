@@ -9,7 +9,7 @@ import pytest
 from legato import Harness
 from legato.desktops import power
 from legato.desktops.background import BackgroundEnv
-from legato.desktops.env import Env
+from legato.desktops.env import Env, awake_for_run
 from legato.desktops.local import LocalEnv
 from legato.rl.fake import tiny_png
 
@@ -70,14 +70,14 @@ def test_mac_app_releases_its_request_on_stop(mac_tokens, tmp_path):
 def test_overlapping_background_runs_and_unmanaged_desktops(mac_tokens, monkeypatch):
     active, started = mac_tokens
     env = object.__new__(BackgroundEnv)
-    with ExitStack() as first, power.awake_for_run(Env(lambda: b"")):
-        first.enter_context(power.awake_for_run(env))
-        with power.awake_for_run(env):
+    with ExitStack() as first, awake_for_run(Env(lambda: b"")):
+        first.enter_context(awake_for_run(env))
+        with awake_for_run(env):
             assert len(active) == 2
             first.close()  # the older run ends while the newer one is still working
             assert active == {started[-1]}
     monkeypatch.setenv("LEGATO_KEEP_AWAKE", "off")
-    with power.awake_for_run(env):
+    with awake_for_run(env):
         assert not active and len(started) == 2
 
 
@@ -85,7 +85,7 @@ def test_unavailable_power_service_leaves_desktop_usable(mac_tokens, monkeypatch
     def unavailable():
         raise OSError("power service offline")
     monkeypatch.setattr(power, "_mac_activity", unavailable)
-    with power.awake_for_run(object.__new__(LocalEnv)):
+    with awake_for_run(object.__new__(LocalEnv)):
         pass
     assert "power service offline" in capsys.readouterr().err
 

@@ -32,6 +32,7 @@ from contextlib import ExitStack
 from typing import Any, Callable
 
 from legato import safety
+from legato.desktops import power
 from legato.desktops import focus
 from legato.actions import Action
 from legato.desktops.axwait import AXWaiter, busy_probe
@@ -563,6 +564,10 @@ class LocalEnv(Env):
                 opening.callback(close_waiter)
             opening.callback(self._restore_clipboard)
             self._resources = opening.pop_all()
+
+    def keep_awake(self) -> Callable[[], None] | None:
+        """This computer's OS is asked not to sleep while a run uses its screen (legato.desktops.power)."""
+        return power.keep_awake()
 
     def close(self) -> None:
         """Release this screen's capture and wait resources, and restore the console and clipboard it changed."""

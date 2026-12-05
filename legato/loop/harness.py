@@ -38,9 +38,8 @@ from typing import TYPE_CHECKING, Callable
 from legato import config
 from legato.actions import Action, parse
 from legato.loop.bounce import Bounce, batch_seconds
-from legato.desktops.env import Env, decoded, png_size, resize_png  # noqa: F401 - resize_png: also legato.harness's
+from legato.desktops.env import Env, awake_for_run, decoded, png_size, resize_png  # noqa: F401 - resize_png: also legato.harness's
 from legato.loop.point import run_pointed
-from legato.desktops.power import awake_for_run
 from legato.loop.prompt import COORDS
 from legato.model import PolicyClient, PolicyConfig, PolicyError, RequestBudget
 from legato.safety import Denied, Stopped, Unavailable, NeedsYes

@@ -3,12 +3,10 @@ from __future__ import annotations
 
 import os
 import sys
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from functools import lru_cache
-from typing import Callable, Iterator
+from typing import Callable
 
-from legato.desktops.env import Env
-from legato.desktops.local import LocalEnv
 
 
 def _mac_activity() -> Callable[[], None]:
@@ -66,23 +64,17 @@ def _windows_activity() -> Callable[[], None]:
         return requests.pop_all().close
 
 
-@contextmanager
-def awake_for_run(env: Env) -> Iterator[None]:
-    """Hold one OS request for this run. OS handles/tokens are independent across concurrent runs."""
-    release = None
-    if isinstance(env, LocalEnv) and os.environ.get("LEGATO_KEEP_AWAKE", "").lower() not in ("0", "off", "no", "false"):
-        try:
-            if sys.platform == "darwin":
-                release = _mac_activity()
-            elif sys.platform == "win32":
-                release = _windows_activity()
-        except Exception as error:  # an unavailable power service should not prevent the task from running
-            print(f"legato: could not keep this computer awake: {error}", file=sys.stderr)
+def keep_awake() -> Callable[[], None] | None:
+    """Hold one OS request that keeps this computer awake (LocalEnv.keep_awake), and return its release; None where
+    there is nothing to ask, or with LEGATO_KEEP_AWAKE=off. OS handles/tokens are independent across concurrent runs.
+    An unavailable power service prints a line and returns None: it should not prevent the task from running."""
+    if os.environ.get("LEGATO_KEEP_AWAKE", "").lower() in ("0", "off", "no", "false"):
+        return None
     try:
-        yield
-    finally:
-        if release is not None:
-            try:
-                release()
-            except Exception as error:  # preserve the task result if the OS fails during cleanup
-                print(f"legato: could not release the keep-awake request: {error}", file=sys.stderr)
+        if sys.platform == "darwin":
+            return _mac_activity()
+        if sys.platform == "win32":
+            return _windows_activity()
+    except Exception as error:
+        print(f"legato: could not keep this computer awake: {error}", file=sys.stderr)
+    return None

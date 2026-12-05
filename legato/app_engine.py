@@ -48,12 +48,11 @@ from typing import Any, Callable
 from legato import safety
 from legato._version import __version__
 from legato.actions import Action
-from legato.desktops.env import decoded
+from legato.desktops.env import awake_for_run, decoded
 from legato.loop import plan as plans
 from legato.loop.requirements import check_strings
 from legato.loop.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.desktops.local import LocalEnv
-from legato.desktops.power import awake_for_run
 from legato.model import PolicyClient, PolicyConfig, PolicyError
 from legato.desktops.settle import LOCAL_RULES, Waiter
 from legato import tools

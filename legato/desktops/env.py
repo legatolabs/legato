@@ -30,9 +30,10 @@ import shlex
 import struct
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from legato.desktops import focus
 from legato.actions import Action
@@ -205,6 +206,22 @@ class Obs:
     t: float = field(default_factory=time.monotonic)
 
 
+@contextmanager
+def awake_for_run(env: Env) -> Iterator[None]:
+    """Keep the desktop's computer awake for one run (Env.keep_awake). Each run holds its own request, so runs that
+    overlap release only their own. A failure here never stops or fails the run: it is printed on stderr."""
+    hook = getattr(env, "keep_awake", None)
+    release = hook() if callable(hook) else None
+    try:
+        yield
+    finally:
+        if release is not None:
+            try:
+                release()
+            except Exception as error:  # preserve the task result if the OS fails during cleanup
+                print(f"legato: could not release the keep-awake request: {error}", file=sys.stderr)
+
+
 def png_size(b: bytes) -> tuple[int, int]:
     if b[:8] == b"\x89PNG\r\n\x1a\n":
         return struct.unpack(">II", b[16:24])
@@ -328,6 +345,11 @@ class Env:
 
     def foreground(self) -> str | None:
         """The app or window title in front, for RunResult.stats["per_app_s"]; None where the desktop can't tell."""
+        return None
+
+    def keep_awake(self) -> Callable[[], None] | None:
+        """Ask the computer under this desktop not to sleep while a run uses it, and return how to let it sleep again;
+        None when there is nothing to ask (a sandbox sleeps on its own schedule). LocalEnv asks this computer's OS."""
         return None
 
     def observe(self) -> Obs:
