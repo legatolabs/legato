@@ -570,6 +570,8 @@ def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], tas
                 not ask(f"quit {', '.join(targets)}" + (f" ({', '.join(left)} {'stays' if len(left) == 1 else 'stay'} open)" if left else "")):
             return "not run: the person said no to quitting these apps."
         r = request("quit_apps", apps=targets)
+        if r.get("replan"):                     # paused before the quit: the task may have changed, nothing quit
+            return "not run: " + REPLAN_NOTE.format(why=str(r["replan"]).strip())
         quit_, kept = [a for a in r.get("quit") or [] if isinstance(a, str)], []
         for app in [a for a in r.get("unsaved") or [] if isinstance(a, str)]:
             a = request("confirm", text=f"{app} has unsaved changes. Discard them and quit {app}?",

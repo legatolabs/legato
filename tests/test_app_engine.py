@@ -820,6 +820,21 @@ class QuitApp:
         return self.allow
 
 
+def test_quit_apps_paused_before_the_quit_quits_nothing_and_looks_again():
+    from legato import app_engine as ae
+
+    class Paused(QuitApp):
+        def request(self, method, **p):
+            if method == "quit_apps":
+                self.calls.append((method, p))
+                return {"replan": "The person paused the run."}
+            return super().request(method, **p)
+    app = Paused(["Safari", "TextEdit"])
+    out = ae.quit_apps_tool(app.request, app.ask).handler({"apps": ["Safari"]})
+    assert out.startswith("not run: The run was paused") and "Look at this screenshot" in out
+    assert [c for c, _ in app.calls].count("resolve_unsaved") == 0
+
+
 def test_quit_apps_asks_once_with_the_list_and_quits_all_but_keep_finder_and_legato():
     from legato import app_engine as ae
     app = QuitApp(["Safari", "TextEdit", "Notes", "Spotify", "Messages", "Preview", "Finder", "Legato Test"])

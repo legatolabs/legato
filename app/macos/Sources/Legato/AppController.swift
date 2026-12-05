@@ -545,6 +545,11 @@ final class AppController: NSObject {
             let names = m["apps"] as? [String] ?? []
             Task { @MainActor in
                 guard await self.heldWhilePaused(id) else { return }
+                if self.pausedSincePlan {                 // the task may have been edited: look again first
+                    self.monitor.endActing()
+                    self.replan(id)
+                    return
+                }
                 let r = await AppQuit.quit(names)
                 self.lastEngineAt = Date()
                 self.monitor.endActing()
