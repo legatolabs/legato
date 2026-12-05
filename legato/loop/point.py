@@ -29,21 +29,21 @@ import time
 from typing import TYPE_CHECKING, Callable
 
 from legato.actions import parse as parse_action
-from legato.bounce import Bounce, batch_seconds
-from legato.delegate import _plan_args
-from legato.env import png_size, resize_png
+from legato.loop.bounce import Bounce, batch_seconds
+from legato.loop.delegate import _plan_args
+from legato.desktops.env import png_size, resize_png
 from legato.model import PolicyError
-from legato.prompt import COORDS
-from legato.requirements import NOTE as REQUIREMENTS_NOTE
-from legato.requirements import SCHEMA as REQUIREMENTS
-from legato.requirements import UNDO_NOTE, Requirements, undos, watches
-from legato.result import RunResult, _book, _count_app
+from legato.loop.prompt import COORDS
+from legato.loop.requirements import NOTE as REQUIREMENTS_NOTE
+from legato.loop.requirements import SCHEMA as REQUIREMENTS
+from legato.loop.requirements import UNDO_NOTE, Requirements, undos, watches
+from legato.loop.result import RunResult, _book, _count_app
 from legato.safety import Denied, Stopped, Unavailable
 from legato.tools import ToolCall, clip
 
 if TYPE_CHECKING:
-    from legato.env import Env
-    from legato.harness import Harness
+    from legato.desktops.env import Env
+    from legato.loop.harness import Harness
 
 PLANNER_SYSTEM = """You operate a computer desktop through a fast assistant that can only find things on the screen: \
 you say what to do, it finds where. You see the task, the current screen and what has been run so far.

@@ -10,7 +10,7 @@ import pytest
 import legato
 from legato import config, setup
 from legato.__main__ import main
-from legato.harness import Harness, _answer
+from legato.loop.harness import Harness, _answer
 
 
 def saved(**kw):
@@ -81,7 +81,7 @@ def test_harness_with_no_model_uses_the_saved_one():
 def test_agent_for_each_desktop(monkeypatch):
     saved()
     from legato import agent
-    from legato.env import attach
+    from legato.desktops.env import attach
     other = attach(screenshot=lambda: b"", execute=lambda a: None)
     h = agent.agent_for(other)                                                  # a sandbox: Harness's defaults
     assert not h.plan_mode and not h.end_fix and h.image_max == 8 and h.tools == {}
@@ -783,7 +783,7 @@ def test_the_whole_screen_on_a_mac_waits_as_the_mac_app_does(monkeypatch):
     import importlib
     from legato.agent import open_desktop
     made = {}
-    monkeypatch.setattr(importlib.import_module("legato.background"), "local", lambda **k: made.update(k) or object())
+    monkeypatch.setattr(importlib.import_module("legato.desktops.background"), "local", lambda **k: made.update(k) or object())
     monkeypatch.setattr(sys, "platform", "darwin")
     assert open_desktop("screen", confirm=None)[2] == "this screen" and made == {"confirm": None, "wait": "cells"}
     made.clear()
@@ -867,7 +867,7 @@ def test_setup_adds_legato_to_opencode_from_home(monkeypatch, tmp_path):
 
 def test_a_desktop_that_cannot_start_is_one_line_with_the_fix(monkeypatch, capsys):
     from legato import agent
-    from legato.env import DesktopStartError
+    from legato.desktops.env import DesktopStartError
 
     def fail(*a, **kw):
         raise DesktopStartError("The Linux screen desktop needs an X11 display (DISPLAY is unset).")

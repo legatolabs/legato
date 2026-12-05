@@ -125,7 +125,7 @@ def main():
                     else:
                         if receipt == 1001:
                             # Compare the OS's single-window fallback on the same target.
-                            from legato.background import _screencapture
+                            from legato.desktops.background import _screencapture
                             window = env.window()
                             rect = tuple(window[k] for k in ("x", "y", "w", "h"))
                             alternate = _screencapture(window["id"], rect)

@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("Xlib")
 from Xlib import X, XK  # noqa: E402
 
-from legato import x11input  # noqa: E402
+from legato.desktops import x11input  # noqa: E402
 
 
 class FakeDisplay:

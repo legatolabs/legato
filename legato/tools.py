@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Callable, Union
 from legato.safety import command_risk
 
 if TYPE_CHECKING:
-    from legato.env import Env
+    from legato.desktops.env import Env
 
 NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")         # what OpenAI-compatible APIs accept as a function name
 BASH_HINT = ("Run a shell command on the desktop's computer and get its output (stdout and stderr) and exit code. "

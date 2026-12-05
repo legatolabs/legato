@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import legato  # noqa: E402
-from legato import plan as plans  # noqa: E402
+from legato.loop import plan as plans  # noqa: E402
 from legato.tools import Tool  # noqa: E402
 from test_harness import fake_env, server  # noqa: E402,F401
 

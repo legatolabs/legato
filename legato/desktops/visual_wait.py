@@ -10,9 +10,9 @@ from typing import Callable, Literal, TypeVar
 
 from PIL import Image
 
-from legato.env import Env, Obs
-from legato.local import LocalEnv
-from legato.settle import quiet_enough
+from legato.desktops.env import Env, Obs
+from legato.desktops.local import LocalEnv
+from legato.desktops.settle import quiet_enough
 
 
 LAUNCH_RULE = {"launch": {"floor": 0.5, "quiet": 1.0, "min_same": 2}}

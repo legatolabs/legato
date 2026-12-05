@@ -1,4 +1,4 @@
-"""Background mode (legato/background.py) against a fake Mac: what each action turns into, what is refused, and that
+"""Background mode (legato/desktops/background.py) against a fake Mac: what each action turns into, what is refused, and that
 nothing reaches the person's pointer, front app or clipboard. Runs anywhere; tests/desktops/test_background_live.py runs the
 same on a real Mac."""
 import io
@@ -10,16 +10,16 @@ from PIL import Image
 
 from legato import safety
 from legato.actions import Action
-from legato.background import FLAGS, KEYCODES, BackgroundEnv
-from legato.env import DesktopError, DesktopStartError
-from legato.harness import UNAVAILABLE_NOTE, _refused
+from legato.desktops.background import FLAGS, KEYCODES, BackgroundEnv
+from legato.desktops.env import DesktopError, DesktopStartError
+from legato.loop.harness import UNAVAILABLE_NOTE, _refused
 from test_harness import server, tc  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
 def no_claims():
     """Each test's desktops start with no windows taken by another test's (the fakes share a pid)."""
-    import legato.background as bg
+    import legato.desktops.background as bg
     bg._CLAIMS.clear()
     bg._MAKING.clear()
     yield
@@ -161,7 +161,7 @@ def test_sheets_and_menus_over_the_window_are_in_the_screenshot_and_other_window
 
 
 def test_a_window_is_asked_for_once_when_the_app_has_none(monkeypatch):
-    import legato.background as bg
+    import legato.desktops.background as bg
     monkeypatch.setattr(bg.time, "sleep", lambda s: None)
     m = FakeMac()
     m.wins = []
@@ -579,7 +579,8 @@ def test_mcp_background_desktop_defaults_to_the_browser_and_reports_the_window(m
 
 def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, monkeypatch):  # noqa: F811
     import asyncio
-    from legato import background as bg, config
+    from legato import config
+    from legato.desktops import background as bg
     from legato.mcp_server import build_server
 
     allowed = ("com.apple.TextEdit", "com.apple.Safari")
@@ -621,7 +622,7 @@ def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, mon
 def test_bundle_identifier_never_selects_a_matching_display_name(monkeypatch):
     import sys
     from types import SimpleNamespace
-    from legato.background import MacApp
+    from legato.desktops.background import MacApp
     def running(name, bundle, pid):
         return SimpleNamespace(localizedName=lambda: name, bundleIdentifier=lambda: bundle,
                                processIdentifier=lambda: pid)
@@ -636,7 +637,7 @@ def test_bundle_identifier_never_selects_a_matching_display_name(monkeypatch):
 
 
 def test_local_with_background_returns_the_background_desktop(monkeypatch):
-    import legato.background as bg
+    import legato.desktops.background as bg
     made = []
     monkeypatch.setattr(bg, "MacApp", lambda app, **kw: made.append(app) or FakeMac())
     monkeypatch.setattr(bg.sys, "platform", "darwin")
@@ -646,7 +647,7 @@ def test_local_with_background_returns_the_background_desktop(monkeypatch):
 
 
 def test_background_mode_is_macos_only(monkeypatch):
-    import legato.background as bg
+    import legato.desktops.background as bg
     monkeypatch.setattr(bg.sys, "platform", "linux")
     with pytest.raises(RuntimeError, match="macOS only"):
         BackgroundEnv("TextEdit")
@@ -680,7 +681,7 @@ def test_a_hidden_app_is_shown_again_not_reopened():
 def test_an_app_that_is_not_open_yet_is_waited_for_with_the_run_loop(monkeypatch):
     """NSWorkspace only sees an app opened after the first look if the run loop runs: the wait must pump it, not
     sleep (a first run with Safari closed failed with "Safari did not start")."""
-    import legato.background as bg
+    import legato.desktops.background as bg
     looks, pumps = iter([None, None, 4321]), []
     app = bg.MacApp.__new__(bg.MacApp)
     app.name, app.flag = "Safari", "-a"
@@ -699,7 +700,7 @@ def test_a_stalled_window_capture_falls_back_to_screencapture(monkeypatch):
     """macOS's window capture can hang 30 s and return nothing while its capture service is busy; `screencapture`
     still works. The API gets a short wait, then the fallback is used for a while without trying the API again."""
     import time
-    import legato.background as bg
+    import legato.desktops.background as bg
     calls = {"api": 0, "fallback": 0}
 
     class Q:
@@ -741,7 +742,7 @@ def _png(color, size=(40, 30)):
 
 
 def _black_api_app(monkeypatch, tmp_path, api_png, fallback_png):
-    import legato.background as bg
+    import legato.desktops.background as bg
     calls = {"api": 0, "fallback": 0}
 
     class Q:
@@ -805,7 +806,7 @@ def test_menus_go_in_front_of_the_window_in_the_capture(monkeypatch):
     """The window capture API draws the first window of its list on top: with the window first, an open menu or
     popover was hidden behind it (seen with a Chess pop-up). The fallback still takes the window itself, and is told
     which of the app's windows could hold it (a sheet's `screencapture` is its whole parent window)."""
-    import legato.background as bg
+    import legato.desktops.background as bg
     seen, taken = [], []
 
     class Q:
@@ -835,7 +836,7 @@ def test_menus_go_in_front_of_the_window_in_the_capture(monkeypatch):
 
 
 def _fake_screencapture(monkeypatch, im):
-    import legato.background as bg
+    import legato.desktops.background as bg
 
     def run(cmd, **kw):
         im.save(cmd[-1], "PNG")
@@ -849,7 +850,7 @@ def _fake_screencapture(monkeypatch, im):
 def test_a_sheet_is_cut_out_of_the_window_screencapture_takes(monkeypatch):
     """`screencapture -l<sheet>` gives the whole window the sheet hangs from: squeezed to the sheet's size, the model's
     coordinates were wrong. The sheet's part is cut out instead."""
-    import legato.background as bg
+    import legato.desktops.background as bg
     host, sheet = (100, 50, 100, 80), (120, 60, 40, 30)
     im = Image.new("RGB", (200, 160), (255, 0, 0))                 # the host at 2 pixels per point
     im.paste((0, 0, 255), (40, 20, 120, 80))                       # the sheet, at (20, 10) points in it
@@ -861,7 +862,7 @@ def test_a_sheet_is_cut_out_of_the_window_screencapture_takes(monkeypatch):
 
 def test_a_window_screencapture_takes_is_only_scaled_to_points(monkeypatch):
     """A window that only sits inside another of the app's windows (no sheet) comes back as itself: it is not cut."""
-    import legato.background as bg
+    import legato.desktops.background as bg
     im = Image.new("RGB", (80, 60), (0, 255, 0))
     im.paste((0, 0, 255), (0, 0, 40, 60))
     _fake_screencapture(monkeypatch, im)
@@ -875,7 +876,7 @@ def test_an_app_missing_from_the_stale_list_is_found_by_bundle_id(monkeypatch):
     """In the MCP server (tools on worker threads) NSWorkspace's list can stay stale: a lookup by bundle id is fresh."""
     import sys
     import types
-    import legato.background as bg
+    import legato.desktops.background as bg
 
     class App:
         def processIdentifier(self):
@@ -1070,7 +1071,7 @@ def test_mcp_desktop_read_reads_a_background_window_and_is_refused_elsewhere():
 def test_an_app_that_does_not_exist_fails_at_once(monkeypatch):
     """`open -a NoSuchApp` exits 1 right away: say so, instead of waiting 30 s for it to appear."""
     import subprocess
-    import legato.background as bg
+    import legato.desktops.background as bg
     app = bg.MacApp.__new__(bg.MacApp)
     app.name, app.flag = "NoSuchApp123", "-a"
     monkeypatch.setattr(bg.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
@@ -1082,7 +1083,7 @@ def test_an_app_that_does_not_exist_fails_at_once(monkeypatch):
 
 def test_a_stall_is_remembered_by_the_next_process(monkeypatch, tmp_path):
     """Each `legato run` is a new process: without a shared note, every run would wait the API's 3 s again."""
-    import legato.background as bg
+    import legato.desktops.background as bg
     monkeypatch.setattr(bg, "_stall_file", lambda: tmp_path / "capture-stalled")
     assert bg._stall_left(300) == 0.0
     bg._note_stall()
@@ -1333,7 +1334,7 @@ def test_mcp_desktop_close_closes_the_window_desktop_open_opened(monkeypatch):
 
 
 def test_a_new_windows_own_page_is_not_taken_for_the_page_asked_for():
-    from legato.background import _is_page
+    from legato.desktops.background import _is_page
     assert not _is_page("chrome://newtab/", "https://example.com") and not _is_page("favorites://", "file:///a.html")
     assert not _is_page("", "https://example.com") and _is_page("https://example.com/", "https://example.com")
     assert _is_page("https://www.example.com/login", "http://example.com")         # where it led
@@ -1343,7 +1344,7 @@ def test_a_new_windows_own_page_is_not_taken_for_the_page_asked_for():
 def test_a_cold_start_waits_for_its_first_window_within_the_launch_time(monkeypatch):
     """An app Legato just opened can show its window seconds after its process: wait for it until the launch time
     is up, instead of the 5 s an app that was already running gets, and don't call it an error."""
-    import legato.background as bg
+    import legato.desktops.background as bg
     t = {"now": 0.0}
     monkeypatch.setattr(bg.time, "monotonic", lambda: t["now"])
     monkeypatch.setattr(bg.time, "sleep", lambda s: t.__setitem__("now", t["now"] + s))
@@ -1514,7 +1515,7 @@ def test_browsers_other_than_safari_are_refused_in_a_window_of_their_own():
     """Firefox (24 Nov 2026): a run's screenshots and keys reached the person's own Firefox window and changed its
     selected tab, though the window it had opened was its own. Until that is pinned down, only Safari is a background
     browser; window="front" (the front window, on purpose) is still allowed."""
-    from legato.background import other_browser
+    from legato.desktops.background import other_browser
     for app in ("Firefox", "Google Chrome", "Brave Browser", "Microsoft Edge", "Arc", "org.mozilla.firefox",
                 "com.google.Chrome"):
         assert other_browser(app), app
@@ -1545,7 +1546,7 @@ def test_another_desktops_window_is_never_taken_even_after_it_closes_or_from_ano
     nobody's while macOS lists it."""
     import os
 
-    import legato.background as bg
+    import legato.desktops.background as bg
     m = Browser()
     a = BackgroundEnv("Safari", mac=m, confirm=None)
     b = BackgroundEnv("Safari", mac=m, confirm=None)

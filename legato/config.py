@@ -440,7 +440,7 @@ def default_browser() -> str | None:
     return Path(out).stem or None
 
 
-# The browsers background mode works in. Others are refused (legato.background.other_browser): in Firefox a run's
+# The browsers background mode works in. Others are refused (legato.desktops.background.other_browser): in Firefox a run's
 # keys and screenshots reached the person's own window (24 Nov 2026), and from Chrome 158 pressing a web page's
 # elements through Accessibility reports success and does nothing.
 BROWSERS_TESTED = ("Safari",)
@@ -503,7 +503,7 @@ def check_model(model: str, base_url: str, api_key: str = "", timeout_s: float =
     "reply", "error", "fix": one line, or None}. "sees_images" is "images" under its older name."""
     # here, not at the top: the harness reads the saved model from this module. The one upward import in legato
     # (tests/repo/test_layers.py), kept so legato.config.check_model stays where callers have it.
-    from legato.harness import Harness, _named_calls
+    from legato.loop.harness import Harness, _named_calls
     out: dict = {"ok": False, "model": model, "base_url": base_url, "answers": False, "images": None, "tool_calls": None,
                  "coords": None, "coords_default": None, "click": None, "seconds": None, "reply": "", "error": None,
                  "fix": None, "sees_images": None}

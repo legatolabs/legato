@@ -7,8 +7,8 @@ from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 from typing import Callable, Iterator
 
-from legato.env import Env
-from legato.local import LocalEnv
+from legato.desktops.env import Env
+from legato.desktops.local import LocalEnv
 
 
 def _mac_activity() -> Callable[[], None]:

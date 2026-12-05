@@ -4,7 +4,7 @@
     harness = Harness("bytedance/ui-tars-1.5-7b", base_url, key, coords="pixels", native_tools=False, planner=planner)
     harness.run(task, env)
 
-How a run goes is in legato/point.py.
+How a run goes is in legato/loop/point.py.
 """
 from __future__ import annotations
 

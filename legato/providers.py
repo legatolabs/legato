@@ -26,8 +26,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from legato import background
-from legato.env import DesktopStartError, Env, attach
+from legato.desktops import background
+from legato.desktops.env import DesktopStartError, Env, attach
 
 Factory = Callable[[int, int], "tuple[Any, Env]"]
 

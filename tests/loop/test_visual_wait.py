@@ -4,8 +4,8 @@ from io import BytesIO
 from PIL import Image, PngImagePlugin
 import pytest
 
-from legato.env import Obs, png_size
-from legato.visual_wait import wait_visual
+from legato.desktops.env import Obs, png_size
+from legato.desktops.visual_wait import wait_visual
 
 
 def png(*points, size=(12, 8), note="", level=1):
@@ -259,7 +259,7 @@ def test_plain_wait_survives_concurrent_preview_and_returns_fresh_frame(tmp_path
 
     pytest.importorskip("mcp")
     from legato import mcp_server
-    from legato.visual_wait import VisualWaitResult
+    from legato.desktops.visual_wait import VisualWaitResult
 
     baseline, latest = png(), png((4, 4))
     capture = Capture([baseline, baseline, latest].__getitem__)

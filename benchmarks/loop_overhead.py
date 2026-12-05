@@ -31,7 +31,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import legato  # noqa: E402
-from legato.env import Env, Obs, png_size  # noqa: E402
+from legato.desktops.env import Env, Obs, png_size  # noqa: E402
 
 WORDS = ("the quarterly report revenue total invoice customer region north south east west draft final review "
          "budget forecast meeting notes project status update shipped pending approved q1 q2 q3 q4 sales cost "

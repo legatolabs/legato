@@ -150,7 +150,7 @@ def test_run_task_seeds_requirements_and_reports_each_ones_status(monkeypatch):
     reply gives each one's status and evidence, refused_done and what is left unverified."""
     a_model(monkeypatch)
     import legato.agent
-    from legato.delegate import Planner
+    from legato.loop.delegate import Planner
     planner = Scripted([
         act("continue", {"click": "the ticker cell"}, {"type_value": "R1.ticker"}),
         act("done"),
@@ -192,7 +192,7 @@ def rec_with_requirements(status: str, items: list) -> dict:
 def test_run_task_without_a_planner_lists_requirements_in_the_task(monkeypatch):
     a_model(monkeypatch)
     import legato.agent
-    from legato.harness import RunResult
+    from legato.loop.harness import RunResult
     got = []
 
     class Agent:

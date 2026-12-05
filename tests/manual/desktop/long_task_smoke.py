@@ -25,8 +25,8 @@ import time
 
 import legato
 from legato.agent import agent_for, guarded_shell
-from legato.delegate import Planner
-from legato.requirements import check_strings
+from legato.loop.delegate import Planner
+from legato.loop.requirements import check_strings
 from long_task_scenario import DEAL, TASK, UPDATE, Scripted, point_call, steps
 
 SHEET, DECK = "legato-sheet", "legato-deck"

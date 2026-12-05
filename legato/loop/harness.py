@@ -37,22 +37,22 @@ from typing import TYPE_CHECKING, Callable
 
 from legato import config
 from legato.actions import Action, parse
-from legato.bounce import Bounce, batch_seconds
-from legato.env import Env, decoded, png_size, resize_png  # noqa: F401 - resize_png: also legato.harness's
-from legato.point import run_pointed
-from legato.power import awake_for_run
-from legato.prompt import COORDS
+from legato.loop.bounce import Bounce, batch_seconds
+from legato.desktops.env import Env, decoded, png_size, resize_png  # noqa: F401 - resize_png: also legato.harness's
+from legato.loop.point import run_pointed
+from legato.desktops.power import awake_for_run
+from legato.loop.prompt import COORDS
 from legato.model import PolicyClient, PolicyConfig, PolicyError, RequestBudget
 from legato.safety import Denied, Stopped, Unavailable, NeedsYes
 from legato.tools import Tool, ToolCall, timed_out
-from legato import plan as plans
-from legato.requirements import NOTE as REQUIREMENTS_NOTE
-from legato.requirements import UNDO_NOTE, Requirements, undos, watches
-from legato.result import (RunResult, RunStatus, Usage, _book, _count_app, _no_stats,  # noqa: F401 - legato.harness's
+from legato.loop import plan as plans
+from legato.loop.requirements import NOTE as REQUIREMENTS_NOTE
+from legato.loop.requirements import UNDO_NOTE, Requirements, undos, watches
+from legato.loop.result import (RunResult, RunStatus, Usage, _book, _count_app, _no_stats,  # noqa: F401 - legato.harness's
                            _no_usage)
 
 if TYPE_CHECKING:
-    from legato.delegate import Planner
+    from legato.loop.delegate import Planner
 
 CLAUDE_STYLE_ACTIONS = ["left_click", "right_click", "double_click", "triple_click", "left_click_drag", "type", "key",
                         "scroll", "wait", "done", "fail"]
@@ -414,7 +414,7 @@ class Harness:
                  history_scale: float | None = None, planner: "Planner | None" = None, ask_answer: bool | None = None,
                  on_auth_handoff: Callable[[], bool] | None = None):
         """plan: one `plan` tool whose steps (screen actions, click_text, shell through the `bash` tool in `tools`,
-        wait_for, done) run in order until one cannot go on (legato/plan.py). end_fix: a reply with no action gets
+        wait_for, done) run in order until one cannot go on (legato/loop/plan.py). end_fix: a reply with no action gets
         a note to call done if the task is complete, and a second such reply in a row ends the task as done. coords: "norm1000" or "pixels" (default: pixels for Claude, norm1000 otherwise). image_max: screenshots kept
         in the prompt (None keeps all). max_batch: tool calls run per turn (None runs all). model_size: the size
         screenshots are sent at ("auto": Anthropic's recommended size for Claude, the screen size otherwise; None:
@@ -428,7 +428,7 @@ class Harness:
         ask_answer: a done with no text gets one more turn, with the screen its actions left and a note asking for the
         answer in done's text (GPT-6.1 Terra ended 20 of 20 Safari questions with an empty
         done, a plan's done often before the page loaded). None (the default): for a task whose words ask for
-        information ("what", "tell me", "how many", a question mark: legato.harness.asks_for_information), which is
+        information ("what", "tell me", "how many", a question mark: legato.loop.harness.asks_for_information), which is
         then also sent with a line asking for the answer in done's text; True: for every task; False: never. With a
         planner, the planner gives the answer and is asked once more the same way.
         plan: on a computer with no text reader (not macOS, no rapidocr-onnxruntime) the prompt leaves out click_text,
@@ -475,11 +475,11 @@ class Harness:
         # quarter of the image tokens); clicks are on the newest, so they are unaffected
         self.history_scale = history_scale
         self._scaled: dict[tuple, str] = {}
-        # planner: a stronger model names the actions and this harness's model points (legato/point.py)
+        # planner: a stronger model names the actions and this harness's model points (legato/loop/point.py)
         self.planner = planner
         self._timeouts: dict = {}                # (tool, command) -> times it timed out this run
         self._stats: dict | None = None          # the running result's stats
-        self.on_usage = None                  # called with each pointer call's usage (legato/point.py), for a cost meter
+        self.on_usage = None                  # called with each pointer call's usage (legato/loop/point.py), for a cost meter
         # hedge_after_s: a call with no reply after this many seconds is sent again, and the first reply wins (the
         # provider stalls now and then: 25 calls of 12-66 s with short replies in our tests)
         self.hedge_after_s = hedge_after_s

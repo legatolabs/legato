@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Any, Iterable
 
-from legato.settle import digest
+from legato.desktops.settle import digest
 
 SWITCH_NOTE = "you are switching windows without acting; use focus or act now"
 WINDOW = 4                                   # batches looked at

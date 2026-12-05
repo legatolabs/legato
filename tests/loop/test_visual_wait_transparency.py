@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from legato.env import Obs
-from legato.visual_wait import wait_visual
+from legato.desktops.env import Obs
+from legato.desktops.visual_wait import wait_visual
 
 
 def png(image):

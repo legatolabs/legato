@@ -59,6 +59,6 @@ finally:
 - [`streamlit.py#L208-L209`](https://github.com/anthropics/claude-quickstarts/blob/4a4224bdf0e9cfb3332167b69c90457403813625/computer-use-demo/computer_use_demo/streamlit.py#L208-L209)
 - [`README.md#L34`](https://github.com/anthropics/claude-quickstarts/blob/4a4224bdf0e9cfb3332167b69c90457403813625/computer-use-demo/README.md#L34)
 - [`LICENSE`](https://github.com/anthropics/claude-quickstarts/blob/4a4224bdf0e9cfb3332167b69c90457403813625/computer-use-demo/LICENSE)
-- Legato: [`harness.py`](../../legato/harness.py), [`env.py`](../../legato/env.py),
-  [`settle.py`](../../legato/settle.py), [`model.py`](../../legato/model.py)
+- Legato: [`harness.py`](../../legato/loop/harness.py), [`env.py`](../../legato/desktops/env.py),
+  [`settle.py`](../../legato/desktops/settle.py), [`model.py`](../../legato/model.py)
 - [Benchmarks](../benchmarks.md)

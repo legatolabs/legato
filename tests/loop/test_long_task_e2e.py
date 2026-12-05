@@ -17,9 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "manual" / "desktop"))
 import legato  # noqa: E402
 from legato.agent import guarded_shell  # noqa: E402
-from legato.bounce import SWITCH_NOTE  # noqa: E402
-from legato.delegate import Planner  # noqa: E402
-from legato.requirements import check_strings  # noqa: E402
+from legato.loop.bounce import SWITCH_NOTE  # noqa: E402
+from legato.loop.delegate import Planner  # noqa: E402
+from legato.loop.requirements import check_strings  # noqa: E402
 from legato.rl.fake import tiny_png  # noqa: E402
 from legato.tools import TIMED_OUT  # noqa: E402
 from long_task_scenario import (DEAL, DECK_LINE, SHEET_LINE, TASK, UPDATE, Scripted, plan_call,  # noqa: E402

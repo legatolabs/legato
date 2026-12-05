@@ -20,7 +20,7 @@ from pathlib import Path
 
 from desktop_env.desktop_env import DesktopEnv  # OSWorld
 
-from legato.settle import LOCAL_RULES, REMOTE_RULES
+from legato.desktops.settle import LOCAL_RULES, REMOTE_RULES
 
 APP_PROCS = ["soffice.bin", "soffice", "chrome", "google-chrome", "chromium", "gimp", "thunderbird", "vlc", "code",
              "nautilus", "gedit", "gnome-text-editor", "evince", "eog", "totem"]

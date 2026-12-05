@@ -48,20 +48,21 @@ from pydantic import StrictInt
 from typing_extensions import NotRequired, TypedDict
 
 from legato import agent as agentmod
-from legato import background as bgmod
-from legato import config, providers, safety, winread
+from legato.desktops import background as bgmod
+from legato import config, providers, safety
+from legato.desktops import winread
 from legato._version import __version__
 from legato.actions import ALIASES, KINDS, Action, norm_keys
 from legato.agent import ANSWER_NOTE
-from legato.background import BUNDLE_ID, BackgroundEnv
-from legato.env import Env, Obs, PowerShellEnv
-from legato.harness import RunResult, _Limits
-from legato.local import LocalEnv
-from legato.requirements import check_strings
+from legato.desktops.background import BUNDLE_ID, BackgroundEnv
+from legato.desktops.env import Env, Obs, PowerShellEnv
+from legato.loop.harness import RunResult, _Limits
+from legato.desktops.local import LocalEnv
+from legato.loop.requirements import check_strings
 from legato.safety import Denied, Stopped, Unavailable, shell_risk
-from legato.settle import Waiter, digest
+from legato.desktops.settle import Waiter, digest
 from legato.tools import bash, local_shell
-from legato.visual_wait import LAUNCH_RULE, VisualWaitArgumentError, wait_visual
+from legato.desktops.visual_wait import LAUNCH_RULE, VisualWaitArgumentError, wait_visual
 
 try:                                   # mcp >= 2
     from mcp.server.mcpserver import Image

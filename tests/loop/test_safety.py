@@ -6,7 +6,7 @@ import pytest
 import legato
 from legato import safety
 from legato.actions import Action
-from legato.local import LocalEnv
+from legato.desktops.local import LocalEnv
 from test_harness import server, tc  # noqa: F401
 from test_local import Gui, Screen
 

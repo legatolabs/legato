@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from legato.env import DesktopError
-from legato.local import LocalEnv
-from legato.visual_wait import wait_visual
+from legato.desktops.env import DesktopError
+from legato.desktops.local import LocalEnv
+from legato.desktops.visual_wait import wait_visual
 
 
 SIZE = (24, 16)
@@ -82,7 +82,7 @@ def test_preserves_observer_and_capture_boundaries(override):
     elif override == "_shot":
         env._shot = lambda: baseline.screenshot
     elif override == "background":
-        from legato.background import BackgroundEnv
+        from legato.desktops.background import BackgroundEnv
         env = object.__new__(BackgroundEnv)
         env._shot = lambda: baseline.screenshot
     else:

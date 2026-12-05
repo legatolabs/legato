@@ -11,8 +11,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import legato  # noqa: E402
-from legato.env import E2BEnv  # noqa: E402
-from legato.local import LocalEnv  # noqa: E402
+from legato.desktops.env import E2BEnv  # noqa: E402
+from legato.desktops.local import LocalEnv  # noqa: E402
 from legato.tools import ToolCall, clip, wrap_command  # noqa: E402
 
 

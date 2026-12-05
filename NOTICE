@@ -10,7 +10,7 @@ This product includes software from the following projects:
 
 - Anthropic computer-use demo (https://github.com/anthropics/claude-quickstarts, computer-use-demo), MIT License,
   Copyright 2024 Anthropic, PBC. (computer-use-demo/LICENSE)
-  `legato/harness.py` (`REFERENCE_SYSTEM`) quotes two lines of the demo's system prompt. `Harness.reference`
+  `legato/loop/harness.py` (`REFERENCE_SYSTEM`) quotes two lines of the demo's system prompt. `Harness.reference`
   re-implements the demo's loop behaviour: a 2 s screenshot delay, a screenshot per action, the screenshot sizes and
   keep-all history. The MIT license text follows.
 

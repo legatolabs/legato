@@ -11,7 +11,7 @@ import pytest
 import legato
 from legato import providers
 from legato.actions import Action
-from legato.env import Env, png_size
+from legato.desktops.env import Env, png_size
 
 
 @pytest.mark.skipif(not all(shutil.which(b) for b in ("Xvfb", "xdotool", "scrot")), reason="needs Xvfb, xdotool, scrot")

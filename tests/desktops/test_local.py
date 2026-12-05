@@ -2,8 +2,8 @@
 import sys
 
 from legato.actions import Action
-from legato.env import png_size
-from legato.local import LocalEnv
+from legato.desktops.env import png_size
+from legato.desktops.local import LocalEnv
 
 
 class Grab:
@@ -137,7 +137,7 @@ def test_text_is_pasted_in_one_piece_on_mac():
 
 
 def test_mac_keys_carry_their_own_modifier_flags():
-    from legato.local import MacKeys
+    from legato.desktops.local import MacKeys
 
     class Q:
         kCGEventFlagMaskCommand, kCGEventFlagMaskShift, kCGEventFlagMaskAlternate, kCGEventFlagMaskControl = 1, 2, 4, 8
@@ -173,7 +173,7 @@ def test_mac_keys_carry_their_own_modifier_flags():
 
 
 def test_mac_double_click_carries_its_click_count():
-    from legato.local import MacMouse
+    from legato.desktops.local import MacMouse
 
     class Q:
         kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGMouseButtonLeft, kCGMouseEventClickState = 1, 2, 0, 1
@@ -231,7 +231,7 @@ def test_mac_types_a_sum_as_keys():
 
 def test_click_with_a_held_key():
     from legato.actions import parse
-    from legato.env import xdotool_cmds
+    from legato.desktops.env import xdotool_cmds
     a, why = parse({"action": "left_click", "coordinate": [500, 500], "keys": "cmd"}, 1000, 1000)
     assert (a.type, a.x, a.keys) == ("click", 500, "super") and a.describe() == "super+click (500, 500)"
     assert parse({"action": "left_click", "coordinate": [1, 1], "text": "Shift"}, 1000, 1000)[0].keys == "shift"
@@ -256,7 +256,7 @@ def test_click_with_a_held_key():
         def CGEventPost(self, tap, ev):
             self.posted.append((ev["code"], ev["down"], ev["flags"]))
 
-    from legato.local import MacKeys
+    from legato.desktops.local import MacKeys
     q = Q()
     e = env(mac=True)
     e.mackeys = MacKeys(q, {})
@@ -268,7 +268,7 @@ def test_click_with_a_held_key():
 
 
 def test_actions_written_in_the_text_run_before_the_native_call():
-    from legato.harness import _calls
+    from legato.loop.harness import _calls
     call = {"function": {"name": "computer", "arguments": '{"action": "type", "text": "3:00PM"}'}}
     rec = {"content": 'I will type the date.\n{"action": "type", "text": "12/12/2026"}\n{"action": "key", "keys": "Tab"}',
            "tool_calls": [call]}
@@ -282,7 +282,7 @@ def test_actions_written_in_the_text_run_before_the_native_call():
 def test_the_driver_takes_itself_out_of_the_dock_on_a_mac(monkeypatch):
     import types
     import importlib
-    L = importlib.import_module("legato.local")          # the module (legato.local is also the function)
+    L = importlib.import_module("legato.desktops.local")          # the module (legato.local is also the function)
     calls = []
     app = types.SimpleNamespace(setActivationPolicy_=lambda p: calls.append(p) or True)
     fake = types.SimpleNamespace(NSApplication=types.SimpleNamespace(sharedApplication=lambda: app),
@@ -393,7 +393,7 @@ def test_a_chord_written_with_spaces_is_a_chord():
 
 
 def test_the_console_is_only_minimised_on_windows_with_the_real_screen(monkeypatch):
-    L, hidden = sys.modules["legato.local"], []
+    L, hidden = sys.modules["legato.desktops.local"], []
     monkeypatch.setattr(L, "hide_console", lambda: hidden.append(1) or (lambda: None))
     e = LocalEnv(fixed_wait_s=0, gui=Gui(), grabber=Screen())
     e.show_terminal()                                  # always there to call
@@ -406,7 +406,7 @@ def test_windows_captures_the_display_that_receives_pointer_coordinates(monkeypa
     import io
     from PIL import Image
     import importlib
-    local_module = importlib.import_module("legato.local")
+    local_module = importlib.import_module("legato.desktops.local")
 
     class TwoDisplays(Screen):
         primary = {"left": 0, "top": 0, "width": 200, "height": 100}
@@ -430,7 +430,7 @@ def test_windows_scroll_dispatches_wheel_notches_on_the_requested_axis(monkeypat
     import ctypes
     import importlib
     from types import SimpleNamespace
-    local_module = importlib.import_module("legato.local")
+    local_module = importlib.import_module("legato.desktops.local")
     gui, wheel = Gui(), []
     monkeypatch.setattr(local_module.sys, "platform", "win32")
     monkeypatch.setattr(local_module, "_need", lambda name: gui)
@@ -448,7 +448,7 @@ def test_windows_scroll_dispatches_wheel_notches_on_the_requested_axis(monkeypat
 def test_mac_permission_loss_prevents_input_and_regrant_recovers(monkeypatch):
     import pytest
     from legato import safety
-    from legato.local import DesktopError
+    from legato.desktops.local import DesktopError
     e = env()
     e._check_mac_input = True
     access = {"ok": False, "fix": "grant your MCP client access"}
@@ -464,7 +464,7 @@ def test_mac_permission_loss_prevents_input_and_regrant_recovers(monkeypatch):
 
 def test_linux_screen_without_x11_display_fails_before_input(monkeypatch):
     import pytest
-    from legato.env import DesktopStartError
+    from legato.desktops.env import DesktopStartError
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("DISPLAY", raising=False)
     with pytest.raises(DesktopStartError, match="X11 display.*--desktop docker"):
@@ -473,7 +473,7 @@ def test_linux_screen_without_x11_display_fails_before_input(monkeypatch):
 
 def test_a_trimmed_environment_still_finds_the_only_x_display(tmp_path):
     # Codex starts MCP servers without DISPLAY: the one X server's socket names it
-    from legato.local import find_x11_display
+    from legato.desktops.local import find_x11_display
     sockets = tmp_path / "x11"
     sockets.mkdir()
     (sockets / "X0").touch()
@@ -489,7 +489,7 @@ def test_a_trimmed_environment_still_finds_the_only_x_display(tmp_path):
 
 def test_no_xauthority_anywhere_means_an_empty_one(tmp_path, monkeypatch):
     # python-xlib will not connect when ~/.Xauthority is missing, even to a display with no access control
-    from legato.local import find_x11_display
+    from legato.desktops.local import find_x11_display
     monkeypatch.setattr("os.path.exists", lambda p: False)
     got = find_x11_display({"HOME": str(tmp_path), "DISPLAY": ":0"}, str(tmp_path))
     assert got == {"XAUTHORITY": __import__("os").devnull}
@@ -497,7 +497,7 @@ def test_no_xauthority_anywhere_means_an_empty_one(tmp_path, monkeypatch):
 
 def test_the_terminal_is_found_among_this_programs_parents(monkeypatch):
     import os
-    from legato.local import _ancestors, hide_x11_terminal
+    from legato.desktops.local import _ancestors, hide_x11_terminal
     if sys.platform.startswith("linux"):
         chain = _ancestors(os.getpid())
         assert chain[0] == os.getpid() and os.getppid() in chain
@@ -526,7 +526,7 @@ def test_no_typing_into_the_terminal_that_runs_the_agent():
 
 def test_mac_focus_window_activates_the_app_then_raises_the_titled_window(monkeypatch):
     import importlib
-    lo = importlib.import_module("legato.local")
+    lo = importlib.import_module("legato.desktops.local")
     wins = [("Finder", ""), ("TextEdit", "Untitled"), ("TextEdit", "Report.rtf"), ("Numbers", "Deal model")]
     assert lo.pick_window("textedit", wins) == ("TextEdit", "")
     assert lo.pick_window("Report.rtf", wins) == ("TextEdit", "Report.rtf")

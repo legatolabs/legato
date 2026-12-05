@@ -48,14 +48,14 @@ from typing import Any, Callable
 from legato import safety
 from legato._version import __version__
 from legato.actions import Action
-from legato.env import decoded
-from legato import plan as plans
-from legato.requirements import check_strings
-from legato.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
-from legato.local import LocalEnv
-from legato.power import awake_for_run
+from legato.desktops.env import decoded
+from legato.loop import plan as plans
+from legato.loop.requirements import check_strings
+from legato.loop.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
+from legato.desktops.local import LocalEnv
+from legato.desktops.power import awake_for_run
 from legato.model import PolicyClient, PolicyConfig, PolicyError
-from legato.settle import LOCAL_RULES, Waiter
+from legato.desktops.settle import LOCAL_RULES, Waiter
 from legato import tools
 # the shell's safety and the Mac's shell and AppleScript tools live in legato.safety and legato.tools; their old
 # names stay importable from here

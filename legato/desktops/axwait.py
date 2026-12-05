@@ -31,7 +31,7 @@ def front_pid(quartz: Any) -> int | None:
 
 def busy_probe(timeout_s: float = 0.1, clock: Callable[[], float] = time.monotonic, AS: Any = None,
                quartz: Any = None) -> Callable[[], bool] | None:
-    """`busy() -> bool` for `legato.settle.Waiter`: is the front app still working on what it was just asked to do.
+    """`busy() -> bool` for `legato.desktops.settle.Waiter`: is the front app still working on what it was just asked to do.
 
     An app answers Accessibility requests on its main thread, so one that does not answer a trivial request within
     `timeout_s` is busy: loading a dialog, opening a file. An idle app answers in under a millisecond, so asking

@@ -40,9 +40,9 @@ from typing import Any
 
 from legato import safety
 from legato.actions import Action
-from legato.env import DesktopError, DesktopStartError, Env
-from legato.local import LocalEnv
-from legato.settle import LOCAL_RULES, Waiter, _ScreenSample
+from legato.desktops.env import DesktopError, DesktopStartError, Env
+from legato.desktops.local import LocalEnv
+from legato.desktops.settle import LOCAL_RULES, Waiter, _ScreenSample
 
 # macOS virtual key codes (ANSI layout) for the names LocalEnv.key() produces
 KEYCODES = {

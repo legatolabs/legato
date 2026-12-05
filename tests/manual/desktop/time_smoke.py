@@ -10,8 +10,8 @@ import time
 
 import legato
 from legato.agent import guarded_shell
-from legato.bounce import SWITCH_NOTE
-from legato.delegate import Planner
+from legato.loop.bounce import SWITCH_NOTE
+from legato.loop.delegate import Planner
 
 
 def rec(name: str, args: dict) -> dict:

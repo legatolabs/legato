@@ -275,7 +275,7 @@ def test_fixed_wait_flag(monkeypatch):
     mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png", "--max-requests-per-task", "5"])
     assert built["max_requests_per_task"] == 5
     assert built["factory"]((64, 40))[1].fixed_wait_s == 2.0 and built["image_format"] == "png"
-    bg_mod = __import__("importlib").import_module("legato.background")
+    bg_mod = __import__("importlib").import_module("legato.desktops.background")
     monkeypatch.setattr(bg_mod, "local", lambda **kw: built.update(local_kw=kw) or env)
     mcp_server.main(["--local", "--wait-scope", "app"])
     built["factory"]((64, 40))
@@ -382,7 +382,7 @@ def test_run_task_reports_its_status_and_a_desktop_error(monkeypatch):
 def test_run_task_passes_its_deadline_and_says_status_in_its_description(monkeypatch):
     a_model(monkeypatch)
     import legato.agent
-    from legato.harness import RunResult
+    from legato.loop.harness import RunResult
     got = []
 
     class Agent:
@@ -456,7 +456,7 @@ def test_risky_actions_on_this_computer_are_refused_unless_the_server_was_starte
     import asyncio
 
     from legato import mcp_server, providers, safety
-    from legato.local import LocalEnv
+    from legato.desktops.local import LocalEnv
     built, real_build = {}, mcp_server.build_server
 
     class Screen(LocalEnv):
@@ -557,7 +557,7 @@ def test_read_and_wait_on_a_windows_screen(monkeypatch):
 
 def test_run_task_opens_its_own_desktop_reports_cost_and_names_a_missing_key(monkeypatch, tmp_path):
     import legato.agent as agent_mod
-    from legato.harness import RunResult
+    from legato.loop.harness import RunResult
     monkeypatch.setenv("LEGATO_CONFIG", str(tmp_path / "none.json"))
     for k in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LEGATO_API_KEY", "LEGATO_MODEL"):
         monkeypatch.delenv(k, raising=False)
@@ -608,7 +608,7 @@ def test_run_task_opens_its_own_desktop_reports_cost_and_names_a_missing_key(mon
 @pytest.mark.parametrize("outcome", ["failed", "max_steps", "exception"])
 def test_unsuccessful_delegation_releases_only_its_own_sandbox(monkeypatch, outcome):
     from legato import agent
-    from legato.harness import RunResult
+    from legato.loop.harness import RunResult
 
     a_model(monkeypatch)
     closed = []
@@ -642,8 +642,8 @@ def test_unsuccessful_delegation_releases_only_its_own_sandbox(monkeypatch, outc
 @pytest.mark.parametrize("background", [False, True])
 def test_successful_delegation_closes_an_implicitly_opened_local_desktop(monkeypatch, background):
     from legato import agent
-    from legato.harness import RunResult
-    from legato.local import LocalEnv
+    from legato.loop.harness import RunResult
+    from legato.desktops.local import LocalEnv
 
     a_model(monkeypatch)
     closed = []
@@ -677,7 +677,7 @@ def test_desktop_shell_on_this_computer_refuses_risky_commands_unless_started_wi
     import asyncio
 
     from legato import mcp_server, safety
-    from legato.local import LocalEnv
+    from legato.desktops.local import LocalEnv
     ran = []
 
     class Here(LocalEnv):
@@ -723,7 +723,7 @@ def test_desktop_shell_on_this_computer_refuses_downloads_run_git_discards_and_i
     """These ran unasked under `legato mcp --local`, where Legato's check is the only guard once the client's
     per-tool prompt is off. Now they are refused like rm -rf, with the reason."""
     from legato import mcp_server, safety
-    from legato.local import LocalEnv
+    from legato.desktops.local import LocalEnv
     env = LocalEnv.__new__(LocalEnv)
     env.confirm = safety.deny
     with pytest.raises(Exception) as e:
@@ -738,7 +738,7 @@ def test_run_task_runs_a_named_model_with_its_own_providers_key(monkeypatch):
     provider; with no Anthropic key it says which key is missing, how to add it, and which keys the server has."""
     import legato.agent as agent_mod
     from legato import config
-    from legato.harness import RunResult
+    from legato.loop.harness import RunResult
     config.save(config.Config(provider="openrouter", model="qwen/qwen3.8-27b", base_url="https://openrouter.ai/api/v1",
                               api_key="sk-or-saved"))
     seen = []
@@ -790,7 +790,8 @@ def test_saved_mac_background_never_opens_the_foreground_on_another_os(monkeypat
 
 
 def test_allow_app_requires_background_and_resolvable_names(monkeypatch, capsys):
-    from legato import background, mcp_server
+    from legato import mcp_server
+    from legato.desktops import background
     monkeypatch.setattr(background, "bundle_id_for_name", lambda name: None)
     with pytest.raises(SystemExit):
         mcp_server.main(["--sandbox", "docker", "--allow-app", "com.apple.Safari"])
@@ -830,8 +831,8 @@ def test_desktop_read_and_wait_use_the_attached_reader_without_capturing():
 
 
 def test_desktop_wait_never_matches_a_reader_error():
-    from legato.background import BackgroundEnv
-    from legato.env import Env
+    from legato.desktops.background import BackgroundEnv
+    from legato.desktops.env import Env
     class Broken(BackgroundEnv):
         def __init__(self):
             Env.__init__(self, lambda: png())
@@ -851,8 +852,8 @@ def test_desktop_wait_never_matches_a_reader_error():
 
 @pytest.mark.parametrize("failure", ["capture", "record"])
 def test_background_open_failure_releases_the_window_once(failure, tmp_path):
-    from legato.background import BackgroundEnv
-    from legato.env import Env
+    from legato.desktops.background import BackgroundEnv
+    from legato.desktops.env import Env
     closes = []
     class Window(BackgroundEnv):
         def __init__(self):
@@ -1000,7 +1001,7 @@ def test_custom_adapter_errors_name_the_callable(tmp_path, capsys):
 
 def test_open_exposes_missing_screen_recording_to_an_mcp_client(monkeypatch):
     from legato import safety
-    from legato.local import LocalEnv
+    from legato.desktops.local import LocalEnv
     class Mac(LocalEnv):
         _check_mac_input = True
         def __init__(self):

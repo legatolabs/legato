@@ -6,10 +6,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from legato import Harness, power
-from legato.background import BackgroundEnv
-from legato.env import Env
-from legato.local import LocalEnv
+from legato import Harness
+from legato.desktops import power
+from legato.desktops.background import BackgroundEnv
+from legato.desktops.env import Env
+from legato.desktops.local import LocalEnv
 from legato.rl.fake import tiny_png
 
 

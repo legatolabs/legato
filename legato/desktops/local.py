@@ -31,13 +31,14 @@ import time
 from contextlib import ExitStack
 from typing import Any, Callable
 
-from legato import focus, safety
+from legato import safety
+from legato.desktops import focus
 from legato.actions import Action
-from legato.axwait import AXWaiter, busy_probe
-from legato.env import DesktopError, DesktopStartError, Env, Obs
-from legato.settle import LOCAL_RULES, Waiter
+from legato.desktops.axwait import AXWaiter, busy_probe
+from legato.desktops.env import DesktopError, DesktopStartError, Env, Obs
+from legato.desktops.settle import LOCAL_RULES, Waiter
 from legato.tools import local_shell
-from legato.x11input import X11Input
+from legato.desktops.x11input import X11Input
 
 # legato's parser emits xdotool key names; pyautogui has its own
 KEYS = {"Return": "enter", "Escape": "esc", "Tab": "tab", "BackSpace": "backspace", "Delete": "delete",
@@ -205,7 +206,7 @@ def _need(name: str):
         if not os.environ.get("DISPLAY"):
             raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
     try:
-        if linux_input:                           # Linux: python-xlib's XTEST, not pyautogui (legato/x11input.py)
+        if linux_input:                           # Linux: python-xlib's XTEST, not pyautogui (legato/desktops/x11input.py)
             return X11Input()
         return __import__(name)
     except ImportError as e:

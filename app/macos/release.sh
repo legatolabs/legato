@@ -102,7 +102,7 @@ tar -xzf "$CACHE/$PBS_FILE" -C "$ENGINE" --strip-components 1          # the arc
 PY="$ENGINE/bin/python3"
 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONNOUSERSITE=1 "$PY" -m pip install -q --no-cache-dir --no-warn-script-location \
   "$REPO[local]" "${EXTRA_PKGS[@]}"
-"$PY" -c "import legato.app_engine, legato.axwait, pyautogui, Quartz, Vision, ApplicationServices, PIL, httpx; print('engine imports ok')"
+"$PY" -c "import legato.app_engine, legato.desktops.axwait, pyautogui, Quartz, Vision, ApplicationServices, PIL, httpx; print('engine imports ok')"
 "$PY" "$HERE/bundle_notices.py" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt" \
   "$HERE/licenses/python-build-standalone-$PBS_TAG.txt" "$HERE/.build/checkouts/Sparkle"
 # leave out what the engine never uses (a terminal UI, tests, pip itself), then compile every module so Python never

@@ -26,7 +26,7 @@ import sys
 from legato import agent as agentmod
 from legato import app_engine, config, doctor, safety, setup, start
 from legato._version import __version__
-from legato.harness import RunResult, _Limits
+from legato.loop.harness import RunResult, _Limits
 from legato.rl import __main__ as rl_cli
 from legato.rl.bench import h2h, office
 

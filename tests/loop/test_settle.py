@@ -1,12 +1,12 @@
-"""legato.settle.Waiter(background=True): the wait leaves out the cells that move on their own."""
+"""legato.desktops.settle.Waiter(background=True): the wait leaves out the cells that move on their own."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from legato.axwait import busy_probe  # noqa: E402
-from legato.settle import LOCAL_RULES, Waiter  # noqa: E402
+from legato.desktops.axwait import busy_probe  # noqa: E402
+from legato.desktops.settle import LOCAL_RULES, Waiter  # noqa: E402
 
 N = 100          # cells in the grid
 

@@ -18,8 +18,8 @@ from test_harness import server  # noqa: E402,F401 - the stub model server, for 
 from legato import safety
 from legato.actions import Action
 from legato.app_engine import Engine, Link, Replan, Run, app_env
-from legato.env import Env
-from legato.harness import ANSWER_ASK, ANSWER_NOTE, Harness, Plan
+from legato.desktops.env import Env
+from legato.loop.harness import ANSWER_ASK, ANSWER_NOTE, Harness, Plan
 
 
 def png(color=(0, 0, 0), size=(40, 30)) -> bytes:
@@ -710,8 +710,8 @@ def test_an_app_the_shell_opens_is_brought_to_the_front(monkeypatch):
 def test_the_app_runs_plans_one_call_carries_the_steps(tmp_path, monkeypatch, server):
     # "text Sam goodnight" in one call: open Messages, click the chat by its label, type, check, done
     import legato.app_engine as eng
-    from legato import plan as plans
-    from legato.harness import Harness
+    from legato.loop import plan as plans
+    from legato.loop.harness import Harness
     made = {}
 
     class Spy(Harness):
@@ -749,8 +749,8 @@ def test_the_app_runs_plans_one_call_carries_the_steps(tmp_path, monkeypatch, se
 def test_the_app_ends_a_task_the_model_twice_calls_complete_without_an_action(tmp_path, monkeypatch, server):
     # the ending fix: "It's done." with no action gets a note; said again, it is done
     import legato.app_engine as eng
-    from legato import plan as plans
-    from legato.harness import END_NOTE, Harness
+    from legato.loop import plan as plans
+    from legato.loop.harness import END_NOTE, Harness
     made = {}
 
     class Spy(Harness):
@@ -800,10 +800,10 @@ def test_the_task_carries_the_follow_up_and_a_repeat_only_when_there_is_no_follo
 
 
 def test_a_refused_command_or_script_stops_the_plan(monkeypatch):
-    # a "no" must read as a failed step (legato.plan.tool_failed), so a plan cannot call done right after it.
+    # a "no" must read as a failed step (legato.loop.plan.tool_failed), so a plan cannot call done right after it.
     # Nothing runs here: the shell is never reached after a no, and the AppleScript runner is a fake.
     from legato import app_engine as ae
-    from legato import plan as plans
+    from legato.loop import plan as plans
     monkeypatch.setattr(ae, "local_shell", lambda cmd, t: (_ for _ in ()).throw(AssertionError("must not run")))
     out = ae.shell_tool(lambda q: False).handler({"command": "rm -rf ~/x"})
     assert out.startswith("not run:") and plans.tool_failed(out)
@@ -873,7 +873,7 @@ def test_quit_apps_asks_once_with_the_list_and_quits_all_but_keep_finder_and_leg
 
 def test_quit_apps_says_no_and_nothing_to_quit_without_quitting():
     from legato import app_engine as ae
-    from legato import plan as plans
+    from legato.loop import plan as plans
     app = QuitApp(["Safari", "Notes"], allow=False)
     out = ae.quit_apps_tool(app.request, app.ask).handler({"keep": ["Notes"]})
     assert out.startswith("not run:") and plans.tool_failed(out) and [c[0] for c in app.calls] == ["apps"]
@@ -1111,8 +1111,8 @@ def _check_tool(outputs):
 
 def test_an_applescript_check_is_the_evidence_and_its_values_must_be_in_it(tmp_path, monkeypatch, server):
     import legato.app_engine as eng
-    from legato import plan as plans
-    from legato.harness import Harness
+    from legato.loop import plan as plans
+    from legato.loop.harness import Harness
 
     class Stub(Harness):
         def __init__(self, **kw):
@@ -1193,8 +1193,8 @@ def test_a_focus_held_through_a_pause_replans_instead_of_switching(tmp_path):
 
 def test_the_ending_fix_does_not_end_a_task_with_open_requirements(tmp_path, monkeypatch, server):
     import legato.app_engine as eng
-    from legato import plan as plans
-    from legato.harness import Harness
+    from legato.loop import plan as plans
+    from legato.loop.harness import Harness
 
     class Spy(Harness):
         def __init__(self, **kw):
@@ -1213,7 +1213,7 @@ def test_the_ending_fix_does_not_end_a_task_with_open_requirements(tmp_path, mon
 def test_a_failed_check_does_not_let_a_later_unrelated_check_verify_its_items(tmp_path):
     """The deck's read-back fails; the next plan's check reads the same ticker from the sheet. The deck's item must
     stay unverified: a held item settles only against its own plan's check."""
-    from legato.requirements import Requirements
+    from legato.loop.requirements import Requirements
     from legato.tools import ToolCall
     r = Run(FakeLink(), {"id": "h1", "task": "t", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
             env_factory=lambda run: ScriptEnv())

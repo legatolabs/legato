@@ -1,12 +1,12 @@
 """How a run went: RunResult (what `Harness.run` returns), its status and the model calls' usage, and the
-bookkeeping the loop and the pointing mode (legato/point.py) share."""
+bookkeeping the loop and the pointing mode (legato/loop/point.py) share."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
 from legato.config import dot
-from legato.env import Env
+from legato.desktops.env import Env
 
 
 # How a run ended (RunResult.status); docs/python.md has the table of what to do about each:

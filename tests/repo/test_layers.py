@@ -17,7 +17,7 @@ PACKAGE = Path(legato.__file__).resolve().parent
 ALLOWED_UP = {
     # config.check_model tries a model with the harness's own prompt, and the harness reads the saved model from
     # config. check_model is public as legato.config.check_model, so it stays there until that name can move.
-    ("legato.config", "legato.harness"),
+    ("legato.config", "legato.loop.harness"),
 }
 
 
@@ -144,6 +144,6 @@ def test_nothing_inside_imports_the_package_root():
 def test_the_graph_sees_imports_inside_functions():
     modules = _modules()
     graph = _graph()
-    assert set(graph) == set(modules) and "legato.harness" in graph["legato"]
-    assert "legato.harness" in graph["legato.config"]           # check_model's, inside the function
+    assert set(graph) == set(modules) and "legato.loop.harness" in graph["legato"]
+    assert "legato.loop.harness" in graph["legato.config"]           # check_model's, inside the function
     assert _cycles({"a": {"b"}, "b": {"c"}, "c": {"a"}, "d": {"a"}}) == [["a", "b", "c"]]

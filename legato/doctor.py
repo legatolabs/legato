@@ -22,11 +22,11 @@ import sys
 import time
 from typing import Any, Callable
 
-from legato import background as bgmod
+from legato.desktops import background as bgmod
 from legato import config, safety
 from legato._version import __version__
 from legato.config import check_lines, dot
-from legato.env import native_available
+from legato.desktops.env import native_available
 from legato.providers import DOCKER_IMAGE
 
 

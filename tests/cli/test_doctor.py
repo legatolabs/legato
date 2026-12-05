@@ -34,7 +34,7 @@ def test_a_capture_that_fails_both_ways_says_how_to_fix_it():
 
 
 def test_the_capture_takes_the_saved_apps_window_and_nothing_while_screen_recording_is_off(monkeypatch):
-    import legato.background as bg
+    import legato.desktops.background as bg
     wins = [{"id": 1, "app": "Mail", "rect": (0, 0, 800, 600)}, {"id": 2, "app": "Chess", "rect": (5, 5, 300, 200)}]
     took = []
     monkeypatch.setattr(doctor, "_windows", lambda: wins)
@@ -180,7 +180,7 @@ def test_doctor_prints_ascii_where_stdout_is_not_utf8(plain, monkeypatch):
 
 
 def test_doctor_reports_whether_this_install_has_the_native_helper(monkeypatch):
-    import legato.env as E
+    import legato.desktops.env as E
     monkeypatch.delenv("LEGATO_HELPER", raising=False)
     monkeypatch.delenv("LEGATO_HELPER_BIN", raising=False)
     monkeypatch.setattr(E, "NATIVE_DIR", E.Path("/nonexistent"))

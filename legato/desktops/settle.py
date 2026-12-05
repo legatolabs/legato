@@ -85,7 +85,7 @@ class Waiter:
     are read just before the first action (`prime`), then at the end of every wait. If more than `max_moving` of the
     screen moves that way (a video), nothing is left out. `last` holds the latest wait's details.
 
-    `busy() -> bool` says whether the app is still working on the action (`legato.axwait.busy_probe`). A busy app
+    `busy() -> bool` says whether the app is still working on the action (`legato.desktops.axwait.busy_probe`). A busy app
     counts as a moving screen: an app that is loading a dialog draws nothing for longer than the quiet time, and
     without this the wait returned the frame from before the dialog. It is asked only while the screen holds still,
     and only until the app first answers after being busy: an app that is busy on and off for reasons of its own

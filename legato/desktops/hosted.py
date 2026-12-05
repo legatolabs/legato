@@ -1,7 +1,7 @@
 """The hosted API opens one stateful session per task. Supply a Legato Cloud API key and optionally a model ID from
 `GET /v1/models`. Omit the model to use the service default.
 
-    from legato import hosted
+    from legato.desktops import hosted
     agent = hosted.Agent(task="Add a Total row", api_key="lg_...")
     action = agent.step(png_bytes)            # the server keeps the history warm; you send only the new screen
 
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from legato.actions import Action
-from legato.env import Env, attach, png_size
+from legato.desktops.env import Env, attach, png_size
 from legato.safety import Denied, Stopped
 
 DEFAULT_BASE = "https://legato.computer/api"

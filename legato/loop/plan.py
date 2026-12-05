@@ -12,7 +12,7 @@ import re
 import sys
 from dataclasses import dataclass
 
-from legato.requirements import SCHEMA as REQUIREMENTS
+from legato.loop.requirements import SCHEMA as REQUIREMENTS
 from legato.tools import timed_out
 
 PLAN_SYSTEM = """You control a computer desktop ({w}x{h} pixels) to complete the user's task. Each turn you see the \

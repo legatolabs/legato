@@ -7,8 +7,8 @@ import tempfile
 import time
 
 import legato
-from legato import winread
-from legato.requirements import check_strings
+from legato.desktops import winread
+from legato.loop.requirements import check_strings
 from legato.tools import local_shell
 
 os.makedirs("local-shots", exist_ok=True)

@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import legato  # noqa: E402
-from legato.harness import _calls, _parse_pixels  # noqa: E402
+from legato.loop.harness import _calls, _parse_pixels  # noqa: E402
 from legato.rl.fake import tiny_png  # noqa: E402
 
 
@@ -152,7 +152,7 @@ def _screens(n: int, w: int = 1440, h: int = 900, mode: str = "RGB") -> list[byt
 def _requests(make, frames: list[bytes], steps: int = 6) -> list[bytes]:
     """The request bodies of a fixed run: a model that clicks and types, a desktop that shows `frames` in turn."""
     import httpx
-    from legato.env import Env, Obs, png_size
+    from legato.desktops.env import Env, Obs, png_size
     bodies = []
 
     def model(request):
@@ -215,8 +215,8 @@ def test_the_model_gets_the_same_request_bytes_from_one_decode(opts):
 
 
 def test_one_decode_per_capture_and_a_lossless_history_where_it_is_scaled_later():
-    from legato.env import decoded
-    from legato.point import small_png, small_size
+    from legato.desktops.env import decoded
+    from legato.loop.point import small_png, small_size
     import base64
     png = _screens(1)[0]
     assert decoded(png) is decoded(png)
@@ -385,7 +385,7 @@ def test_tools_run_in_order_and_results_reach_the_next_turn(server):
 def test_no_tools_sends_the_same_request_as_before(server):
     legato.Harness("m", server["url"]).run("t", fake_env([]))
     body = server["bodies"][0]
-    assert body["tools"] == [legato.computer_tool(legato.harness.CLAUDE_STYLE_ACTIONS)]
+    assert body["tools"] == [legato.computer_tool(legato.loop.harness.CLAUDE_STYLE_ACTIONS)]
     assert "Besides" not in body["messages"][0]["content"]
 
 
@@ -427,7 +427,7 @@ def test_calls_written_in_the_shape_of_past_calls_are_read(server):
 
 
 def test_the_tool_shape_maps_to_actions_and_known_tools_only():
-    from legato.harness import _named_calls
+    from legato.loop.harness import _named_calls
     assert _named_calls({"content": '{"tool": "done"}'}) == [("computer", {"action": "done"})]
     assert _named_calls({"content": '{"tool": "FAIL"}'}) == [("computer", {"action": "fail"})]
     assert _named_calls({"content": '{"tool": "left_click", "coordinate": [1, 2]}'}) == \
@@ -486,7 +486,7 @@ def test_progress_note_is_asked_for_and_kept_in_the_history():
     assert "progress" in msgs[0]["content"]
     rec = {"content": "Opening Notes.", "tool_calls": [{"function": {"name": "plan", "arguments": json.dumps(
         {"progress": "Notes open; next: paste the text", "steps": [{"action": "wait"}]})}}]}
-    from legato.harness import Episode
+    from legato.loop.harness import Episode
     plan = h._decide_plan(rec, msgs, Episode("task", 100, 100, 100, 100))
     assert "Progress: Notes open; next: paste the text" in plan.reply
 
@@ -522,7 +522,7 @@ def test_collect_with_a_planner_and_a_pointer(server, tmp_path, monkeypatch):
 
 def test_an_action_left_open_before_the_models_closing_tags_is_read():
     """Qwen3.8-27B sometimes writes the call as text and closes its tags, not the object."""
-    from legato.harness import _text_calls
+    from legato.loop.harness import _text_calls
     said = 'Click the Save button. {"action": "left_click", "coordinate": [806, 155] </parameter> </function> </tool_call>'
     assert _text_calls(said) == [("computer", {"action": "left_click", "coordinate": [806, 155]})]
     drag = ('I will drag it. {"action": "left_click_drag", "coordinate": [289, 541] </parameter> <parameter=end_coordinate> '
@@ -560,14 +560,14 @@ def test_every_ending_has_a_status(server):
 
 def test_harness_run_and_legato_run_default_to_40_steps():
     import inspect
-    from legato.point import run_pointed
+    from legato.loop.point import run_pointed
     for fn in (legato.Harness.run, legato.run, run_pointed):
         assert inspect.signature(fn).parameters["max_steps"].default == 40, fn
 
 
 def test_usage_is_a_typed_dict_and_a_plain_dict():
     from typing import get_type_hints
-    from legato.harness import Usage
+    from legato.loop.harness import Usage
     res = legato.RunResult("t")
     assert type(res.usage) is dict and res.usage == {"prompt": 0, "completion": 0, "cached": 0, "cost_usd": 0.0,
                                                      "complete": True}
@@ -719,7 +719,7 @@ def test_legato_run_timeout_covers_opening_the_desktop(server, monkeypatch):
 
 def test_background_launch_is_cut_at_the_time_left(monkeypatch):
     import legato.agent
-    import legato.background as bg
+    import legato.desktops.background as bg
     got = {}
     monkeypatch.setattr(bg.sys, "platform", "darwin")
     monkeypatch.setattr(legato.agent.sys, "platform", "darwin")
@@ -749,7 +749,7 @@ def test_docker_start_is_cut_at_its_timeout(monkeypatch):
 
 
 def test_desktop_errors_are_typed_and_still_runtime_errors(monkeypatch):
-    import legato.background as bg
+    import legato.desktops.background as bg
     from legato import providers
     assert issubclass(legato.DesktopStartError, legato.DesktopError) and issubclass(legato.DesktopError, RuntimeError)
     monkeypatch.setattr(bg.sys, "platform", "linux")
@@ -866,7 +866,7 @@ NO_IMAGES = {"http": 404, "body": {"error": {"message": "No endpoints found that
 
 
 def test_a_model_without_tool_calls_is_asked_for_json_instead(server):
-    from legato.harness import no_tool_calls
+    from legato.loop.harness import no_tool_calls
     assert no_tool_calls('HTTP 404: No endpoints found that support tool use. Try disabling "computer".')
     assert no_tool_calls('HTTP 400: "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set')
     assert no_tool_calls("HTTP 400: registry.ollama.ai/library/llava:latest does not support tools")
@@ -929,7 +929,7 @@ def test_check_model_says_why_a_model_cannot_be_used(server, monkeypatch):
 
 
 def test_the_report_is_ascii_where_stdout_is_not_utf8(monkeypatch):
-    res = legato.harness.RunResult("t", status="done", wall_s=1.0)
+    res = legato.loop.harness.RunResult("t", status="done", wall_s=1.0)
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
     line = res.report()
     assert line.isascii() and "model 0.0 s (0%) - actions" in line
@@ -942,7 +942,7 @@ def test_a_question_gets_its_answer_by_default_and_other_tasks_are_as_before(ser
     answer in done's text, and an empty done gets the one more turn. A task that asks nothing gets neither, and
     ask_answer=False turns both off. (GPT-6.1 Terra and Claude Sonnet 5.5 returned done with answer '' for "Look at
     the taskbar clock and tell me the date it shows" through Harness.run.)"""
-    from legato.harness import ANSWER_NOTE
+    from legato.loop.harness import ANSWER_NOTE
     server["script"] = [{"tool_calls": [tc({"action": "done"})]}, {"tool_calls": [tc({"action": "done", "text": "24 Nov"})]}]
     res = legato.Harness("m", server["url"]).run("Look at the clock and tell me the date", fake_env([]))
     assert (res.status, res.answer, res.steps, res.task) == ("done", "24 Nov", 2, "Look at the clock and tell me the date")
@@ -1013,7 +1013,7 @@ def test_timed_out_request_is_not_refunded(server):
 
 
 def test_planner_and_pointer_share_one_request_limit(server):
-    from legato.delegate import Planner
+    from legato.loop.delegate import Planner
     p = Planner("planner", server["url"])
     args = {"status": "continue", "actions": [{"click": "the icon"}]}
     server["script"] = [{"content": json.dumps(args)}]
@@ -1029,13 +1029,13 @@ def test_invalid_request_limit_rejected_before_desktop(value):
 
 
 def test_the_removed_steps_style_says_so():
-    from legato.delegate import Planner
+    from legato.loop.delegate import Planner
     with pytest.raises(ValueError, match="was removed"):
         Planner("p", "", client=object(), style="steps")
 
 
 def test_custom_client_cannot_run_with_a_request_limit():
-    from legato.delegate import Planner
+    from legato.loop.delegate import Planner
     h = legato.Harness("m", "http://localhost", planner=Planner("p", "", client=object()))
     with pytest.raises(ValueError, match="built-in model client"):
         h.run("t", fake_env([]), max_requests=1)

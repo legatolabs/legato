@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import legato  # noqa: E402
 from legato.actions import Action  # noqa: E402
-from legato.bounce import SWITCH_NOTE, Bounce, kind, undos  # noqa: E402
-from legato.harness import REPEAT_TIMEOUT, RunResult  # noqa: E402
+from legato.loop.bounce import SWITCH_NOTE, Bounce, kind, undos  # noqa: E402
+from legato.loop.harness import REPEAT_TIMEOUT, RunResult  # noqa: E402
 from legato.rl.fake import tiny_png  # noqa: E402
 from legato.tools import TIMED_OUT, ToolCall, bash, timed_out  # noqa: E402
 from test_point import Scripted, act, harness  # noqa: E402
@@ -64,7 +64,7 @@ def test_app_engine_shell_and_applescript_timeouts_say_the_same(monkeypatch):
             return f"[exit timeout after {t:g} s]" if cmd.startswith("osascript") else "[exit 0]"
     out = tools.applescript(Mac(), timeout_s=30).handler({"script": 'tell application "Finder" to get name'})
     assert out.startswith("compiled, then failed when it ran") and TIMED_OUT.format(s=30) in out
-    from legato.plan import tool_failed
+    from legato.loop.plan import tool_failed
     assert tool_failed(out)
 
 
@@ -146,6 +146,6 @@ def test_plan_loop_warns_the_model_and_fills_stats():
 
 
 def test_a_timed_out_step_is_a_failed_check():
-    from legato.plan import tool_failed
+    from legato.loop.plan import tool_failed
     assert tool_failed("partial\n" + TIMED_OUT.format(s=15) + "\n[exit timeout after 15 s]")
     assert tool_failed("[exit 124]") and not tool_failed("ok\n[exit 0]")

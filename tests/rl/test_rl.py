@@ -703,7 +703,7 @@ def test_the_local_backend_runs_your_reset_and_your_grading(tmp_path):
     """--backend local: legato's own screen driver, with the reset and the reward from the user's hooks file."""
     from legato import safety
     from legato.actions import Action
-    from legato.env import Obs
+    from legato.desktops.env import Obs
     from legato.rl.collect import SetupError, to_pyautogui
     from legato.rl.local import LocalDesktop, check
     hooks = tmp_path / "hooks.py"

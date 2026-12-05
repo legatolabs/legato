@@ -4,11 +4,11 @@ import sys
 
 import pytest
 
-from legato import plan as plans
+from legato.loop import plan as plans
 from legato.agent import agent_for, desktop_kind
-from legato.background import BackgroundEnv
-from legato.env import Env, png_size
-from legato.harness import Harness
+from legato.desktops.background import BackgroundEnv
+from legato.desktops.env import Env, png_size
+from legato.loop.harness import Harness
 from test_app_engine import FakeLink, Run, png
 from test_harness import server, tc  # noqa: F401
 from test_plan import call, shell
@@ -133,8 +133,8 @@ def test_the_planner_preset_is_the_setup_the_published_devin_runs_used(monkeypat
     # low), UI-TARS points in pixels with no native tools and a progress note, a shell beside the screen; all on
     # OpenRouter
     from legato import agent as ag
-    from legato.background import BackgroundEnv
-    from legato.delegate import Planner
+    from legato.desktops.background import BackgroundEnv
+    from legato.loop.delegate import Planner
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     h = agent_for(None, preset="planner", cfg=ag.cfgmod.Config())
     assert h.model == "bytedance/ui-tars-1.5-7b" and h.coords == "pixels" and not h.native_tools and h.progress_note

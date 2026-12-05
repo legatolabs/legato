@@ -14,7 +14,7 @@ from pathlib import Path
 
 from legato import config, doctor, safety, setup
 from legato._version import __version__
-from legato.background import other_browser
+from legato.desktops.background import other_browser
 from legato.config import BROWSERS_TESTED, set_env
 from legato.setup import _ask, _text
 
