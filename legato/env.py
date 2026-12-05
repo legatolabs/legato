@@ -23,6 +23,7 @@ import base64
 import functools
 import gzip
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -213,6 +214,16 @@ def png_size(b: bytes) -> tuple[int, int]:
         return Image.open(io.BytesIO(b)).size
     except Exception:  # noqa: BLE001
         return (1024, 768)
+
+
+def resize_png(png: bytes, size: tuple[int, int]) -> bytes:
+    from PIL import Image
+    im = Image.open(io.BytesIO(png))
+    if im.size == tuple(size):
+        return png
+    buf = io.BytesIO()
+    im.convert("RGB").resize(size, Image.LANCZOS).save(buf, format="PNG")
+    return buf.getvalue()
 
 
 TYPE_DELAY_MS = 3

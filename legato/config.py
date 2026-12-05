@@ -34,6 +34,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from legato.model import PolicyError
+
 
 def env_name(var: str) -> str:
     """An environment variable as this platform's usual shell writes it: $VAR, or $env:VAR on Windows (PowerShell)."""
@@ -499,8 +501,9 @@ def check_model(model: str, base_url: str, api_key: str = "", timeout_s: float =
     (it takes none, so Legato asks for JSON in the reply) | None, "coords": "pixels" | "norm1000" | None (where its
     click landed), "coords_default": what Legato uses for this model's name, "click": [x, y] | None, "seconds",
     "reply", "error", "fix": one line, or None}. "sees_images" is "images" under its older name."""
+    # here, not at the top: the harness reads the saved model from this module. The one upward import in legato
+    # (tests/test_layers.py), kept so legato.config.check_model stays where callers have it.
     from legato.harness import Harness, _named_calls
-    from legato.model import PolicyError
     out: dict = {"ok": False, "model": model, "base_url": base_url, "answers": False, "images": None, "tool_calls": None,
                  "coords": None, "coords_default": None, "click": None, "seconds": None, "reply": "", "error": None,
                  "fix": None, "sees_images": None}
@@ -554,9 +557,6 @@ def check_model(model: str, base_url: str, api_key: str = "", timeout_s: float =
 
 def _why_not(h, out: dict, error: str) -> dict:
     """The call with the screenshot failed: does the model answer at all (one text-only call)? Then it is the image."""
-    import re
-
-    from legato.model import PolicyError
     out["error"] = error[:300]
     names = vision_models(out["base_url"])
     if not re.search(r"HTTP (401|403|429)\b|did not answer|time limit", error):
