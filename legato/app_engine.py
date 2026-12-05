@@ -49,7 +49,7 @@ from legato import safety
 from legato.actions import Action
 from legato import plan as plans
 from legato.requirements import check_strings
-from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
+from legato.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
@@ -655,6 +655,13 @@ class Run:
                                         system=plans.app_plan_system() if use_plans else None,
                                         end_fix=m.get("end_fix", True) is not False,
                                         image_format=m.get("image_format") or "jpeg")
+            # a question (the person's own words; the notes added to them say "where"): the answer is asked for in
+            # done's text, and a done without one gets one more turn with the screen as it is then (Harness._loop)
+            ask = h._asks(task)
+            if ask and h.ask_answer is None:
+                full_task += ANSWER_NOTE
+            asked = -1                                        # the turn that asks for the answer a done left out
+            max_steps = int(m.get("max_steps") or 40)
             idle = 0                                          # replies in a row with no action (the ending fix)
             plan_mode = bool(getattr(h, "plan_mode", False))
             obs = env.observe()
@@ -665,13 +672,16 @@ class Run:
                 threading.Thread(target=plans.warm_up, args=(obs.screenshot,), daemon=True).start()
             self.record["first"] = self._shot(obs.screenshot, 0)
             self._save()
-            for turn in range(int(m.get("max_steps") or 40)):
+            for turn in range(max_steps):
                 link.event("thinking", id=self.id, turn=turn + 1)
                 try:
                     plan = self._think(lambda: h.decide(ep))
                 except PolicyError as e:
-                    status, error = "error", str(e)[:300]
+                    if turn != asked:                         # it had called done: it ends done, without the answer
+                        status, error = "error", str(e)[:300]
                     break
+                if turn == asked:                             # the done counts again only if this turn ends the run
+                    status, message = "max_steps", ""
                 self._verified_by_check(plan)
                 self._publish()
                 u = plan.rec.get("usage") or {}
@@ -778,13 +788,17 @@ class Run:
                 amends = self._take_amends()
                 if not note and (plan.done or plan.failed) and not amends:
                     # the done step's own words, not the whole reply (which can carry the step's JSON too)
-                    status, message = ("done" if plan.done else "failed"), _answer(plan.rec, plan.actions) \
+                    answer = _answer(plan.rec, plan.actions)
+                    status, message = ("done" if plan.done else "failed"), answer \
                         or (getattr(quitter.handler, "summary", "") if quitter and plan.done else "") or text
-                    break
+                    if answer or not plan.done or not ask or asked >= 0 or turn + 1 >= max_steps:
+                        break
+                    asked, note = turn + 1, ANSWER_ASK       # one more turn to read the answer off the screen
                 cap = float(m.get("max_cost_usd") or 0)
                 if cap > 0 and self.record["usage"]["cost_usd"] >= cap:
-                    status, message = "cost_cap", (f"Stopped at ${self.record['usage']['cost_usd']:.2f}, the most a task "
-                                                   f"may cost (${cap:.2f}). You can allow more in Settings.")
+                    if turn + 1 != asked:                     # a done waiting for its answer still ends done
+                        status, message = "cost_cap", (f"Stopped at ${self.record['usage']['cost_usd']:.2f}, the most a "
+                                                       f"task may cost (${cap:.2f}). You can allow more in Settings.")
                     break
                 self._publish()
                 if amends:

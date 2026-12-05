@@ -108,8 +108,8 @@ ${HEADER}
   <nav class="side" aria-label="Docs">${side}</nav>
   <article class="doc">
 ${body}
-    <p class="edit"><a href="${REPO}/blob/main/${rel}" rel="noopener">Edit this page on GitHub</a> · <a href="${url === "/docs" ? "/docs/index.md" : url + ".md"}">Markdown</a></p>
-  </article>
+${rel === "docs/legato-vs-devin.md" ? "" : `    <p class="edit"><a href="${REPO}/blob/main/${rel}" rel="noopener">Edit this page on GitHub</a> · <a href="${url === "/docs" ? "/docs/index.md" : url + ".md"}">Markdown</a></p>
+`}  </article>
 </main>
 ${FOOTER}
 <script defer src="/_vercel/insights/script.js"></script>
