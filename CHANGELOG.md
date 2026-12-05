@@ -11,7 +11,7 @@
 - **The "planner" preset's shell asks before the same commands as `legato mcp`'s shell.** It checked only the
   typed-command rules, so on this computer's screen `curl -X POST`, `scp`, `sed -i`, reading `~/.ssh` or `.env`,
   printing the environment, and inline `python3 -c` code that deletes or uses the network ran without asking. Both
-  shells now use `legato.safety.shell_risk`.
+  shells now use `legato.safety.shell_risk`. Installs on a sandbox (Docker, E2B) still run without asking. `Get-ChildItem C:\`, `curl -X GET` and redirects to `/dev/stderr` no longer ask.
 
 - **`legato mcp` closes its desktops when stopped with SIGTERM or SIGHUP**, as it already did when its stdin
   closed. Before, each open Docker desktop kept running until removed by hand, and each E2B one for the rest of its

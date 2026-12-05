@@ -228,6 +228,9 @@ def _paths(p: str, bases: list[str]) -> list[str]:
     return [p] if os.path.isabs(p) else [os.path.join(b, p) for b in bases]
 
 
+_STREAMS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")
+
+
 def _overwrites(segs: list[list[str]]) -> bool:
     """Does a segment replace a file that is already there (a `>` redirect, `tee`, `cp` or `mv` onto it)? Paths are
     read against any `cd` before them, the home folder and the engine's folder; best effort."""
@@ -239,7 +242,7 @@ def _overwrites(segs: list[list[str]]) -> bool:
             bases = _paths(seg[1], bases)[:1] + bases
             continue
         for i, t in enumerate(seg[:-1]):
-            if t in (">", ">|", "&>") and seg[i + 1] != "/dev/null" and exists(seg[i + 1]):
+            if t in (">", ">|", "&>") and seg[i + 1] not in _STREAMS and exists(seg[i + 1]):
                 return True
         args = [x for x in seg[1:] if not x.startswith("-")]
         flags = [x for x in seg[1:] if x.startswith("-")]
@@ -302,17 +305,31 @@ def _runs_a_download(segs: list[list[str]]) -> bool:
     return False
 
 
-def command_risk(cmd: str) -> str | None:
+def _sends_a_method(t: str, nxt: str) -> bool:
+    """Is `t` (followed by `nxt`) curl's -X/--request, or wget's --method, with a method other than GET or HEAD?"""
+    for flag in ("--request", "--method", "-X"):
+        if t == flag:
+            method = nxt
+        elif t.startswith(flag + "=") or flag == "-X" and t.startswith("-X"):
+            method = t[len(flag):].lstrip("=")
+        else:
+            continue
+        return method.upper() not in ("GET", "HEAD")
+    return False
+
+
+def command_risk(cmd: str, skip: frozenset[str] = frozenset()) -> str | None:
     """Why `cmd` waits for the person's yes, or None to run it at once. It asks when the command may not be undone
     (deletes, overwrites, empties the Trash, quits apps), sends something off this Mac, changes system settings or
     installs software, reads private data (the output goes to the model's provider), or runs code it can't show.
+    `skip`: reasons from _ASK_PROGRAMS (such as "installs software") that don't count.
     A best-effort reading of the text that errs toward asking; the HUD shows every command either way."""
     cmd = cmd.strip()
     if not cmd:
         return "is empty"
     for m in list(_INNER.finditer(cmd)) + list(_SHELL_C.finditer(cmd)):    # bash -c "rm -rf ~/x", `rm -rf ~/x`
         inner = next((g for g in m.groups() if g), "")
-        if inner.strip() and inner.strip() != cmd and (why := command_risk(inner)):
+        if inner.strip() and inner.strip() != cmd and (why := command_risk(inner, skip)):
             return why
     if _SECRET_ENV.search(cmd):
         return "reads private data, which would go to the model's provider"
@@ -325,14 +342,17 @@ def command_risk(cmd: str) -> str | None:
     try:
         toks = _tokens(cmd)
     except ValueError:
-        return "can't be read"
+        try:                        # PowerShell's backslash is a path separator (Get-ChildItem C:\), not an escape
+            toks = _tokens(cmd.replace("\\", "\\\\"))
+        except ValueError:
+            return "can't be read"
     segs = _segments(toks)
     if _runs_a_download(segs):
         return "runs code it can't show"
     for seg in segs:
         words = [os.path.basename(t) for t in seg]
         for why, progs in _ASK_PROGRAMS.items():
-            if any(w in progs for w in words):
+            if why not in skip and any(w in progs for w in words):
                 return why
         prog = words[0]
         if "-delete" in seg or ("-exec" in seg and "rm" in words):
@@ -350,8 +370,8 @@ def command_risk(cmd: str) -> str | None:
             return "can't be undone in git"
         if prog in ("curl", "wget") and any(t in ("-d", "--data", "--data-binary", "--data-raw", "-F", "--form", "-T",
                                                   "--upload-file", "--post-data", "--post-file") or
-                                            t.startswith(("--data", "-X", "--request")) and not t.endswith("GET")
-                                            for t in seg[1:]):
+                                            t.startswith(("--data", "--json")) or _sends_a_method(t, nxt)
+                                            for t, nxt in zip(seg[1:], seg[2:] + [""])):
             return "sends something off this Mac"
         if prog == "rsync" and ("--delete" in seg or any(":" in t and not t.startswith("-") for t in seg[1:])):
             return "sends or deletes files"
@@ -376,11 +396,11 @@ def command_needs_ok(cmd: str) -> bool:
     return command_risk(cmd) is not None
 
 
-def shell_risk(command: str) -> str | None:
+def shell_risk(command: str, skip: frozenset[str] = frozenset()) -> str | None:
     """Why a command for this computer's shell waits for a yes (rm, sudo, a command inside bash -c, an inline
     program that deletes or uses the network, printing a key; PowerShell's Remove-Item and the like), or None.
     command_risk, then the typed-command rules (text_risk) for what it does not read, such as PowerShell."""
-    return command_risk(command) or text_risk(command + "\n")
+    return command_risk(command, skip) or text_risk(command + "\n")
 
 
 # ------------------------------------------------------------ asking
