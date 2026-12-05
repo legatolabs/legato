@@ -760,7 +760,7 @@ def test_desktop_errors_are_typed_and_still_runtime_errors(monkeypatch):
         returncode, stderr = 1, "Unable to find application named 'NoSuchAppXyz'"
     app = bg.MacApp.__new__(bg.MacApp)
     app.name, app.flag = "NoSuchAppXyz", "-a"
-    monkeypatch.setattr(bg.subprocess, "run", lambda *a, **k: NoSuchApp())
+    monkeypatch.setattr(bg.mac.subprocess, "run", lambda *a, **k: NoSuchApp())
     with pytest.raises(legato.DesktopStartError, match="could not be opened"):
         app._launch(5)
     monkeypatch.setattr("shutil.which", lambda name: None)

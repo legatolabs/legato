@@ -41,7 +41,7 @@ def test_the_capture_takes_the_saved_apps_window_and_nothing_while_screen_record
     took = []
     monkeypatch.setattr(doctor, "_windows", lambda: wins)
     monkeypatch.setattr(doctor, "_api_capture", lambda w: took.append(w["id"]) or object())
-    monkeypatch.setattr(bg, "_screencapture", lambda wid, size: pytest.fail("no fallback needed"))
+    monkeypatch.setattr(bg.mac, "_screencapture", lambda wid, size: pytest.fail("no fallback needed"))
     c = doctor.window_capture("Chess", {})
     assert took == [2] and c["state"] == "works" and c["window"] == "Chess's window"
     doctor.window_capture("", {})

@@ -102,7 +102,7 @@ def capture_state(api: Callable[[], Any], fallback: Callable[[], bytes | None], 
     """"works" (the API answered within `wait_s`), "stalled" (it did not, and `screencapture` works: Legato uses
     that, more slowly) or "failed" (neither), with the fix."""
     t = time.monotonic()
-    img = bgmod._within(wait_s, api)
+    img = bgmod.stall._within(wait_s, api)
     s = time.monotonic() - t
     if img is not None:
         return {"ok": True, "state": "works", "seconds": round(s, 2), "fix": None}
@@ -140,7 +140,7 @@ def window_capture(app: str = "", perms: dict | None = None) -> dict:
     for win in tries:            # a window `screencapture` can't take (a panel, an overlay) is no verdict on the Mac
         size = (int(win["rect"][2]), int(win["rect"][3]))
         wait = bgmod.MacApp.API_WAIT_S if not out else 0.5    # the API has had its chance on the first window
-        out = {**capture_state(lambda: _api_capture(win), lambda: bgmod._screencapture(win["id"], size), wait),
+        out = {**capture_state(lambda: _api_capture(win), lambda: bgmod.mac._screencapture(win["id"], size), wait),
                "window": f"{win['app']}'s window"}
         if out["ok"]:
             break

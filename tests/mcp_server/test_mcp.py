@@ -792,7 +792,7 @@ def test_saved_mac_background_never_opens_the_foreground_on_another_os(monkeypat
 def test_allow_app_requires_background_and_resolvable_names(monkeypatch, capsys):
     from legato import mcp_server
     from legato.desktops import background
-    monkeypatch.setattr(background, "bundle_id_for_name", lambda name: None)
+    monkeypatch.setattr(background.mac, "bundle_id_for_name", lambda name: None)
     with pytest.raises(SystemExit):
         mcp_server.main(["--sandbox", "docker", "--allow-app", "com.apple.Safari"])
     assert "--allow-app requires a macOS background desktop" in capsys.readouterr().err

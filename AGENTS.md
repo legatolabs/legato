@@ -17,7 +17,7 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
   - `legato/config.py`: the saved model and desktop; `legato/cli/setup.py`: `legato setup`; `legato/agent.py`: the agent
     each desktop gets (`agent_for`) and `legato.run`, which `legato run` and `desktop_run_task` use too.
   - `legato/desktops/env.py`: desktops (`attach`: E2B, `shell=`, screenshot/execute); `legato/desktops/local.py`: this computer;
-    `legato/desktops/background.py`: one Mac app's window in the background, and `legato.local()`.
+    `legato/desktops/background/`: one Mac app's window in the background, and `legato.local()`.
   - `legato/providers.py`: `--sandbox` choices (e2b, local, docker, your own function).
   - `legato/desktops/settle.py`: waiting for the screen; `legato/safety.py`: what waits for the person's yes.
   - `legato/mcp_server/`: the MCP server; `legato/cli/doctor.py`: `legato doctor`.

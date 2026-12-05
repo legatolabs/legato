@@ -1,4 +1,4 @@
-"""Background mode (legato/desktops/background.py) against a fake Mac: what each action turns into, what is refused, and that
+"""Background mode (legato/desktops/background/) against a fake Mac: what each action turns into, what is refused, and that
 nothing reaches the person's pointer, front app or clipboard. Runs anywhere; tests/desktops/test_background_live.py runs the
 same on a real Mac."""
 import io
@@ -10,7 +10,8 @@ from PIL import Image
 
 from legato import safety
 from legato.actions import Action
-from legato.desktops.background import FLAGS, KEYCODES, BackgroundEnv
+from legato.desktops.background import BackgroundEnv
+from legato.desktops.background.input import FLAGS, KEYCODES
 from legato.desktops.env import DesktopError, DesktopStartError
 from legato.loop.harness import UNAVAILABLE_NOTE, _refused
 from test_harness import server, tc  # noqa: F401
@@ -20,8 +21,8 @@ from test_harness import server, tc  # noqa: F401
 def no_claims():
     """Each test's desktops start with no windows taken by another test's (the fakes share a pid)."""
     import legato.desktops.background as bg
-    bg._CLAIMS.clear()
-    bg._MAKING.clear()
+    bg.windows._CLAIMS.clear()
+    bg.windows._MAKING.clear()
     yield
 
 
@@ -162,7 +163,7 @@ def test_sheets_and_menus_over_the_window_are_in_the_screenshot_and_other_window
 
 def test_a_window_is_asked_for_once_when_the_app_has_none(monkeypatch):
     import legato.desktops.background as bg
-    monkeypatch.setattr(bg.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bg.mac.time, "sleep", lambda s: None)
     m = FakeMac()
     m.wins = []
     e, _ = env(m)
@@ -592,7 +593,7 @@ def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, mon
     def resolve(name):
         looked_up.append(name)
         return {"TextEdit": allowed[0], "Safari": allowed[1], "Mail": "com.apple.mail"}.get(name)
-    monkeypatch.setattr(bg, "bundle_id_for_name", resolve)
+    monkeypatch.setattr(bg, "bundle_id_for_name", resolve)          # the MCP server resolves names
     monkeypatch.setattr(config, "pick_app", lambda task: pytest.fail("used the unrestricted app default"))
     srv = build_server(lambda res: pytest.fail("opened the foreground"), background=open_window,
                        allowed_apps=("TextEdit", allowed[1]))
@@ -685,13 +686,13 @@ def test_an_app_that_is_not_open_yet_is_waited_for_with_the_run_loop(monkeypatch
     looks, pumps = iter([None, None, 4321]), []
     app = bg.MacApp.__new__(bg.MacApp)
     app.name, app.flag = "Safari", "-a"
-    monkeypatch.setattr(bg.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(bg.mac.subprocess, "run", lambda *a, **k: None)
     monkeypatch.setattr(app, "_find", lambda: next(looks))
-    monkeypatch.setattr(bg, "_pump", lambda s: pumps.append(s))
+    monkeypatch.setattr(bg.mac, "_pump", lambda s: pumps.append(s))
     assert app._launch(5) == 4321 and pumps == [0.2, 0.2]
     looks = iter([])
     monkeypatch.setattr(app, "_find", lambda: None)
-    monkeypatch.setattr(bg.time, "monotonic", iter([0.0, 0.0, 9.0]).__next__)
+    monkeypatch.setattr(bg.mac.time, "monotonic", iter([0.0, 0.0, 9.0]).__next__)
     with pytest.raises(RuntimeError, match="did not open within 5 s"):
         app._launch(5)
 
@@ -720,12 +721,12 @@ def test_a_stalled_window_capture_falls_back_to_screencapture(monkeypatch):
     app.Q = Q
     app.windows = lambda: []
     monkeypatch.setattr(bg.MacApp, "API_WAIT_S", 0.05)
-    monkeypatch.setattr(bg, "_screencapture", lambda wid, rect, hosts, scale: calls.__setitem__(
+    monkeypatch.setattr(bg.mac, "_screencapture", lambda wid, rect, hosts, scale: calls.__setitem__(
         "fallback", calls["fallback"] + 1) or f"png {wid} {rect}".encode())
     assert app.capture([7, 8], (10, 20, 300, 200)) == b"png 7 (10, 20, 300, 200)"
     assert app.capture([7], (10, 20, 300, 200)) == b"png 7 (10, 20, 300, 200)"
     assert calls == {"api": 1, "fallback": 2}      # the API was tried once, then left alone
-    monkeypatch.setattr(bg, "_screencapture", lambda wid, rect, hosts, scale: None)
+    monkeypatch.setattr(bg.mac, "_screencapture", lambda wid, rect, hosts, scale: None)
     with pytest.raises(RuntimeError, match="capture is busy"):
         app.capture([7], (10, 20, 300, 200))
 
@@ -760,9 +761,9 @@ def _black_api_app(monkeypatch, tmp_path, api_png, fallback_png):
     app = bg.MacApp.__new__(bg.MacApp)
     app.Q = Q
     app.windows = lambda: []
-    monkeypatch.setattr(bg, "_stall_file", lambda: tmp_path / "capture-stalled")
-    monkeypatch.setattr(bg, "_cg_png", lambda img: api_png)
-    monkeypatch.setattr(bg, "_screencapture", lambda wid, rect, hosts, scale: calls.__setitem__(
+    monkeypatch.setattr(bg.stall, "_stall_file", lambda: tmp_path / "capture-stalled")
+    monkeypatch.setattr(bg.mac, "_cg_png", lambda img: api_png)
+    monkeypatch.setattr(bg.mac, "_screencapture", lambda wid, rect, hosts, scale: calls.__setitem__(
         "fallback", calls["fallback"] + 1) or fallback_png)
     return bg, app, calls
 
@@ -776,7 +777,7 @@ def test_an_all_black_window_capture_while_the_screen_is_recorded_switches_to_sc
     assert app.capture([7], (10, 20, 40, 30)) == seen
     assert app.capture([7], (10, 20, 40, 30)) == seen
     assert calls == {"api": 1, "fallback": 2}
-    assert bg._stall_left(300) > 290
+    assert bg.stall._stall_left(300) > 290
 
 
 def test_a_window_that_really_is_black_keeps_the_window_capture(monkeypatch, tmp_path):
@@ -787,8 +788,8 @@ def test_a_window_that_really_is_black_keeps_the_window_capture(monkeypatch, tmp
     assert app.capture([7], (10, 20, 40, 30)) == black
     assert app.capture([7], (10, 20, 40, 30)) == black
     assert calls == {"api": 2, "fallback": 2}
-    assert bg._stall_left(300) == 0.0
-    monkeypatch.setattr(bg, "_screencapture", lambda *a: None)       # screencapture failing changes nothing
+    assert bg.stall._stall_left(300) == 0.0
+    monkeypatch.setattr(bg.mac, "_screencapture", lambda *a: None)       # screencapture failing changes nothing
     assert app.capture([7], (10, 20, 40, 30)) == black
 
 
@@ -799,7 +800,7 @@ def test_a_dark_window_with_anything_on_it_is_not_black(monkeypatch, tmp_path):
     bg, app, calls = _black_api_app(monkeypatch, tmp_path, page, b"unused")
     assert app.capture([7], (10, 20, 40, 30)) == page
     assert calls == {"api": 1, "fallback": 0}
-    assert not bg._black(b"not a png")
+    assert not bg.mac._black(b"not a png")
 
 
 def test_menus_go_in_front_of_the_window_in_the_capture(monkeypatch):
@@ -829,7 +830,7 @@ def test_menus_go_in_front_of_the_window_in_the_capture(monkeypatch):
         {"id": 3, "x": 100, "y": 50, "w": 100, "h": 80, "layer": 0},       # the window it hangs from
         {"id": 4, "x": 500, "y": 50, "w": 100, "h": 80, "layer": 0}]       # another window, elsewhere
     app.scale_at = lambda x, y: 2.0
-    monkeypatch.setattr(bg, "_screencapture", lambda *a: taken.append(a) or b"png")
+    monkeypatch.setattr(bg.mac, "_screencapture", lambda *a: taken.append(a) or b"png")
     assert app.capture([7, 9, 8], (120, 60, 40, 30)) == b"png"
     assert seen == [[9, 8, 7]]
     assert taken == [(7, (120, 60, 40, 30), [(100, 50, 100, 80)], 2.0)]
@@ -844,7 +845,7 @@ def _fake_screencapture(monkeypatch, im):
         class R:
             returncode = 0
         return R()
-    monkeypatch.setattr(bg.subprocess, "run", run)
+    monkeypatch.setattr(bg.mac.subprocess, "run", run)
 
 
 def test_a_sheet_is_cut_out_of_the_window_screencapture_takes(monkeypatch):
@@ -855,7 +856,7 @@ def test_a_sheet_is_cut_out_of_the_window_screencapture_takes(monkeypatch):
     im = Image.new("RGB", (200, 160), (255, 0, 0))                 # the host at 2 pixels per point
     im.paste((0, 0, 255), (40, 20, 120, 80))                       # the sheet, at (20, 10) points in it
     _fake_screencapture(monkeypatch, im)
-    out = Image.open(io.BytesIO(bg._screencapture(7, sheet, [host], 2.0))).convert("RGB")
+    out = Image.open(io.BytesIO(bg.mac._screencapture(7, sheet, [host], 2.0))).convert("RGB")
     assert out.size == (40, 30)
     assert {out.getpixel(p) for p in [(0, 0), (39, 0), (0, 29), (39, 29), (20, 15)]} == {(0, 0, 255)}
 
@@ -866,9 +867,9 @@ def test_a_window_screencapture_takes_is_only_scaled_to_points(monkeypatch):
     im = Image.new("RGB", (80, 60), (0, 255, 0))
     im.paste((0, 0, 255), (0, 0, 40, 60))
     _fake_screencapture(monkeypatch, im)
-    out = Image.open(io.BytesIO(bg._screencapture(7, (120, 60, 40, 30), [(100, 50, 100, 80)], 2.0))).convert("RGB")
+    out = Image.open(io.BytesIO(bg.mac._screencapture(7, (120, 60, 40, 30), [(100, 50, 100, 80)], 2.0))).convert("RGB")
     assert out.size == (40, 30) and out.getpixel((5, 15)) == (0, 0, 255) and out.getpixel((35, 15)) == (0, 255, 0)
-    out = Image.open(io.BytesIO(bg._screencapture(7, (120, 60, 40, 30)))).convert("RGB")      # no scale: as before
+    out = Image.open(io.BytesIO(bg.mac._screencapture(7, (120, 60, 40, 30)))).convert("RGB")      # no scale: as before
     assert out.size == (40, 30)
 
 
@@ -1074,7 +1075,7 @@ def test_an_app_that_does_not_exist_fails_at_once(monkeypatch):
     import legato.desktops.background as bg
     app = bg.MacApp.__new__(bg.MacApp)
     app.name, app.flag = "NoSuchApp123", "-a"
-    monkeypatch.setattr(bg.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+    monkeypatch.setattr(bg.mac.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
         a, 1, "", "Unable to find application named 'NoSuchApp123'\n"))
     monkeypatch.setattr(app, "_find", lambda: pytest.fail("should not wait for an app that can't open"))
     with pytest.raises(RuntimeError, match="NoSuchApp123 could not be opened: Unable to find application"):
@@ -1084,13 +1085,13 @@ def test_an_app_that_does_not_exist_fails_at_once(monkeypatch):
 def test_a_stall_is_remembered_by_the_next_process(monkeypatch, tmp_path):
     """Each `legato run` is a new process: without a shared note, every run would wait the API's 3 s again."""
     import legato.desktops.background as bg
-    monkeypatch.setattr(bg, "_stall_file", lambda: tmp_path / "capture-stalled")
-    assert bg._stall_left(300) == 0.0
-    bg._note_stall()
-    assert 290 < bg._stall_left(300) <= 300
+    monkeypatch.setattr(bg.stall, "_stall_file", lambda: tmp_path / "capture-stalled")
+    assert bg.stall._stall_left(300) == 0.0
+    bg.stall._note_stall()
+    assert 290 < bg.stall._stall_left(300) <= 300
     app = bg.MacApp.__new__(bg.MacApp)
     app.Q = object()                                   # the API must not be called at all
-    monkeypatch.setattr(bg, "_screencapture", lambda *a, **k: b"png")
+    monkeypatch.setattr(bg.mac, "_screencapture", lambda *a, **k: b"png")
     monkeypatch.setattr(app, "windows", lambda: [], raising=False)
     assert app.capture([7], (0, 0, 100, 80)) == b"png"
 
@@ -1334,7 +1335,7 @@ def test_mcp_desktop_close_closes_the_window_desktop_open_opened(monkeypatch):
 
 
 def test_a_new_windows_own_page_is_not_taken_for_the_page_asked_for():
-    from legato.desktops.background import _is_page
+    from legato.desktops.background.windows import _is_page
     assert not _is_page("chrome://newtab/", "https://example.com") and not _is_page("favorites://", "file:///a.html")
     assert not _is_page("", "https://example.com") and _is_page("https://example.com/", "https://example.com")
     assert _is_page("https://www.example.com/login", "http://example.com")         # where it led
@@ -1346,8 +1347,8 @@ def test_a_cold_start_waits_for_its_first_window_within_the_launch_time(monkeypa
     is up, instead of the 5 s an app that was already running gets, and don't call it an error."""
     import legato.desktops.background as bg
     t = {"now": 0.0}
-    monkeypatch.setattr(bg.time, "monotonic", lambda: t["now"])
-    monkeypatch.setattr(bg.time, "sleep", lambda s: t.__setitem__("now", t["now"] + s))
+    monkeypatch.setattr(bg.mac.time, "monotonic", lambda: t["now"])
+    monkeypatch.setattr(bg.mac.time, "sleep", lambda s: t.__setitem__("now", t["now"] + s))
     win = {"id": 1, "layer": 0, "x": 0, "y": 0, "w": 300, "h": 200}
 
     class Mac:
@@ -1562,8 +1563,8 @@ def test_another_desktops_window_is_never_taken_even_after_it_closes_or_from_ano
     c.window()
     assert theirs not in c.own
     m.wins.insert(0, {"id": 77, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0, "layer": 0})
-    bg._mark(f"{m.pid}-77")                                # taken by another live Legato process
-    (bg._windows_dir() / f"{m.pid}-77").write_text(str(os.getppid()))
+    bg.stall._mark(f"{m.pid}-77")                                # taken by another live Legato process
+    (bg.stall._windows_dir() / f"{m.pid}-77").write_text(str(os.getppid()))
     a.window()
     assert 77 not in a.own and a._taken(77) and not c._taken(c.own[0])
 
