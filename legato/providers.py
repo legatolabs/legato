@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from legato import background
 from legato.env import DesktopStartError, Env, attach
 
 Factory = Callable[[int, int], "tuple[Any, Env]"]
@@ -60,8 +61,7 @@ def e2b(width: int, height: int, *, timeout_s: float | None = None) -> tuple[Any
 
 
 def local(width: int, height: int, **options: Any) -> tuple[Any, Env]:
-    from legato.local import local as this_computer
-    env = this_computer(**options)
+    env = background.local(**options)
     return getattr(env, "close", None), env
 
 

@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from legato.rl.policy import PolicyClient, PolicyConfig
+from legato.model import PolicyClient, PolicyConfig
 
 
 @dataclass

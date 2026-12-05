@@ -28,16 +28,22 @@ import re
 import time
 from typing import TYPE_CHECKING, Callable
 
+from legato.actions import parse as parse_action
+from legato.bounce import Bounce, batch_seconds
+from legato.delegate import _plan_args
+from legato.env import png_size, resize_png
+from legato.model import PolicyError
+from legato.prompt import COORDS
 from legato.requirements import NOTE as REQUIREMENTS_NOTE
 from legato.requirements import SCHEMA as REQUIREMENTS
 from legato.requirements import UNDO_NOTE, Requirements, undos, watches
-from legato.rl.policy import PolicyError
+from legato.result import RunResult, _book, _count_app
 from legato.safety import Denied, Stopped, Unavailable
 from legato.tools import ToolCall, clip
 
 if TYPE_CHECKING:
     from legato.env import Env
-    from legato.harness import Harness, RunResult
+    from legato.harness import Harness
 
 PLANNER_SYSTEM = """You operate a computer desktop through a fast assistant that can only find things on the screen: \
 you say what to do, it finds where. You see the task, the current screen and what has been run so far.
@@ -125,8 +131,6 @@ def pick_frames(frames: list, n: int = FRAMES) -> list:
 
 
 def small_png(png: bytes, side: int = FRAME_SIDE) -> bytes:
-    from legato.env import png_size
-    from legato.harness import resize_png
     w, h = png_size(png)
     k = side / max(w, h)
     return png if k >= 1 else resize_png(png, (max(1, round(w * k)), max(1, round(h * k))))
@@ -179,7 +183,6 @@ def moved(before_png: bytes, after_png: bytes, x: float, y: float) -> str | None
 
 
 def _args(rec: dict) -> dict:
-    from legato.delegate import _plan_args
     return _plan_args(rec)
 
 
@@ -420,7 +423,6 @@ class Pointing:
 
     def _point(self, target: str, png: bytes) -> list | None:
         """The pointer's coordinate for `target` on this screen (in the harness's coords), or None."""
-        from legato.harness import COORDS
         h, ep = self.h, self.ep
         system = POINTER_SYSTEM.format(w=ep.mw, h=ep.mh, coords=COORDS[h.coords])
         if not h.native_tools:
@@ -465,7 +467,6 @@ class Pointing:
 
     def _action(self, x: dict, png: bytes) -> tuple:
         """A planned action as a legato Action: (action, what it is on, None), or (None, None, why not)."""
-        from legato.actions import parse as parse_action
         h, ep = self.h, self.ep
         if isinstance(x.get("focus"), str) and x["focus"].strip():     # the desktop brings the window up
             if not self.focus:
@@ -589,8 +590,6 @@ def run_pointed(h: "Harness", task: str, env: "Env", max_steps: int = 40,
     on_step(turn, actions, timing) is called after each batch, and after the planner's last call. A batch's
     timing also lists its actions in order (`timing["actions"]`: what ran, and its input, wait and screenshot
     seconds), so a wait can be traced to the action it followed."""
-    from legato.bounce import Bounce, batch_seconds
-    from legato.harness import RunResult, _book, _count_app
     res = RunResult(task) if res is None else res
     bounce, screens = Bounce(), []          # screens: the settled screen after each action of this batch
     t0 = time.monotonic()

@@ -13,6 +13,7 @@ import sys
 from dataclasses import dataclass
 
 from legato.requirements import SCHEMA as REQUIREMENTS
+from legato.tools import timed_out
 
 PLAN_SYSTEM = """You control a computer desktop ({w}x{h} pixels) to complete the user's task. Each turn you see the \
 current screenshot. Act by calling the `plan` tool once with `steps`: a list of up to {batch} steps that run in order, \
@@ -471,7 +472,6 @@ def _read_lines(png: bytes) -> list:
 
 def tool_failed(result: str) -> bool:
     """A tool result that reports a failure: a command's non-zero exit or timeout, or a handler's error."""
-    from legato.tools import timed_out
     m = re.search(r"\[exit (-?\d+)\]\s*$", result)
     return bool(m and m.group(1) != "0") or timed_out(result) or result.startswith(("error:", "did not compile", "compiled, then failed",
                                                                "not run:"))

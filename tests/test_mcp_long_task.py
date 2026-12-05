@@ -238,16 +238,14 @@ def test_verify_on_an_attached_windows_desktop_uses_powershell():
 def test_verify_of_a_private_file_on_this_computer_asks_first_like_desktop_shell(monkeypatch):
     """desktop_verify(file=) on this computer reads through the shell, so ~/.ssh/id_rsa is refused under
     `legato mcp` without --yes, as `cat ~/.ssh/id_rsa` is in desktop_shell."""
-    import importlib
-    from legato import safety
-    local_mod = importlib.import_module("legato.local")
+    from legato import mcp_server, safety
     ran = []
     env = legato.attach(screenshot=lambda: png(), execute=lambda a: None, fixed_wait_s=0.0)
     env.shell = lambda cmd, timeout_s=30.0: ran.append(cmd) or "S1NUTA==[exit 0]\n"
     env.confirm = safety.deny
     srv = server(env)
     did = asyncio.run(opened(srv))
-    monkeypatch.setattr(local_mod, "LocalEnv", type(env))     # from here this desktop counts as this computer
+    monkeypatch.setattr(mcp_server, "LocalEnv", type(env))    # from here this desktop counts as this computer
 
     def go(path):
         return asyncio.run(srv.call_tool("desktop_verify", {"desktop_id": did, "expect": ["KSTL"], "file": path}))

@@ -46,12 +46,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from legato import safety
+from legato._version import __version__
 from legato.actions import Action
 from legato import plan as plans
 from legato.requirements import check_strings
 from legato.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
+from legato.local import LocalEnv
 from legato.power import awake_for_run
-from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
+from legato.model import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
 from legato import tools
 # the shell's safety and the Mac's shell and AppleScript tools live in legato.safety and legato.tools; their old
@@ -339,17 +341,10 @@ class _NoGrab:
         raise RuntimeError("screenshots come from the app")
 
 
-def _local_env_class():
-    from legato.local import LocalEnv
-    return LocalEnv
-
-
 def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen"):
     """This Mac, with screenshots, the go-ahead for each action and the yes/no questions coming from the app.
     wait_scope="screen" (the default): the wait watches the whole screen. "app" watches only the front app's windows (as
     legato.local's option); it lost 3 of 12 tasks in its first measured run (stale screenshots in Notes), so it is off."""
-    LocalEnv = _local_env_class()
-
     class AppEnv(LocalEnv):
         def __init__(self):
             super().__init__(mac_cmd=True, gui=gui, grabber=_NoGrab(), confirm=self._confirm, wait_scope=wait_scope)
@@ -892,7 +887,6 @@ class Engine:
             size = list(pyautogui.size())
         except Exception:  # noqa: BLE001
             pass
-        from legato import __version__
         self.link.send({"type": "ready", "version": __version__, "pid": os.getpid(), "screen": size})
         for line in self.link.inp:
             line = line.strip()

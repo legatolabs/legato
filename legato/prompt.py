@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from legato.actions import KINDS
 
+# How the harness tells the model to give coordinates (Harness(coords=...)).
+COORDS = {"norm1000": "Coordinates are [x, y] on a 0-1000 scale of the screenshot's width and height (origin top-left).",
+          "pixels": "Coordinates are [x, y] in pixels of the screenshot (origin top-left)."}
+
 SYSTEM = """You operate a Linux desktop ({w}x{h} pixels) to complete a task for the user. The app for the task is \
 already open. Each turn you get the task, the log of your previous actions, and the current screen as a screenshot. \
 Reply with exactly ONE call to the `computer` tool (one action). Actions:

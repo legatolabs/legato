@@ -23,6 +23,13 @@ import json
 import os
 import sys
 
+from legato import agent as agentmod
+from legato import app_engine, config, doctor, safety, setup, start
+from legato._version import __version__
+from legato.harness import RunResult, _Limits
+from legato.rl import __main__ as rl_cli
+from legato.rl.bench import h2h, office
+
 
 def _safe_output() -> None:
     """A character the terminal's encoding lacks (an arrow on a Windows pipe in cp1252) is replaced, not a crash."""
@@ -37,15 +44,12 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     _safe_output()
     if not argv:
-        from legato.start import welcome
-        print(welcome())
+        print(start.welcome())
         return 0
     if argv[:1] == ["init"]:
-        from legato.start import init_main
-        return init_main(argv[1:])
+        return start.init_main(argv[1:])
     if argv[:1] == ["rl"]:
-        from legato.rl.__main__ import main as rl_main
-        return rl_main(argv[1:])
+        return rl_cli.main(argv[1:])
     if argv[:1] == ["mcp"]:
         try:
             from legato.mcp_server import main as mcp_main
@@ -53,19 +57,15 @@ def main(argv=None) -> int:
             return _fail(str(e))
         return mcp_main(argv[1:])
     if argv[:1] == ["app-engine"]:
-        from legato.app_engine import main as engine_main
-        return engine_main(argv[1:])
+        return app_engine.main(argv[1:])
     if argv[:1] == ["doctor"]:
-        from legato.doctor import main as doctor_main
-        return doctor_main(argv[1:])
+        return doctor.main(argv[1:])
     if argv[:1] == ["bench"]:
         which = argv[1] if len(argv) > 1 else ""
         if which == "office":
-            from legato.rl.bench.office import main as office_main
-            return office_main(argv[2:])
+            return office.main(argv[2:])
         if which == "h2h":
-            from legato.rl.bench.h2h import main as h2h_main
-            return h2h_main(argv[2:])
+            return h2h.main(argv[2:])
         usage = ("usage: legato bench COMMAND ...\n\n"
                  "  legato bench office generate --out DIR   Legato Office Bench: Excel-to-PowerPoint tasks, as files\n"
                  "                                           and a tasks.json for `legato rl collect` (OSWorld backend)\n"
@@ -79,13 +79,11 @@ def main(argv=None) -> int:
         print(f"legato bench: no command {which!r}\n{usage}", file=sys.stderr)
         return 2
     if argv[:1] == ["setup"]:
-        from legato.setup import main as setup_main
-        return setup_main(argv[1:])
+        return setup.main(argv[1:])
     if argv[:1] in (["-h"], ["--help"], ["help"]):
         print(__doc__.strip())
         return 0
     if argv[:1] in (["-V"], ["--version"]):
-        from legato import __version__
         print(f"legato {__version__}")
         return 0
     if argv[:1] == ["run"]:
@@ -95,7 +93,6 @@ def main(argv=None) -> int:
 
 
 def run_main(argv) -> int:
-    from legato import config
     ap = argparse.ArgumentParser(prog="legato run", description="Do one task with your model on your desktop "
                                  "(legato setup chooses both).")
     ap.add_argument("task")
@@ -135,9 +132,8 @@ def run_main(argv) -> int:
         return fail(f"--preset {a.preset} sets its own coordinates: leave out --coords")
     try:                                                 # the model, its server and its key (legato.config.resolve)
         if a.preset:                                     # the planner's: the pointer's key is checked with the agent
-            from legato.agent import POINTER_MODEL, planner_choice
-            choice = planner_choice(cfg, **named)
-            choice.model = f"{a.preset}: {choice.model} + {POINTER_MODEL}"
+            choice = agentmod.planner_choice(cfg, **named)
+            choice.model = f"{a.preset}: {choice.model} + {agentmod.POINTER_MODEL}"
         else:
             choice = config.resolve(**named, cfg=cfg)
     except ValueError as e:
@@ -154,9 +150,7 @@ def run_main(argv) -> int:
             return fail("E2B_API_KEY is not set. Get a key at https://e2b.dev and export it, or use --screen.")
     label = (f"--sandbox {a.sandbox}" if a.sandbox else f"{a.app}'s window" if a.app else "this screen" if a.screen
              else "the desktop")
-    from legato.agent import agent_for, open_desktop
     import time
-    from legato.harness import RunResult, _Limits
     try:
         limits = _Limits(a.timeout, max_requests=a.max_requests)
     except ValueError as e:
@@ -166,13 +160,12 @@ def run_main(argv) -> int:
     if limits.hit(initial):
         return _print_run(initial, label, choice.model, a.json)
     try:
-        from legato import safety
         # a person at the terminal is asked before a risky action; with nobody to ask (output piped, run by a coding
         # agent or a script) it is refused and said, never run unseen. --yes allows them all.
         # --json is for scripts and agents: nobody reads a question there, so it is treated as nobody to ask
         confirm = (None if a.yes else safety.deny_and_say if a.json
                    else safety.default_confirm(unattended=safety.deny_and_say))
-        env, close, what = open_desktop(desktop, task=a.task, app=a.app, confirm=confirm, cfg=cfg,
+        env, close, what = agentmod.open_desktop(desktop, task=a.task, app=a.app, confirm=confirm, cfg=cfg,
                                         timeout_s=limits.remaining())
     except ImportError as e:
         return fail(f"cannot start {label}: a package is missing ({e}). Run: pip install -U legatolabs")
@@ -194,12 +187,11 @@ def run_main(argv) -> int:
         say(f"  {time.monotonic() - t0:5.1f} s  {', '.join(x.describe() if x else 'looking' for x in acts) or 'looking'}")
     try:
         if a.preset:
-            agent = agent_for(env, cfg=cfg, preset=a.preset, confirm=confirm, **named)
+            agent = agentmod.agent_for(env, cfg=cfg, preset=a.preset, confirm=confirm, **named)
         else:
-            agent = agent_for(env, cfg=cfg, **named, **({"coords": a.coords} if a.coords else {}))
-        from legato.agent import ANSWER_NOTE
+            agent = agentmod.agent_for(env, cfg=cfg, **named, **({"coords": a.coords} if a.coords else {}))
         # a desktop that fails mid-run comes back as status "error", with the usage so far
-        res = agent.run(a.task + ANSWER_NOTE, env, max_steps=a.max_steps, on_step=show, timeout_s=limits.remaining(),
+        res = agent.run(a.task + agentmod.ANSWER_NOTE, env, max_steps=a.max_steps, on_step=show, timeout_s=limits.remaining(),
                         raise_desktop_errors=False, max_requests=a.max_requests)
         if res.status == "timeout" and a.timeout is not None:
             res.error = f"the run's time limit ({a.timeout:g} s) ran out"

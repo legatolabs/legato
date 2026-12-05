@@ -1715,3 +1715,20 @@ def background(app: str, mac_cmd: bool = True, fixed_wait_s: float | None = None
     """`app`'s front window on this Mac, worked in the background (see the module docstring). launch_s: how long to
     wait for the app to start if it is not running. Raises legato.DesktopStartError when it can't be opened."""
     return BackgroundEnv(app, mac_cmd=mac_cmd, fixed_wait_s=fixed_wait_s, confirm=confirm, launch_s=launch_s)
+
+
+def local(mac_cmd: bool = True, fixed_wait_s: float | None = None, *,
+          confirm: safety.Confirm | str | None = "auto", wait_scope: str = "screen", background: str | None = None,
+          **options: Any) -> LocalEnv:
+    """This computer's screen, mouse and keyboard, for `Harness.run`. `confirm(description) -> bool` is asked before
+    a risky action (the list is in `legato.safety`). The default, "auto", asks in the terminal when stdin is one and
+    asks nothing in an unattended run; `confirm=None` never asks; `confirm=legato.safety.deny` refuses them all.
+    wait_scope="app" (macOS): the wait for the screen watches only the front app's windows. `options` go to LocalEnv
+    (wait="screen" | "cells" | "ax" | "ax|cells": what decides that the screen has settled; hide_terminal=False:
+    on Windows and Linux (X11), leave the terminal this program runs in, in front, instead of minimising it).
+    background="TextEdit" (macOS): work in that app's window only, without moving the mouse or taking the screen, so
+    the person can keep using the Mac (`legato.background`). Raises legato.DesktopStartError when it can't be opened
+    (an app that is not installed, no screen to capture), legato.DesktopError when it fails later."""
+    if background is not None:
+        return BackgroundEnv(background, mac_cmd=mac_cmd, fixed_wait_s=fixed_wait_s, confirm=confirm)
+    return LocalEnv(mac_cmd=mac_cmd, fixed_wait_s=fixed_wait_s, confirm=confirm, wait_scope=wait_scope, **options)

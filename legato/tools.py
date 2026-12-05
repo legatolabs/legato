@@ -89,6 +89,12 @@ def timeout_note(out: str, timeout_s: float) -> str:
     return f"{head}\n{TIMED_OUT.format(s=timeout_s)}\n{out[m.start():]}".lstrip("\n")
 
 
+def _stdout(out: Any) -> str:
+    """What a sandbox's run(cmd) returned (a result with .stdout, bytes or text) as text."""
+    out = getattr(out, "stdout", out)
+    return out.decode(errors="replace") if isinstance(out, (bytes, bytearray)) else str(out or "")
+
+
 def wrap_command(cmd: str, timeout_s: float) -> str:
     """A command for a remote Linux shell: bash if it is there, stderr folded in, bounded by `timeout`, exit code last.
     The wrapper itself exits 0, so shells that raise on a failed command (E2B) return the output instead."""
@@ -193,7 +199,6 @@ def bash(target: Union["Env", Callable[[str], Any], None] = None, *, timeout_s: 
     elif callable(getattr(target, "shell", None)):
         run = target.shell                        # type: ignore[union-attr]
     elif callable(target):
-        from legato.env import _stdout            # here, not at the top: legato.env imports this module
         user = target
         run = lambda cmd, t: _stdout(user(wrap_command(cmd, t)))  # noqa: E731
     else:

@@ -19,7 +19,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from legato.rl.collect import Desktop, SetupError
+from legato import safety
+from legato.background import local
+from legato.rl.desktop import Desktop, SetupError
 
 USAGE = ('--backend local needs --backend-opts \'{"hooks": "my_hooks.py"}\' (or @file.json): a file with '
          "reset(task) and evaluate(task) -> float (legato/rl/local.py)")
@@ -57,8 +59,6 @@ class LocalDesktop(Desktop):
     def __init__(self, hooks: str, env: Any = None, **local_options: Any):
         self.hooks = load_hooks(hooks)
         if env is None:
-            from legato import safety
-            from legato.local import local
             env = local(confirm=safety.deny, **local_options)
         self.env, self.task = env, {}
         self.reward_source = f"{Path(hooks).name}:evaluate"
@@ -73,7 +73,6 @@ class LocalDesktop(Desktop):
         return {"screenshot": self.env.observe().screenshot}
 
     def act(self, action: Any) -> tuple[dict, bool, dict]:
-        from legato import safety
         a = getattr(action, "action", None)
         if str(action) in ("DONE", "FAIL"):
             return self.observe(), True, {}

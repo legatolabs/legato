@@ -5,45 +5,20 @@ import argparse
 import os
 import platform
 import re
-import shlex
 import stat
 import subprocess
 import sys
 import threading
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Callable, Iterator, NoReturn
+from typing import Callable, Iterator
 
 from legato import safety
 from legato.actions import Action
 from legato.env import Obs
 from legato.local import LocalEnv
-
-
-def ssh_command(alias: str, remote_command: str) -> list[str]:
-    """Use an SSH config host alias with a previously verified host key. Keep stdout for the protocol."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", alias):
-        raise ValueError("--mac-vm needs an SSH host alias, such as legato-guest (set User in ~/.ssh/config)")
-    return ["ssh", "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-            "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none", "-o", "PermitLocalCommand=no",
-            "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
-            "--", alias, remote_command]
-
-
-def connect(options: argparse.Namespace) -> NoReturn:
-    """Replace the host process with SSH, preserving the MCP client's stdio and shutdown semantics."""
-    guest_args = ["--serve", "--image-format", options.image_format, "--wait-scope", options.wait_scope]
-    if options.record is not None:
-        guest_args.append(f"--record={options.record}")
-    if options.fixed_wait is not None:
-        guest_args.extend(["--fixed-wait", str(options.fixed_wait)])
-    if options.max_requests_per_task is not None:
-        guest_args.extend(["--max-requests-per-task", str(options.max_requests_per_task)])
-    if options.yes:
-        guest_args.append("--yes")
-    command = 'exec "$HOME/.legato-vm/bin/python" -I -m legato.mac_vm ' + shlex.join(guest_args)
-    args = ssh_command(options.mac_vm, command)
-    os.execvp(args[0], args)
+from legato import mcp_server
+from legato.mcp_server import connect, ssh_command  # noqa: F401 - the host side, also legato.mac_vm's
 
 
 def verify_console() -> None:
@@ -107,8 +82,6 @@ class GuestScreen(LocalEnv):
 
 
 def serve(options: argparse.Namespace, lock_path: Path) -> None:
-    from legato.mcp_server import build_server
-
     slot = threading.Lock()
 
     def factory(_resolution: tuple[int, int]) -> tuple[Callable[[], None], LocalEnv]:
@@ -123,11 +96,12 @@ def serve(options: argparse.Namespace, lock_path: Path) -> None:
             return opening.pop_all().close, env
 
     with foreground_claim(lock_path):
-        server = build_server(factory, record=options.record, image_format=options.image_format,
-                              max_requests_per_task=options.max_requests_per_task,
-                              about="This is the whole screen of a persistent macOS VM. All input, apps, shell "
-                                    "commands and screenshots use the guest. One desktop may be open at a time. "
-                                    "Closing it releases the screen handle and leaves the guest's apps running.")
+        server = mcp_server.build_server(
+            factory, record=options.record, image_format=options.image_format,
+            max_requests_per_task=options.max_requests_per_task,
+            about="This is the whole screen of a persistent macOS VM. All input, apps, shell commands and screenshots "
+                  "use the guest. One desktop may be open at a time. Closing it releases the screen handle and leaves "
+                  "the guest's apps running.")
         try:
             server.run()
         finally:
@@ -135,13 +109,11 @@ def serve(options: argparse.Namespace, lock_path: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from legato.mcp_server import add_screen_options
-
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="check guest identity, login and GUI permissions")
     mode.add_argument("--serve", action="store_true", help="run the guest MCP server on stdio")
-    add_screen_options(parser)
+    mcp_server.add_screen_options(parser)
     options = parser.parse_args(argv)
     try:
         verify_guest()

@@ -31,11 +31,13 @@ import time
 from contextlib import ExitStack
 from typing import Any, Callable
 
-from legato import safety
+from legato import focus, safety
 from legato.actions import Action
+from legato.axwait import AXWaiter, busy_probe
 from legato.env import DesktopError, DesktopStartError, Env, Obs
 from legato.settle import LOCAL_RULES, Waiter
 from legato.tools import local_shell
+from legato.x11input import X11Input
 
 # legato's parser emits xdotool key names; pyautogui has its own
 KEYS = {"Return": "enter", "Escape": "esc", "Tab": "tab", "BackSpace": "backspace", "Delete": "delete",
@@ -204,7 +206,6 @@ def _need(name: str):
             raise DesktopStartError(f"The Linux screen desktop needs an X11 display (DISPLAY is unset). {display_help}")
     try:
         if linux_input:                           # Linux: python-xlib's XTEST, not pyautogui (legato/x11input.py)
-            from legato.x11input import X11Input
             return X11Input()
         return __import__(name)
     except ImportError as e:
@@ -529,12 +530,10 @@ class LocalEnv(Env):
         self.wait = wait
         cells = Waiter(self._cells, rules=LOCAL_RULES, background=True) if "cells" in wait else None
         if wait.startswith("ax"):
-            from legato.axwait import AXWaiter
             self.waiter = AXWaiter(LOCAL_RULES, pixels=cells, pixels_always=wait != "ax|cells")
         else:
             self.waiter = cells or Waiter(self._digest, rules=LOCAL_RULES)
             if self.mac and gui is None:          # a click that opens a dialog: wait while the app is loading it
-                from legato.axwait import busy_probe
                 self.waiter.busy = busy_probe()
 
         # Acquire the screen last. Release anything we opened if even the monitor lookup fails.
@@ -713,7 +712,6 @@ class LocalEnv(Env):
         """macOS: activate and AXRaise; Windows: user32; Linux: xdotool on this X display."""
         if getattr(self, "mac", False):
             return mac_focus(title, self._activate)
-        from legato import focus
         if sys.platform == "win32":
             return focus.win32(title)
         if sys.platform.startswith("linux") and os.environ.get("DISPLAY"):
@@ -959,20 +957,3 @@ class LocalEnv(Env):
         elif t == "wait":
             time.sleep(1.0)
 
-
-def local(mac_cmd: bool = True, fixed_wait_s: float | None = None, *,
-          confirm: safety.Confirm | str | None = "auto", wait_scope: str = "screen", background: str | None = None,
-          **options: Any) -> LocalEnv:
-    """This computer's screen, mouse and keyboard, for `Harness.run`. `confirm(description) -> bool` is asked before
-    a risky action (the list is in `legato.safety`). The default, "auto", asks in the terminal when stdin is one and
-    asks nothing in an unattended run; `confirm=None` never asks; `confirm=legato.safety.deny` refuses them all.
-    wait_scope="app" (macOS): the wait for the screen watches only the front app's windows. `options` go to LocalEnv
-    (wait="screen" | "cells" | "ax" | "ax|cells": what decides that the screen has settled; hide_terminal=False:
-    on Windows and Linux (X11), leave the terminal this program runs in, in front, instead of minimising it).
-    background="TextEdit" (macOS): work in that app's window only, without moving the mouse or taking the screen, so
-    the person can keep using the Mac (`legato.background`). Raises legato.DesktopStartError when it can't be opened
-    (an app that is not installed, no screen to capture), legato.DesktopError when it fails later."""
-    if background is not None:
-        from legato.background import BackgroundEnv
-        return BackgroundEnv(background, mac_cmd=mac_cmd, fixed_wait_s=fixed_wait_s, confirm=confirm)
-    return LocalEnv(mac_cmd=mac_cmd, fixed_wait_s=fixed_wait_s, confirm=confirm, wait_scope=wait_scope, **options)

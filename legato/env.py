@@ -23,6 +23,7 @@ import base64
 import functools
 import gzip
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -33,10 +34,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from legato import focus
 from legato.actions import Action
 from legato.safety import Stopped
 from legato.settle import LOCAL_RULES, Waiter, _ScreenSample, digest, rule_kind
-from legato.tools import wrap_command
+from legato.tools import _stdout, wrap_command
 
 class DesktopError(RuntimeError):
     """A desktop failed: it could not take a screenshot or run an action (a window that can't be captured, a sandbox
@@ -164,11 +166,6 @@ def native_path(b: bytes) -> str:
     return f"/tmp/legato-step-{hashlib.sha256(b).hexdigest()[:12]}"
 
 
-def _stdout(out: Any) -> str:
-    out = getattr(out, "stdout", out)
-    return out.decode(errors="replace") if isinstance(out, (bytes, bytearray)) else str(out or "")
-
-
 def install_native(run: Callable[[str], Any], put: Callable[[str, bytes], Any] | None = None) -> str | None:
     """Put the native helper in a sandbox and check that it runs there. `run(cmd)` runs a shell command and returns
     its stdout; `put(path, data)` writes a file, if the sandbox can (else the binary goes up in base64 chunks).
@@ -218,6 +215,16 @@ def png_size(b: bytes) -> tuple[int, int]:
         return Image.open(io.BytesIO(b)).size
     except Exception:  # noqa: BLE001
         return (1024, 768)
+
+
+def resize_png(png: bytes, size: tuple[int, int]) -> bytes:
+    from PIL import Image
+    im = Image.open(io.BytesIO(png))
+    if im.size == tuple(size):
+        return png
+    buf = io.BytesIO()
+    im.convert("RGB").resize(size, Image.LANCZOS).save(buf, format="PNG")
+    return buf.getvalue()
 
 
 TYPE_DELAY_MS = 3
@@ -397,7 +404,6 @@ class E2BEnv(Env):
         return (r.stdout or "") + (r.stderr or "")
 
     def focus_window(self, title: str) -> str:
-        from legato import focus
         return focus.x11(lambda c: self.sb.commands.run(c, timeout=focus.FOCUS_TIMEOUT_S).stdout or "", title)
 
     def _screenshot(self) -> bytes:
@@ -464,7 +470,6 @@ class PowerShellEnv(Env):
         self.shell = powershell
 
     def focus_window(self, title: str) -> str:
-        from legato import focus
         return focus.powershell(self.shell, title)
 
 
@@ -501,7 +506,6 @@ class ShellEnv(Env):
         return _stdout(self.run(self.PRE + wrap_command(cmd, timeout_s)))
 
     def focus_window(self, title: str) -> str:
-        from legato import focus
         return focus.x11(lambda c: _stdout(self.run(self.PRE + c)), title)
 
     def _screenshot(self) -> bytes:

@@ -12,12 +12,14 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
   (`LEGATO_TEST_DOCKER_IMAGE=<image>` runs the Docker one).
 - Site: `cd site && npm ci && node build.mjs`. It renders `docs/*.md` into `site/dist`.
 - Layout:
-  - `legato/harness.py`: the loop.
+  - `legato/harness.py`: the loop; `legato/result.py`: what a run returns; `legato/model.py`: the model client
+    (timeouts, retries, a busy server; `legato.rl.policy` is the same module).
   - `legato/config.py`: the saved model and desktop; `legato/setup.py`: `legato setup`; `legato/agent.py`: the agent
     each desktop gets (`agent_for`) and `legato.run`, which `legato run` and `desktop_run_task` use too.
-  - `legato/env.py`: desktops (`attach`: E2B, `shell=`, screenshot/execute); `legato/local.py`: this computer.
+  - `legato/env.py`: desktops (`attach`: E2B, `shell=`, screenshot/execute); `legato/local.py`: this computer;
+    `legato/background.py`: one Mac app's window in the background, and `legato.local()`.
   - `legato/providers.py`: `--sandbox` choices (e2b, local, docker, your own function).
-  - `legato/settle.py`: waiting for the screen.
+  - `legato/settle.py`: waiting for the screen; `legato/safety.py`: what waits for the person's yes.
   - `legato/mcp_server.py`: the MCP server; `legato/doctor.py`: `legato doctor`.
   - `app/macos/`: Legato for Mac (Swift, menu bar) and `legato/app_engine.py`, its engine; `build.sh` for this Mac,
     `release.sh` for a notarized `.dmg` (the `mac-app` workflow runs it on each `v*` tag).
@@ -33,6 +35,11 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
   - `site/`: legato.computer.
 - Rules:
   - Keep public APIs typed.
+  - Modules import in layers, never in a circle (`tests/test_layers.py`): leaves (`actions`, `safety`, `settle`,
+    `config`, `model`), `tools`, desktops (`env`, `local`, `background`), the loop (`plan`, `point`, `harness`),
+    `agent` and `app_engine`, then the front ends (`mcp_server`, `setup`, `doctor`, `__main__`, `rl`). To break a
+    cycle, move the code down; import inside a function only for an optional or heavy package. Nothing inside
+    imports `legato` itself.
   - Keep docs short.
   - Every number in the docs comes from `docs/benchmarks.md`, which has its raw data in `benchmarks/results/`.
   - This repo is public, and so are its commit messages, PR descriptions and comments. Write them for an outside

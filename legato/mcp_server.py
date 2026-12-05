@@ -42,18 +42,25 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, NoReturn
 
 from pydantic import StrictInt
 from typing_extensions import NotRequired, TypedDict
 
+from legato import agent as agentmod
+from legato import background as bgmod
+from legato import config, providers, safety, winread
+from legato._version import __version__
 from legato.actions import ALIASES, KINDS, Action, norm_keys
+from legato.agent import ANSWER_NOTE
+from legato.background import BUNDLE_ID, BackgroundEnv
 from legato.env import Env, Obs, PowerShellEnv
 from legato.harness import RunResult, _Limits
+from legato.local import LocalEnv
 from legato.requirements import check_strings
 from legato.safety import Denied, Stopped, Unavailable, shell_risk
 from legato.settle import Waiter, digest
-from legato.tools import local_shell
+from legato.tools import bash, local_shell
 from legato.visual_wait import LAUNCH_RULE, VisualWaitArgumentError, wait_visual
 
 try:                                   # mcp >= 2
@@ -130,7 +137,6 @@ def launch_command(platform: str, url: str | None = None, app: str | None = None
 def ask_first(env: Any, command: str) -> None:
     """On this computer, a risky command runs only with the yes of the desktop's confirm: under `legato mcp`
     nobody can answer, so it is refused unless the server was started with --yes. Other desktops run it."""
-    from legato.local import LocalEnv
     if not isinstance(env, LocalEnv):
         return
     why = shell_risk(command)
@@ -272,7 +278,6 @@ def open_result(text: str, img: Any, out: dict, env: Env) -> Any:
     """desktop_open's reply: the id and size as text, the first screen, and `out` as structured content; a url or
     app that did not start marks it as an error (isError), with the desktop's id still there. With mcp 1, the text
     and the screen only."""
-    from legato.local import LocalEnv
     warnings = env.permission_warnings() if isinstance(env, LocalEnv) else []
     if warnings:
         out["warnings"] = warnings
@@ -287,7 +292,6 @@ def no_key(choice: Any = None) -> str:
     """desktop_run_task's message when it has no model key: an MCP client starts the server with its own
     environment, often without the shell's keys, so "run legato setup" alone misleads. With the model that was
     chosen (a legato.config.Choice): the key it needs, and the providers this server has a key for, by name."""
-    from legato import config
     direct = "To use this desktop with your own model, call desktop_open (or reuse its desktop_id) and desktop_act."
     if choice is None or not choice.key_env:
         return (f"{direct} No model for desktop_run_task: no model key in this server's environment: add it (OPENROUTER_API_KEY, "
@@ -308,7 +312,6 @@ def windows_screen(env: Any) -> bool:
 
 
 def e2b_factory(resolution: tuple[int, int]):
-    from legato import providers
     return providers.e2b(*resolution)
 
 
@@ -354,7 +357,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         raise ValueError("max_requests_per_task must be a nonnegative integer")
     if image_format not in ("jpeg", "png"):
         raise ValueError("image_format must be 'jpeg' or 'png'")
-    from legato import config, providers
     try:
         delegate = max_requests_per_task != 0 and config.resolve().missing() is None
     except ValueError:  # a fresh install can drive the desktop directly
@@ -371,7 +373,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                   "files and check results, which is faster than the screen. A window started that way takes a "
                   "moment: desktop_wait waits for it.")
     if allowed_apps is not None:
-        from legato.background import BUNDLE_ID, bundle_id_for_name
         if background is None:
             raise ValueError("--allow-app requires a macOS background desktop")
         if not allowed_apps:
@@ -381,7 +382,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             name = app.strip()
             bid = name
             if name and not BUNDLE_ID.fullmatch(name):
-                bid = bundle_id_for_name(name)
+                bid = bgmod.bundle_id_for_name(name)
             if not bid or not BUNDLE_ID.fullmatch(bid):
                 raise ValueError(f"--allow-app could not resolve {app!r}. Use an installed app name or bundle identifier.")
             configured[name.casefold()] = bid
@@ -399,7 +400,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         f"{shell_hint} desktop_read gives a "
         "window's text without a screenshot (a Mac background window, a Windows screen, or a desktop with a reader)."
         + (" " + about if about else "")))
-    from legato import __version__
     for low in (getattr(srv, "_lowlevel_server", None), getattr(srv, "_mcp_server", None)):
         if low is not None:
             low.version = __version__             # serverInfo.version, which the library leaves empty
@@ -508,14 +508,13 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             # Use the identity approved at startup even if the name resolves differently later.
             bid = configured.get(target.casefold(), target)
             if not BUNDLE_ID.fullmatch(bid):
-                bid = bundle_id_for_name(target)
+                bid = bgmod.bundle_id_for_name(target)
             if not bid or bid.casefold() not in allowed:
                 raise ToolError(f"Background app {target!r} is not allowed. Allowed apps: {', '.join(allowed.values())}")
             app = allowed[bid.casefold()]
             if url and url.startswith("-"):
                 raise ToolError("Expected a URL, received an option")
         elif not app:
-            from legato import config
             app = config.pick_app("")                       # the saved app, else the browser
         try:
             env = background(app)                           # a window of its own: the person's stay as they are
@@ -597,7 +596,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         except Unavailable as e:
             raise ToolError(f"Not run: this desktop can't do that ({e}).") from None
         except Denied as e:
-            from legato import safety
             if getattr(d["env"], "confirm", None) is safety.deny:      # nobody at the server's terminal to ask
                 raise ToolError(f"Not run: risky actions are refused here, since nobody at this computer can be "
                                 f"asked ({e}). Ask the user: they can allow them by starting `legato mcp --yes`.") \
@@ -643,14 +641,12 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         env = d["env"]
         reader = getattr(env, "read", None)
         if include_points:
-            from legato.background import BackgroundEnv
             if isinstance(env, BackgroundEnv):
                 return env.read(max_chars=max_chars, include_points=True)
             raise ToolError("include_points requires a macOS background window; omit it for this desktop")
         if callable(reader):
             return reader(max_chars=max_chars)
         if windows_screen(env):
-            from legato import winread
             return winread.read(env.shell, max_chars, timeout_s=timeout_s)
         raise ToolError("desktop_read needs a reader for this desktop. Built-in readers support background mode on a Mac "
                         "(the window's Accessibility tree) and a Windows screen (the foreground window's UI Automation "
@@ -827,8 +823,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if allowed_apps is not None or not callable(run):
             raise ToolError("desktop_verify(file=...) needs the desktop's shell, which this desktop does not have; "
                             "verify the window's text instead")
-        from legato.safety import _PRIVATE_DATA as _PRIVATE
-        if _PRIVATE.search(path):               # a private file asks first, as desktop_shell would
+        if safety._PRIVATE_DATA.search(path):               # a private file asks first, as desktop_shell would
             ask_first(env, f"cat {shlex.quote(path)}")
         if windows_screen(env) or isinstance(env, PowerShellEnv):     # the path goes in as Base64, so no quote in it can end the string
             p = base64.b64encode(path.encode()).decode()
@@ -855,7 +850,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         `nohup app >/dev/null 2>&1 &` (macOS, Linux), `Start-Process app` (Windows). Its window takes a moment to
         appear: call desktop_wait before looking (desktop_open's url and app wait by themselves). timeout_s: 1 to
         300."""
-        from legato.tools import bash
         d = get(desktop_id)
         try:
             tool = bash(d["env"], timeout_s=min(max(float(timeout_s), 1.0), 300.0))
@@ -920,7 +914,6 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
                 initial.wall_s = time.monotonic() - start
                 d = get(desktop_id)
                 return _task_result(initial, to_image(d["png"], image_format, desktop=d))
-            from legato.local import LocalEnv
             new_sandbox = close_after and background is None and not isinstance(get(desktop_id)["env"], LocalEnv)
             res, img = run_task(desktop_id, task, choice, max_steps, limits, start, seeded)
             if allowed_apps is not None:        # the app in front may be one the client is not allowed to see
@@ -936,18 +929,16 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
 
     def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits,
                  start: float, seeded: list[dict] | None = None) -> tuple[RunResult, Image | None]:
-        from legato.agent import agent_for
         d = get(desktop_id)
         # A restricted server delegates with the same window actions as its MCP client.
         options = {"tools": []} if allowed_apps is not None else {}
         try:
-            agent = agent_for(d["env"], model=choice.model, base_url=choice.base_url, api_key=choice.key,
+            agent = agentmod.agent_for(d["env"], model=choice.model, base_url=choice.base_url, api_key=choice.key,
                               cfg=choice.cfg, **options)
         except ValueError as e:
             raise ToolError(f"no model for desktop_run_task: {e}") from None
         if choice.key_source and hasattr(agent.client, "key_source"):  # named if the server refuses the key
             agent.client.key_source = choice.key_source
-        from legato.agent import ANSWER_NOTE
         env = d["env"]
         extra: dict[str, Any] = {}
         if seeded:
@@ -1042,8 +1033,34 @@ def add_screen_options(ap: argparse.ArgumentParser) -> None:
                          "say yes, and a client's approval of a tool call is not approval of each action in it")
 
 
+# ------------------------------------------------------------ --mac-vm: this server's tools on a macOS VM's screen, over SSH
+def ssh_command(alias: str, remote_command: str) -> list[str]:
+    """Use an SSH config host alias with a previously verified host key. Keep stdout for the protocol."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", alias):
+        raise ValueError("--mac-vm needs an SSH host alias, such as legato-guest (set User in ~/.ssh/config)")
+    return ["ssh", "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+            "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none", "-o", "PermitLocalCommand=no",
+            "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "--", alias, remote_command]
+
+
+def connect(options: argparse.Namespace) -> NoReturn:
+    """Replace the host process with SSH, preserving the MCP client's stdio and shutdown semantics."""
+    guest_args = ["--serve", "--image-format", options.image_format, "--wait-scope", options.wait_scope]
+    if options.record is not None:
+        guest_args.append(f"--record={options.record}")
+    if options.fixed_wait is not None:
+        guest_args.extend(["--fixed-wait", str(options.fixed_wait)])
+    if options.max_requests_per_task is not None:
+        guest_args.extend(["--max-requests-per-task", str(options.max_requests_per_task)])
+    if options.yes:
+        guest_args.append("--yes")
+    command = 'exec "$HOME/.legato-vm/bin/python" -I -m legato.mac_vm ' + shlex.join(guest_args)
+    args = ssh_command(options.mac_vm, command)
+    os.execvp(args[0], args)
+
+
 def main(argv=None) -> int:
-    from legato import config, providers
     ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
     where = ap.add_mutually_exclusive_group()
     where.add_argument("--sandbox", "--desktop", default=None,
@@ -1067,7 +1084,6 @@ def main(argv=None) -> int:
     if a.mac_vm is not None:
         if a.allow_app:
             ap.error("--allow-app requires a macOS background desktop")
-        from legato.mac_vm import connect
         try:
             connect(a)
         except (ValueError, OSError) as e:
@@ -1092,8 +1108,6 @@ def main(argv=None) -> int:
         def make(w, h):  # noqa: F811 - the same desktop, with the wait on the front app's windows
             return providers.local(w, h, wait_scope=a.wait_scope)
     providers.warm(spec)                       # e.g. pull the desktop image while the agent gets going
-    from legato import safety
-    from legato.local import LocalEnv
     # this computer's risky actions: an MCP server's stdin is the client's pipe, so "auto" would ask nobody and run
     # them all; they are refused instead (desktop_act's, and the shell and AppleScript steps of desktop_run_task)
     confirm = None if a.yes else safety.default_confirm(unattended=safety.deny)
@@ -1108,8 +1122,7 @@ def main(argv=None) -> int:
     bg = None
     if a.background:
         def bg(app: str) -> Env:
-            from legato.background import background
-            return background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
+            return bgmod.background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
     try:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
