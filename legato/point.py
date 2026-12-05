@@ -130,10 +130,16 @@ def pick_frames(frames: list, n: int = FRAMES) -> list:
     return [mid[round((i + 1) * (len(mid) + 1) / (n + 1)) - 1] for i in range(n)]
 
 
-def small_png(png: bytes, side: int = FRAME_SIDE) -> bytes:
+def small_size(png: bytes, side: int = FRAME_SIDE) -> tuple[int, int]:
+    """The size small_png scales a screenshot to: its longer side at most `side`."""
     w, h = png_size(png)
     k = side / max(w, h)
-    return png if k >= 1 else resize_png(png, (max(1, round(w * k)), max(1, round(h * k))))
+    return (w, h) if k >= 1 else (max(1, round(w * k)), max(1, round(h * k)))
+
+
+def small_png(png: bytes, side: int = FRAME_SIDE) -> bytes:
+    size = small_size(png, side)
+    return png if size == png_size(png) else resize_png(png, size)
 
 
 def inert(x: dict) -> bool:
@@ -344,13 +350,14 @@ class Pointing:
         content = [{"type": "text", "text": f"Task: {self.task}{pinned}{kept}{warned}\n\nRun so far:\n{ran}\n\n{why}{alerts}"}]
         shown = pick_frames(self.frames)
         for n, f in shown:
-            url = h._image_url(base64.b64encode(small_png(f)).decode())
+            url = h._image_url(h._encoded(f, small_size(f)) or base64.b64encode(small_png(f)).decode())
             content += [{"type": "text", "text": f"The screen after action {n} (smaller):"},
                         {"type": "image_url", "image_url": {"url": url}}]
         if shown:
             content.append({"type": "text", "text": "The screen now:"})
         # the planner sees the screen now at full size and answers in its pixels, whatever the pointer's convention
-        content.append({"type": "image_url", "image_url": {"url": h._image_url(base64.b64encode(png).decode())}})
+        now = h._encoded(png) or base64.b64encode(png).decode()
+        content.append({"type": "image_url", "image_url": {"url": h._image_url(now)}})
         system = PLANNER_SYSTEM.format(max_actions=p.max_steps, w=self.ep.w, h=self.ep.h)
         if self.shell:
             system += SHELL_NOTE.format(shell=p.shell_name or getattr(h.tools.get("bash"), "runs", "") or "bash", osa=OSA_NOTE.format() if "applescript" in self.shell else "")
@@ -427,10 +434,11 @@ class Pointing:
         system = POINTER_SYSTEM.format(w=ep.mw, h=ep.mh, coords=COORDS[h.coords])
         if not h.native_tools:
             system = system.replace("Call the `point` tool with", "Give") + POINTER_TEXT.format()
+        shot = h._encoded(png, (ep.mw, ep.mh)) or h._png(ep, png)
         msgs = [{"role": "system", "content": system},
                 {"role": "user", "content": [
                     {"type": "text", "text": f"Find: {target}"},
-                    {"type": "image_url", "image_url": {"url": h._image_url(h._png(ep, png))}}]}]
+                    {"type": "image_url", "image_url": {"url": h._image_url(shot)}}]}]
         max_tokens = min(h.max_tokens or 300, 300)
         tools = {"tools": [POINT_TOOL], "tool_choice": "auto"} if h.native_tools else {}
         rec = h._chat(msgs, max_tokens=max_tokens, temperature=h.temperature, **tools)

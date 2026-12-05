@@ -137,6 +137,99 @@ def test_jpeg_screenshots_keep_the_size_and_cut_the_bytes():
         legato.Harness("m", "http://x/v1", image_format="webp")
 
 
+def _screens(n: int, w: int = 1440, h: int = 900, mode: str = "RGB") -> list[bytes]:
+    from PIL import Image, ImageDraw
+    out = []
+    for i in range(n):
+        im = Image.effect_noise((w // 8, h // 8), 30 + i).resize((w, h)).convert(mode)
+        ImageDraw.Draw(im).rectangle([40 * i, 40, 40 * i + 200, 160], fill=(200, 30, 30))
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        out.append(buf.getvalue())
+    return out
+
+
+def _requests(make, frames: list[bytes], steps: int = 6) -> list[bytes]:
+    """The request bodies of a fixed run: a model that clicks and types, a desktop that shows `frames` in turn."""
+    import httpx
+    from legato.env import Env, Obs, png_size
+    bodies = []
+
+    def model(request):
+        bodies.append(request.content)
+        n = len(bodies)
+        args = [{"action": "left_click", "coordinate": [100 + n, 300]}, {"action": "type", "text": f"row {n}"}]
+        calls = [tc(a) for a in args[: 1 + n % 2]]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "", "tool_calls": calls},
+                                                      "finish_reason": "tool_calls"}]})
+
+    class Desk(Env):
+        def __init__(self):
+            super().__init__(lambda: b"")
+            self.i = 0
+
+        def observe(self):
+            png = frames[self.i % len(frames)]
+            self.i += 1
+            self.last = {}
+            return Obs(png, *png_size(png))
+
+        def act(self, action, *, settle=True):
+            return self.observe()
+
+    h = make()
+    h.client.http = httpx.Client(transport=httpx.MockTransport(model))
+    h.run("Fill in the table", Desk(), max_steps=steps)
+    return bodies
+
+
+class _PngHistory(legato.Harness):
+    """The history as it was kept before: base64 PNG at the model's size, made JPEG when the request is built."""
+
+    def _shot(self, ep, png):
+        return self._png(ep, png)
+
+    def _encoded(self, png, size=None):
+        return ""
+
+
+@pytest.mark.parametrize("opts", [
+    {"model": "qwen/qwen3-vl"},                                         # the screen's size, JPEG
+    {"model": "anthropic/claude-sonnet-4.5"},                           # scaled to 1280x800
+    {"model": "qwen/qwen3-vl", "image_format": "png"},
+    {"model": "anthropic/claude-sonnet-4.5", "history_scale": 0.5},
+    {"model": "qwen/qwen3-vl", "screenshot_each_action": True, "image_max": 3, "fold": 2},
+    {"model": "qwen/qwen3-vl", "jpeg_quality": 60, "mode": "RGBA"},
+])
+def test_the_model_gets_the_same_request_bytes_from_one_decode(opts):
+    """Each screenshot is made into what the model gets straight from the capture (one decode, no PNG encoded and
+    decoded in between, nothing encoded twice), and every request of a fixed run is byte-for-byte what the PNG
+    history sent: the same images, prompts, history and dropping of old screenshots."""
+    opts = dict(opts)
+    frames = _screens(4, mode=opts.pop("mode", "RGB"))
+    model = opts.pop("model")
+    new = _requests(lambda: legato.Harness(model, "http://x/v1", "k", **opts), frames)
+    old = _requests(lambda: _PngHistory(model, "http://x/v1", "k", **opts), frames)
+    assert len(new) == 6 and new == old
+    assert b"data:image/" in new[-1]
+
+
+def test_one_decode_per_capture_and_a_lossless_history_where_it_is_scaled_later():
+    from legato.env import decoded
+    from legato.point import small_png, small_size
+    import base64
+    png = _screens(1)[0]
+    assert decoded(png) is decoded(png)
+    h = legato.Harness("anthropic/claude-sonnet-4.5", "http://x/v1", "k")
+    small = h._image_url(h._encoded(png, small_size(png)))           # the planner's smaller frames (legato.point)
+    assert small == h._image_url(base64.b64encode(small_png(png)).decode())
+    assert h._shot(h.begin("t", png), png).startswith("/9j/")              # JPEG
+    h = legato.Harness("m", "http://x/v1", "k", history_scale=0.5)          # scaled later: kept lossless
+    assert h._shot(h.begin("t", png), png).startswith("iVBOR")
+    h = legato.Harness("m", "http://x/v1", "k", image_format="png")
+    assert h._shot(h.begin("t", png), png).startswith("iVBOR")
+
+
 def test_pixel_coordinates():
     a, _ = _parse_pixels({"action": "left_click", "coordinate": [960, 540]}, 1920, 1080)
     assert (a.x, a.y) == (960, 540)

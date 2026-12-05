@@ -66,7 +66,7 @@ def cycles(digests: list[str]) -> bool:
 class Bounce:
     def __init__(self, window: int = WINDOW):
         self.window = window
-        self.recent: deque = deque(maxlen=window)    # [switch only, screen digests, seconds, counted]
+        self.recent: deque = deque(maxlen=window)    # [switch only, screens or their digests, seconds, counted]
         self.switch_only_s = 0.0
         self.undo_bursts = 0
         self.notes = 0
@@ -80,9 +80,12 @@ class Bounce:
         if not any(k != "neutral" for k in kinds):
             return None
         only = "act" not in kinds
-        self.recent.append([only, [s if isinstance(s, str) else digest(s) for s in screens], seconds, False])
+        # the screens are hashed only when every batch in the window switched windows, the one time they are compared
+        self.recent.append([only, list(screens) if only else [], seconds, False])
         if len(self.recent) < self.window or not all(b[0] for b in self.recent):
             return None
+        for b in self.recent:
+            b[1] = [s if isinstance(s, str) else digest(s) for s in b[1]]
         if not cycles([d for b in self.recent for d in b[1]]):
             return None
         for b in self.recent:

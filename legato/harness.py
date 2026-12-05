@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Callable
 from legato import config
 from legato.actions import Action, parse
 from legato.bounce import Bounce, batch_seconds
-from legato.env import Env, png_size, resize_png  # noqa: F401 - resize_png: also legato.harness's
+from legato.env import Env, decoded, png_size, resize_png  # noqa: F401 - resize_png: also legato.harness's
 from legato.point import run_pointed
 from legato.power import awake_for_run
 from legato.prompt import COORDS
@@ -288,6 +288,24 @@ def jpeg_b64(png_b64: str, quality: int = 85) -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
+class _Jpeg(str):
+    """A screenshot in an episode's history that is base64 JPEG already, sent as it is."""
+
+
+def _jpeg_at(png: bytes, size: tuple[int, int] | None, quality: int) -> _Jpeg:
+    """A capture as the model gets it: scaled to `size` (None: as it is), as base64 JPEG. The same bytes as
+    jpeg_b64(resize_png(png, size)), from one decode, without encoding and decoding a PNG in between."""
+    from PIL import Image
+    im = decoded(png)
+    if im.mode != "RGB":
+        im = im.convert("RGB")
+    if size is not None and im.size != tuple(size):
+        im = im.resize(size, Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=quality)
+    return _Jpeg(base64.b64encode(buf.getvalue()).decode())
+
+
 @dataclass
 class Episode:
     """One task's conversation: the screen size, the size the model sees, and the turns so far."""
@@ -511,6 +529,23 @@ class Harness:
             png = resize_png(png, (ep.mw, ep.mh))
         return base64.b64encode(png).decode()
 
+    def _shot(self, ep: Episode, png: bytes) -> str:
+        """A screenshot as the history keeps it: what the model gets, as JPEG straight from the capture when it goes
+        as JPEG and no lossless copy is needed later (history_scale); else base64 PNG at the size the model sees."""
+        if self.image_format == "jpeg" and not self.history_scale:
+            return self._encoded(png, (ep.mw, ep.mh)) or self._png(ep, png)
+        return self._png(ep, png)
+
+    def _encoded(self, png: bytes, size: tuple[int, int] | None = None) -> str:
+        """A capture in image_format at `size` (None: as it is), for _image_url; JPEG from one decode. "" for PNG
+        output or an image Pillow can't read (the PNG path then decides, as before)."""
+        if self.image_format == "jpeg":
+            try:
+                return _jpeg_at(png, size, self.jpeg_quality)
+            except Exception:  # noqa: BLE001 - not an image Pillow reads
+                pass
+        return ""
+
     def _messages(self, task: str, w: int, h: int, turns: list, pinned: str = "") -> list:
         """System + task, then one user turn per observation and one assistant turn per reply. Old screenshots are
         replaced by a placeholder `fold` at a time, so the prefix stays identical for several turns."""
@@ -598,6 +633,8 @@ class Harness:
         return f"data:image/{'jpeg' if self.image_format == 'jpeg' else 'png'};base64," + out
 
     def _image_url(self, b64: str) -> str:
+        if isinstance(b64, _Jpeg):
+            return "data:image/jpeg;base64," + b64
         if self.image_format != "jpeg":
             return "data:image/png;base64," + b64
         out = self._jpeg.get(b64)
@@ -626,7 +663,7 @@ class Harness:
         w, h = png_size(png)
         mw, mh = self._size(w, h)
         ep = Episode(task, w, h, mw, mh, requirements=Requirements(watch=watches(task)))
-        ep.turns.append({"role": "user", "pngs": [self._png(ep, png)]})
+        ep.turns.append({"role": "user", "pngs": [self._shot(ep, png)]})
         return ep
 
     def _parse(self, args: dict, ep: Episode) -> tuple[Action | None, str]:
@@ -988,7 +1025,7 @@ class Harness:
         encoded = []
         for png in keep:
             self._frame_size(ep, png)
-            encoded.append(self._png(ep, png))
+            encoded.append(self._shot(ep, png))
         turn = {"role": "user", "pngs": encoded}
         if results:
             turn["results"] = list(results)

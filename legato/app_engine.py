@@ -48,6 +48,7 @@ from typing import Any, Callable
 from legato import safety
 from legato._version import __version__
 from legato.actions import Action
+from legato.env import decoded
 from legato import plan as plans
 from legato.requirements import check_strings
 from legato.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
@@ -460,7 +461,9 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
 
 def _jpeg(png: bytes, path: Path, width: int = 1280) -> None:
     from PIL import Image
-    im = Image.open(io.BytesIO(png)).convert("RGB")
+    im = decoded(png)                         # the harness makes the model's image from the same decode
+    if im.mode != "RGB":
+        im = im.convert("RGB")
     if im.width > width:
         im = im.resize((width, round(im.height * width / im.width)), Image.BILINEAR)
     im.save(path, "JPEG", quality=70)
