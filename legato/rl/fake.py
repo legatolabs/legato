@@ -14,20 +14,9 @@ fake` uses legato.Harness by default, whose actions are the model's own.
 from __future__ import annotations
 
 import base64
-import struct
 import time
-import zlib
 
-from legato.rl.policy import PolicyClient
-
-
-def tiny_png(seed: int = 0, w: int = 8, h: int = 8) -> bytes:
-    raw = b"".join(b"\x00" + bytes([(seed * 37 + x * 11 + y * 7) % 256 for x in range(w * 3)]) for y in range(h))
-
-    def chunk(t, d):
-        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+from legato.model import PolicyClient, tiny_png  # noqa: F401 - tiny_png: also legato.rl.fake.tiny_png
 
 
 def fake_screen(instruction: str, step: int = 0, size: tuple = (640, 400)) -> bytes:

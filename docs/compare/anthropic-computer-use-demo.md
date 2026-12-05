@@ -60,5 +60,5 @@ finally:
 - [`README.md#L34`](https://github.com/anthropics/claude-quickstarts/blob/4a4224bdf0e9cfb3332167b69c90457403813625/computer-use-demo/README.md#L34)
 - [`LICENSE`](https://github.com/anthropics/claude-quickstarts/blob/4a4224bdf0e9cfb3332167b69c90457403813625/computer-use-demo/LICENSE)
 - Legato: [`harness.py`](../../legato/harness.py), [`env.py`](../../legato/env.py),
-  [`settle.py`](../../legato/settle.py), [`rl/policy.py`](../../legato/rl/policy.py)
+  [`settle.py`](../../legato/settle.py), [`model.py`](../../legato/model.py)
 - [Benchmarks](../benchmarks.md)

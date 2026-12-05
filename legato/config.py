@@ -500,7 +500,7 @@ def check_model(model: str, base_url: str, api_key: str = "", timeout_s: float =
     click landed), "coords_default": what Legato uses for this model's name, "click": [x, y] | None, "seconds",
     "reply", "error", "fix": one line, or None}. "sees_images" is "images" under its older name."""
     from legato.harness import Harness, _named_calls
-    from legato.rl.policy import PolicyError
+    from legato.model import PolicyError
     out: dict = {"ok": False, "model": model, "base_url": base_url, "answers": False, "images": None, "tool_calls": None,
                  "coords": None, "coords_default": None, "click": None, "seconds": None, "reply": "", "error": None,
                  "fix": None, "sees_images": None}
@@ -556,7 +556,7 @@ def _why_not(h, out: dict, error: str) -> dict:
     """The call with the screenshot failed: does the model answer at all (one text-only call)? Then it is the image."""
     import re
 
-    from legato.rl.policy import PolicyError
+    from legato.model import PolicyError
     out["error"] = error[:300]
     names = vision_models(out["base_url"])
     if not re.search(r"HTTP (401|403|429)\b|did not answer|time limit", error):

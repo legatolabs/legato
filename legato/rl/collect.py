@@ -7,7 +7,7 @@
 Each task gets `group` attempts (GRPO-style groups). With `oversample`, extra attempts start and the group closes
 as soon as `group` of them finish; attempts still running are cancelled at their next step, so a few slow desktops
 or slow model calls do not hold up the batch. One worker process per desktop; each keeps its desktop up between
-rollouts (fast reset) and calls the policy through legato.rl.policy (logprobs, timeouts, admission cap).
+rollouts (fast reset) and calls the policy through legato.model (logprobs, timeouts, admission cap).
 
 Sampling: a temperature in PolicyConfig.temperature, in PolicyConfig.extra_body or in HarnessConfig.options applies to
 every policy request (in that order); otherwise each harness keeps its own. With PolicyConfig.seed, each rollout gets
@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
+from legato.model import PolicyClient, PolicyConfig, PolicyError
 from legato.rl.trajectory import SCHEMA, generated_text, store_request
 
 PHASE_WAIT = {"after_reset": 60.0, "before_eval": 20.0}   # OSWorld's fixed waits; the ready signal ends them early

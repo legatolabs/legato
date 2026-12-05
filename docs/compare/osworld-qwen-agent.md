@@ -63,6 +63,6 @@ finally:
 - [`README.md`](https://github.com/xlang-ai/OSWorld/blob/9466ba2c7e19ad6dea076ad9cf27a2eca6f11336/README.md),
   [`LICENSE`](https://github.com/xlang-ai/OSWorld/blob/8903ebeb0efdf74331bd7dc37ed91ccbbff22317/LICENSE)
 - Legato: [`harness.py`](../../legato/harness.py), [`env.py`](../../legato/env.py),
-  [`settle.py`](../../legato/settle.py), [`rl/policy.py`](../../legato/rl/policy.py),
+  [`settle.py`](../../legato/settle.py), [`model.py`](../../legato/model.py),
   [`rl/collect.py`](../../legato/rl/collect.py)
 - [Benchmarks](../benchmarks.md)

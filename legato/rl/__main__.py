@@ -27,7 +27,7 @@ import sys
 
 from legato.rl import DesktopConfig, HarnessConfig, PolicyClient, PolicyConfig, collect, export_steps, read_rollouts
 from legato.rl.collect import CollectError, SetupError, effective_temperature, preflight
-from legato.rl.policy import PolicyError, probe_verdict
+from legato.model import PolicyError, probe_verdict
 from legato.rl.profile import report, summarize, wall_clock
 
 

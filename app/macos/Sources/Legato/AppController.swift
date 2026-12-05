@@ -31,7 +31,7 @@ final class AppController: NSObject {
     private var engineHung: String?                // why the watchdog ended the engine, shown when it exits
 
     /// A run whose engine says nothing for this long while it should be working is ended. A model call takes at most
-    /// about 250 s (two 60 s attempts and up to 120 s of waiting out a busy server, legato.rl.policy), commands 30 s.
+    /// about 250 s (two 60 s attempts and up to 120 s of waiting out a busy server, legato.model), commands 30 s.
     static let engineSilenceLimit: TimeInterval = 300
 
     enum AskKind { case click, engine }

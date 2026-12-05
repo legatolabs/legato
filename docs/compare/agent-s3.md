@@ -63,5 +63,5 @@ finally:
   [`#L244`](https://github.com/simular-ai/Agent-S/blob/0fff0e634869dab72027435b4586e62300185d41/gui_agents/s3/core/engine.py#L244)
 - [`LICENSE`](https://github.com/simular-ai/Agent-S/blob/0fff0e634869dab72027435b4586e62300185d41/LICENSE)
 - Legato: [`harness.py`](../../legato/harness.py), [`env.py`](../../legato/env.py),
-  [`settle.py`](../../legato/settle.py), [`rl/policy.py`](../../legato/rl/policy.py)
+  [`settle.py`](../../legato/settle.py), [`model.py`](../../legato/model.py)
 - [Benchmarks](../benchmarks.md#what-these-results-do-not-show)

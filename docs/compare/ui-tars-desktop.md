@@ -62,5 +62,5 @@ finally:
   [`sdk/src/utils.ts#L58-L88`](https://github.com/bytedance/UI-TARS-desktop/blob/3ac2cb8d946d78d5ff92ad17b318eaafa18c178c/packages/ui-tars/sdk/src/utils.ts#L58-L88)
 - [`LICENSE`](https://github.com/bytedance/UI-TARS-desktop/blob/3ac2cb8d946d78d5ff92ad17b318eaafa18c178c/LICENSE)
 - Legato: [`harness.py`](../../legato/harness.py), [`env.py`](../../legato/env.py),
-  [`settle.py`](../../legato/settle.py), [`rl/policy.py`](../../legato/rl/policy.py)
+  [`settle.py`](../../legato/settle.py), [`model.py`](../../legato/model.py)
 - [Benchmarks](../benchmarks.md#what-these-results-do-not-show)

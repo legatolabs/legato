@@ -51,7 +51,7 @@ from legato import plan as plans
 from legato.requirements import check_strings
 from legato.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.power import awake_for_run
-from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
+from legato.model import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
 from legato import tools
 # the shell's safety and the Mac's shell and AppleScript tools live in legato.safety and legato.tools; their old

@@ -91,4 +91,4 @@ itself only on E2B.
   [`agent.scheduler.ts#L22-L41`](https://github.com/bytebot-ai/bytebot/blob/3d37894ce07ef8d8b40adc7fd309ad96c2a71313/packages/bytebot-agent/src/agent/agent.scheduler.ts#L22-L41)
 - [`LICENSE`](https://github.com/bytebot-ai/bytebot/blob/3d37894ce07ef8d8b40adc7fd309ad96c2a71313/LICENSE)
 - Legato: [`harness.py`](../../legato/harness.py), [`env.py`](../../legato/env.py),
-  [`settle.py`](../../legato/settle.py), [`rl/policy.py`](../../legato/rl/policy.py), [Sandboxes](../sandboxes.md)
+  [`settle.py`](../../legato/settle.py), [`model.py`](../../legato/model.py), [Sandboxes](../sandboxes.md)

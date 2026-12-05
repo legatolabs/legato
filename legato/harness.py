@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Callable, Literal, TypedDict
 from legato.actions import Action, parse
 from legato.env import Env, png_size
 from legato.power import awake_for_run
-from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError, RequestBudget
+from legato.model import PolicyClient, PolicyConfig, PolicyError, RequestBudget
 from legato.safety import Denied, Stopped, Unavailable, NeedsYes
 from legato.tools import Tool, ToolCall
 from legato import plan as plans

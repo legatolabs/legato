@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Callable
 from legato.requirements import NOTE as REQUIREMENTS_NOTE
 from legato.requirements import SCHEMA as REQUIREMENTS
 from legato.requirements import UNDO_NOTE, Requirements, undos, watches
-from legato.rl.policy import PolicyError
+from legato.model import PolicyError
 from legato.safety import Denied, Stopped, Unavailable
 from legato.tools import ToolCall, clip
 

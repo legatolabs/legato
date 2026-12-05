@@ -7,7 +7,7 @@ advantages, policy version). See docs/rl.md for the format and the CLI.
 """
 from legato.rl.collect import (CollectError, Desktop, DesktopConfig, HarnessConfig, SetupError, collect,
                                plan_jobs)
-from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
+from legato.model import PolicyClient, PolicyConfig, PolicyError
 from legato.rl.profile import report, summarize
 from legato.rl.trajectory import export_steps, group_advantages, load_messages, load_request, read_rollouts
 
