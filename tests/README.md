@@ -12,7 +12,7 @@ Docker or a real Mac skip without them.
 | `cli/` | `legato setup`, `legato doctor`, the first run and the install scripts. |
 | `rl/` | `legato rl` and the benchmarks. |
 | `mac_vm/` | The macOS VM tooling and the scripts in `manual/mac_vm`, without a VM. |
-| `repo/` | The repo itself: docs, versions, public text. |
+| `repo/` | The repo itself: docs, versions, public text, import layers. |
 
 Tests import each other's fakes by module name (`from test_harness import server`); `conftest.py` puts every folder
 on `sys.path`, so module names stay unique across folders.

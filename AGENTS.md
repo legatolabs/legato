@@ -35,7 +35,7 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
   - `site/`: legato.computer.
 - Rules:
   - Keep public APIs typed.
-  - Modules import in layers, never in a circle (`tests/test_layers.py`): leaves (`actions`, `safety`, `settle`,
+  - Modules import in layers, never in a circle (`tests/repo/test_layers.py`): leaves (`actions`, `safety`, `settle`,
     `config`, `model`), `tools`, desktops (`env`, `local`, `background`), the loop (`plan`, `point`, `harness`),
     `agent` and `app_engine`, then the front ends (`mcp_server`, `setup`, `doctor`, `__main__`, `rl`). To break a
     cycle, move the code down; import inside a function only for an optional or heavy package. Nothing inside
