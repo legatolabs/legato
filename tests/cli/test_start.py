@@ -4,7 +4,7 @@ import sys
 import pytest
 
 import legato
-from legato import start
+from legato.cli import start
 import legato.desktops.local  # noqa: F401  (loads the module)
 from legato.__main__ import main
 from legato.loop.harness import RunResult

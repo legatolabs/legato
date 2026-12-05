@@ -12,11 +12,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from legato import config, doctor, safety, setup
+from legato import config, safety
+from legato.cli import setup
+from legato.cli import doctor
 from legato._version import __version__
 from legato.desktops.background import other_browser
 from legato.config import BROWSERS_TESTED, set_env
-from legato.setup import _ask, _text
+from legato.cli.setup import _ask, _text
 
 PROVIDERS = {
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "qwen/qwen3.8-27b",

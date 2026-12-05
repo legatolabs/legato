@@ -128,8 +128,8 @@ def test_sandbox_loader(tmp_path):
 
 def test_doctor_json(capsys, monkeypatch):
     import json
-    from legato import doctor
-    from legato.doctor import main
+    from legato.cli import doctor
+    from legato.cli.doctor import main
     monkeypatch.setattr(doctor, "window_capture", lambda app, perms: {"ok": None, "state": "not checked", "fix": None})
     assert main(["--json"]) == 0
     d = json.loads(capsys.readouterr().out)

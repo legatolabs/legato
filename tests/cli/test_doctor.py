@@ -10,7 +10,8 @@ import time
 
 import pytest
 
-from legato import config, doctor
+from legato import config
+from legato.cli import doctor
 
 
 def test_a_capture_that_answers_works():
@@ -126,7 +127,7 @@ def test_a_dead_local_model_server_is_not_reported_ready(models_server, monkeypa
 
 
 def test_doctor_help_prints_help_and_checks_nothing(monkeypatch, capsys):
-    from legato import doctor
+    from legato.cli import doctor
     monkeypatch.setattr(doctor, "checks", lambda **k: pytest.fail("--help must not run the checks"))
     assert doctor.main(["--help"]) == 0 and "legato doctor" in capsys.readouterr().out
 

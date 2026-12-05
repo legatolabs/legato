@@ -216,7 +216,7 @@ def test_permissions_say_what_to_switch_on(monkeypatch):
 
 
 def test_doctor_reports_permissions(monkeypatch, capsys):
-    from legato import doctor
+    from legato.cli import doctor
     monkeypatch.setattr(doctor, "_docker", lambda: {"ok": False, "fix": "x"})
     monkeypatch.setattr(doctor, "_has", lambda m: True)
     monkeypatch.setattr(doctor, "window_capture", lambda app, perms: {"ok": None, "state": "not checked", "fix": None})

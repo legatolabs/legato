@@ -8,7 +8,8 @@ import sys
 import pytest
 
 import legato
-from legato import config, setup
+from legato import config
+from legato.cli import setup
 from legato.__main__ import main
 from legato.loop.harness import Harness, _answer
 
@@ -479,7 +480,7 @@ def test_cli_budget_expired_before_and_during_open(monkeypatch, own_config, caps
 def test_a_coding_agent_that_is_not_installed_is_said_plainly(monkeypatch):
     import shutil
 
-    from legato import setup
+    from legato.cli import setup
     monkeypatch.setattr(shutil, "which", lambda name: None)
     try:
         setup.add_mcp("claude")
@@ -492,7 +493,7 @@ def test_a_coding_agent_that_is_not_installed_is_said_plainly(monkeypatch):
 def test_doctor_says_when_the_legato_command_is_not_on_path(monkeypatch, capsys):
     import shutil
 
-    from legato import doctor
+    from legato.cli import doctor
     monkeypatch.setattr(shutil, "which", lambda name: None)
     c = doctor.checks()
     assert c["command"]["ok"] is False and "-m legato" in c["command"]["fix"] and "PATH" in c["command"]["fix"]
@@ -595,7 +596,7 @@ def test_a_saved_key_is_not_sent_to_a_new_base_url(monkeypatch):
     """The security review: `legato setup --base-url <another server>` reused the key saved for the provider's own
     server and sent it there in the model check. A saved key now goes only to the server it was saved for."""
     from legato import config
-    from legato.setup import main
+    from legato.cli.setup import main
     config.save(config.Config(provider="openrouter", model="qwen/qwen3.8-27b",
                               base_url="https://openrouter.ai/api/v1", api_key="sk-or-saved"))
     seen = {}
@@ -713,7 +714,7 @@ def test_changing_the_default_provider_keeps_the_old_key(no_machine, monkeypatch
 
 
 def test_legato_run_and_doctor_use_the_models_own_provider(monkeypatch, capsys):
-    from legato import doctor
+    from legato.cli import doctor
     saved(api_key="sk-or-saved")
     assert main(["run", "a task", "--model", "claude-sonnet-5-5", "--json"]) == 2
     err = json.loads(capsys.readouterr().out)["error"]

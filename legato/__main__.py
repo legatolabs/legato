@@ -24,7 +24,10 @@ import os
 import sys
 
 from legato import agent as agentmod
-from legato import app_engine, config, doctor, safety, setup, start
+from legato import app_engine, config, safety
+from legato.cli import start
+from legato.cli import setup
+from legato.cli import doctor
 from legato._version import __version__
 from legato.loop.harness import RunResult, _Limits
 from legato.rl import __main__ as rl_cli

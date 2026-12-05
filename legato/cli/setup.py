@@ -22,7 +22,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from legato import agent, doctor, providers, safety
+from legato import agent, providers, safety
+from legato.cli import doctor
 from legato import config as C
 from legato._version import __version__
 
