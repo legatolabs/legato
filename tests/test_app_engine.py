@@ -19,7 +19,7 @@ from legato import safety
 from legato.actions import Action
 from legato.app_engine import Engine, Link, Replan, Run, app_env
 from legato.env import Env
-from legato.harness import Harness, Plan
+from legato.harness import ANSWER_ASK, ANSWER_NOTE, Harness, Plan
 
 
 def png(color=(0, 0, 0), size=(40, 30)) -> bytes:
@@ -52,6 +52,9 @@ class FakeLink:
 
 class FakeHarness:
     """Replies from a script: each item is a list of Actions, or "done"."""
+
+    ask_answer = None
+    _asks = Harness._asks
 
     def __init__(self, script):
         self.script, self.fed = list(script), []
@@ -120,6 +123,27 @@ def test_an_answer_given_only_in_the_done_step_is_shown(tmp_path):
             env_factory=lambda run: ScriptEnv(), harness=Terse(["done"]))
     rec = r()
     assert rec["status"] == "done" and rec["message"] == "391"
+
+
+@pytest.mark.parametrize("second, message", [("17", "17"), ("", "")])
+def test_a_question_ended_by_a_done_without_its_answer_gets_one_more_turn(tmp_path, second, message):
+    class Quiet(FakeHarness):
+        def decide(self, ep):                     # an empty done, then (on the extra turn) done again
+            text = self.script.pop(0)
+            return Plan({"content": "", "s": 0.1, "usage": {"prompt": 10, "completion": 2}}, [],
+                        [Action("done", text=text)], [], done=True)
+    link, h = FakeLink(), Quiet(["", second])
+    rec = Run(link, {"id": "r1", "task": "How many unread mails are there", "context": "Mail", "model": "m",
+                     "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
+              env_factory=lambda run: ScriptEnv(), harness=h)()
+    assert h.task.endswith(ANSWER_NOTE) and h.fed == [ANSWER_ASK]
+    assert rec["status"] == "done" and rec["message"] == message and rec["steps"] == 2
+    assert link.events("finished")[0]["status"] == "done" and link.events("finished")[0]["message"] == message
+    assert [e["done"] for e in link.events("plan")] == [True, True] and len(link.events("step")) == 2
+    rec = Run(FakeLink(), {"id": "r2", "task": "Archive the mails from Bob", "context": "Mail", "model": "m",
+                           "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
+              env_factory=lambda run: ScriptEnv(), harness=(h := Quiet([""])))()
+    assert rec["status"] == "done" and rec["steps"] == 1 and ANSWER_NOTE not in h.task   # not a question: no ask
 
 
 def test_a_run_stops_once_it_has_cost_the_most_the_app_allows(tmp_path):
