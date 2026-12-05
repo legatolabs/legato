@@ -41,7 +41,7 @@ your coding agents use the configuration from `legato setup`.
 - Runs: `~/Library/Application Support/Legato/runs/`
 - Log: `~/Library/Logs/Legato/engine.log`
 - Source: [`app/macos`](https://github.com/legatolabs/legato/tree/main/app/macos) (Swift) and
-  [`legato/app_engine.py`](https://github.com/legatolabs/legato/blob/main/legato/app_engine.py) (the engine)
+  [`legato/app_engine/`](https://github.com/legatolabs/legato/tree/main/legato/app_engine) (the engine)
 
 ## Not yet
 

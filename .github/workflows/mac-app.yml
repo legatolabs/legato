@@ -17,7 +17,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["app/macos/**", "legato/app_engine.py", ".github/workflows/mac-app.yml"]
+    paths: ["app/macos/**", "legato/app_engine/**", ".github/workflows/mac-app.yml"]
   workflow_dispatch:
     inputs:
       version:

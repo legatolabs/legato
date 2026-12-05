@@ -56,7 +56,7 @@ def test_a_timeout_says_not_to_retry_and_keeps_the_exit_line_last():
 
 def test_app_engine_shell_and_applescript_timeouts_say_the_same(monkeypatch):
     from legato import app_engine, tools
-    monkeypatch.setattr(app_engine, "local_shell", lambda cmd, t: f"[exit timeout after {t:g} s]")
+    monkeypatch.setattr(app_engine.mac_tools, "local_shell", lambda cmd, t: f"[exit timeout after {t:g} s]")
     assert TIMED_OUT.format(s=30) in app_engine.shell_tool(lambda q: True).handler({"command": "sleep 99"})
 
     class Mac:

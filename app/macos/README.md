@@ -10,7 +10,7 @@ How to use it: [docs/mac.md](../../docs/mac.md) (legato.computer/docs/mac). This
 
 ## How it fits together
 
-| Swift app (`Sources/Legato`) | Python engine (`legato/app_engine.py`) |
+| Swift app (`Sources/Legato`) | Python engine (`legato/app_engine/`) |
 |---|---|
 | Menu bar, command bar, HUD, ghost cursor, settings, history | The loop (`Harness.begin/decide/feed`) |
 | Screenshots with ScreenCaptureKit, leaving out Legato's own windows | Input: `legato.local()`'s macOS driver, unchanged |

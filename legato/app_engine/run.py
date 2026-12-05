@@ -1,40 +1,9 @@
-"""The engine behind the Legato Mac app (app/macos): the agent loop on this Mac, driven in JSON lines.
-
-The app starts `legato app-engine` as a child process and talks to it on stdin and stdout, one JSON object per line.
-The app owns the screen and the person: screenshots (without its own windows), the ghost cursor, pause and take
-over, the yes/no questions, the key in Keychain and the history view. The engine owns the model loop
-(`Harness.begin/decide/feed`) and the input, which is `legato.local()`'s macOS driver unchanged.
-
-App to engine:
-    {"type": "run", "id", "task", "context", "model", "base_url", "api_key", "max_steps", "max_cost_usd", "image_max",
-     "wait_scope", "shell", "runs_dir"}
-    {"type": "stop"}
-    {"type": "amend", "id", "text"}                    the person adds to the running task (merged as a new instruction)
-    {"type": "test", "model", "base_url", "api_key"}
-    {"type": "reply", "id", ...}                      the answer to a request
-
-Engine to app:
-    {"type": "ready", "version", "pid", "screen": [w, h]}
-    {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "requirements" | "finished" | "test_result", ...}
-    {"type": "request", "id", "method": "capture" | "will_act" | "confirm" | "auth_handoff", ...}   the engine waits for the reply
-    {"type": "notify", "method": "acted"}             the action's input events have all been posted
-
-`max_cost_usd` (0 or missing: no cap) ends the run with status "cost_cap" once the model calls' reported cost reaches
-it. Only providers that report a cost (OpenRouter) count toward it.
-
-A "requirements" event ({"id", "items": [Requirement as a dict, ...]}) comes whenever the run's requirements list
-changes. A requirement the plan marks verified right after an applescript step with a `check` gets that check's output
-as its evidence, and stays unverified while its values are not all in it.
-
-`will_act` is asked before every action, with the action in screen points (origin top left of the main display).
-The app answers {"go": true}, {"stop": why}, {"deny": why} or {"replan": note}: replan drops the rest of the turn and
-shows the model a fresh screenshot with the note (after the person paused the run or took over).
-"""
+"""One task from the Mac app (`Run`): the loop on this Mac, its events for the app, and its record on disk (run.json
+and a JPEG per turn)."""
 from __future__ import annotations
 
 import io
 import json
-import os
 import re
 import sys
 import threading
@@ -43,42 +12,45 @@ import traceback
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from legato import safety
-from legato._version import __version__
 from legato.actions import Action
+from legato.app_engine.link import REPLAN_NOTE, Link
+from legato.app_engine.mac_tools import applescript_tool, quit_apps_tool, shell_tool
 from legato.desktops.env import awake_for_run, decoded
-from legato.loop import plan as plans
-from legato.loop.requirements import check_strings
-from legato.loop.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.desktops.local import LocalEnv
-from legato.model import PolicyClient, PolicyConfig, PolicyError
 from legato.desktops.settle import LOCAL_RULES, Waiter
-from legato import tools
-# the shell's safety and the Mac's shell and AppleScript tools live in legato.safety and legato.tools; their old
-# names stay importable from here
-from legato.safety.rules import (_ASK_PROGRAMS, _EXECUTABLE, _FETCH_RUN, _INLINE, _INLINE_RISK, _INNER,  # noqa: F401
-                           _PRIVATE_DATA as _PRIVATE, _RUNNERS, _RUNS_HIDDEN, _SCRIPT_ASK, _SCRIPT_DELETE, _SECRET_ENV,
-                           _SEPARATORS, _SHELL_C, _TELLS, _git_words, _only_unstages, _overwrites, _paths,
-                           _runs_a_download, _runs_one_of, _segments, _tokens, command_needs_ok, command_risk)
-from legato.tools import (_OSASCRIPT, _SCHEME, _SCRIPT_QUIT, _STRING, _TROLL, APPLESCRIPT_APP_HINT, SCRIPT_APPS, SHELL_HINT,  # noqa: F401
-                          Tool, ToolCall, _script_apps, _unescape, applescript, local_shell, opened_app)
+from legato.loop import plan as plans
+from legato.loop.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harness, _answer
+from legato.loop.requirements import check_strings
+from legato.model import PolicyError
+from legato.tools import Tool, ToolCall
 
-REPLAN_NOTE = ("The run was paused and the person may have used the computer, so the actions left in your last "
-               "reply were not run. {why} Look at this screenshot before you act.")
 CONTEXT_NOTE = "\n\nWhere the person was when they asked: {context}"
+
+
 FOLLOW_NOTE = ("\n\nThis follows the person's previous request to you, “{task}”, which you finished with: “{result}”. "
                "Read this one in that light (\"it\", \"that\", \"again\" mean what they did there).")
+
+
 REPEAT_NOTE = ("\n\nYou did this same task on this Mac before; these steps finished it then:\n{steps}\n"
                "They worked from the screen as it was then. If they would finish it from this screen too, do them as one "
                "plan in this reply (each labelled click is found again before it runs); if not, plan from what the screen "
                "shows now.")
+
+
 AMEND_NOTE = ("The person added to the task while it ran: “{text}”. Merge it into `requirements` as new or edited items "
               "(cancel only what it cancels, with cancelled_by quoting it), and keep the work that is done.")
+
+
 CHECK_MISSING = ("{rid} is not verified: the applescript check's output does not have {missing}{near}. Fix it, check "
                  "again, then mark it verified")
+
+
 REPEAT_MAX_STEPS = 12          # a routine longer than this is not a repeat worth suggesting
+
+
 _NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail|authentication handoff)$|^bash\(\{"command": "(echo|sleep|true)\b')
 
 
@@ -114,142 +86,6 @@ def known_routine(runs_dir: str | Path | None, task: str, limit: int = 300) -> d
             best = {"id": r.get("id") or d.name, "steps": steps, "wall_s": r.get("wall_s")}
     return best
 
-def shell_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, max_chars: int = 4000,
-               focus: Callable[[dict], Any] | None = None) -> Tool:
-    """legato.tools.shell_tool, running commands with this module's local_shell."""
-    return tools.shell_tool(ask, timeout_s, max_chars, focus, run=local_shell)
-
-
-def applescript_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, apps: tuple | None = None,
-                     quits: bool = False) -> Tool:
-    """legato.tools.applescript_tool, running scripts with this module's applescript."""
-    return tools.applescript_tool(ask, timeout_s, apps, inner=applescript(timeout_s=timeout_s), quits=quits)
-
-
-_app_plan_system = plans.app_plan_system      # the old name; the prompt lives in legato.loop.plan
-
-
-# ------------------------------------------------------------------ quitting apps: the app does it, not AppleScript
-QUIT_HINT = ("Quit apps on this Mac the way the person would, in about a second: keep is the apps to leave open; apps "
-             "is the apps to quit (leave it out to quit every app with a window except keep; Finder and Legato always "
-             "stay). The person is asked once, with the list. An app with unsaved changes is not left waiting: the "
-             "person chooses to discard them or keep that app open, and the result says which apps quit. Use this to "
-             "quit or close apps, never AppleScript, cmd+q or killall.")
-_QUIT_ARGS = {"type": "object", "properties": {
-    "keep": {"type": "array", "items": {"type": "string"}, "description": "quit_apps: apps to leave open"},
-    "apps": {"type": "array", "items": {"type": "string"}, "description": "quit_apps: apps to quit (default: all but keep)"}}}
-_ALWAYS_OPEN = {"finder", "legato", "legato test"}
-
-
-def _app_names(v: Any) -> list[str]:
-    """A list of app names from a list, or one name or "A, B" (models write all three)."""
-    items = v if isinstance(v, list) else re.split(r"\s*,\s*", v) if isinstance(v, str) else []
-    out = []
-    for n in items:
-        n = str(n).strip()
-        if n.lower().endswith(".app"):
-            n = n[:-4]
-        if n:
-            out.append(n)
-    return out
-
-
-def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], task: str = "") -> Tool:
-    """The `quit_apps` tool: the app lists the running apps and quits them (NSRunningApplication.terminate), so there
-    is no Apple Event, no Automation prompt and nothing to wait on when an app has unsaved work. Measured on macOS 26:
-    0.1-0.4 s an app; `tell app to quit` took the same on a clean app and blocked until the AppleScript timeout (30 s
-    here) on one with unsaved changes. `ask` gets one yes for the list; an app still open after its quit (a save panel)
-    is a second question, discard or keep it open, through the app's `confirm` with its own button labels. When the
-    person's `task` already says to quit or close and names every app on the list, that is their yes: no question."""
-    chose_keep: set[str] = set()                # apps the person kept open with their unsaved work, for this run
-    quit_all: list[str] = []                    # every app quit this run, for the summary
-
-    def handler(args: dict) -> str:
-        keep, want = _app_names(args.get("keep")), _app_names(args.get("apps"))
-        running = [a for a in (request("apps").get("apps") or []) if isinstance(a, str)]
-        lower = {a.lower(): a for a in running}
-        stay = {k.lower() for k in keep} | _ALWAYS_OPEN
-        for clause in re.split(r"[.;!?\n]|(?:\b(?:and|but|then)\b|,)\s*(?=(?:(?:please|do)\s+)?(?:quit|close|exit)\b)",
-                               task.casefold().replace("’", "'")):
-            excluded = re.search(r"\b(?:keep|except(?: for)?|leave|apart from|other than|all but|never|do not|don't)\b", clause)
-            if excluded:
-                rest = clause[excluded.end():]
-                for a in sorted(lower, key=len, reverse=True):      # "Safari Technology Preview" before "Safari"
-                    named = r"(?<!\w)" + re.escape(a) + r"(?!\w)"
-                    if re.search(named, rest):
-                        stay.add(a)
-                        rest = re.sub(named, " ", rest)
-        if "apps" in args and not want:
-            return "nothing to quit: the selected app list is empty."
-        if want:
-            targets = [lower[w.lower()] for w in want if w.lower() in lower and w.lower() not in stay]
-            gone = [w for w in want if w.lower() not in lower]
-        else:
-            targets, gone = [a for a in running if a.lower() not in stay], []
-        targets = list(dict.fromkeys(targets))
-        chosen = [a for a in targets if a.lower() in chose_keep]
-        targets = [a for a in targets if a.lower() not in chose_keep]
-        if not targets:
-            if chosen:
-                return (f"nothing more to quit: the person chose to keep {', '.join(chosen)} open with its unsaved "
-                        "changes. That is their answer; the task is done.")
-            return "nothing to quit" + (f" ({', '.join(gone)} not running)" if gone else "") + \
-                f". Open apps: {', '.join(running) or 'none'}."
-        left = [] if want else [a for a in running if a not in targets and a.lower() not in _ALWAYS_OPEN]
-        if not (want and _asked_to_quit(task, targets, running + quit_all)) and \
-                not ask(f"quit {', '.join(targets)}" + (f" ({', '.join(left)} {'stays' if len(left) == 1 else 'stay'} open)" if left else "")):
-            return "not run: the person said no to quitting these apps."
-        r = request("quit_apps", apps=targets)
-        if r.get("replan"):                     # paused before the quit: the task may have changed, nothing quit
-            return "not run: " + REPLAN_NOTE.format(why=str(r["replan"]).strip())
-        quit_, kept = [a for a in r.get("quit") or [] if isinstance(a, str)], []
-        for app in [a for a in r.get("unsaved") or [] if isinstance(a, str)]:
-            a = request("confirm", text=f"{app} has unsaved changes. Discard them and quit {app}?",
-                        question=f"discard the unsaved changes in {app} and quit it",
-                        yes="Discard and quit", no=f"Keep {app} open", once=True, title="Unsaved changes")
-            discard = bool(a.get("allow"))
-            done = request("resolve_unsaved", app=app, discard=discard)
-            if done.get("quit"):
-                quit_.append(app)
-            elif not discard:
-                chose_keep.add(app.lower())
-                kept.append(app + ": kept open with its unsaved changes, as the person chose")
-            else:
-                kept.append(app + ": still open, its save panel is in front")
-        unresolved = [app for app in r.get("still_open", []) if isinstance(app, str)]
-        lines = [f"quit: {', '.join(quit_) or 'none'}"]
-        if kept or chosen:
-            lines.append("still open: " + "; ".join(kept + [c + ": kept open earlier, as the person chose"
-                                                            for c in chosen]))
-        if unresolved:
-            lines.append("still open, review in the app: " + ", ".join(unresolved))
-        if gone:
-            lines.append(f"not running: {', '.join(gone)}")
-        if left:
-            lines.append(f"left open as asked: {', '.join(left)}")
-        quit_all.extend(a for a in quit_ if a not in quit_all)
-        still = [k.split(':')[0] for k in kept] + [c for c in chosen if c not in {k.split(':')[0] for k in kept}]
-        handler.summary = (f"Quit {', '.join(quit_all)}." if quit_all else "Nothing quit.") + "".join(
-            f" {k} stays open with its unsaved changes." for k in still)
-        if unresolved:
-            handler.summary += f" Review {', '.join(unresolved)} in the app."
-        if any("as the person chose" in k for k in kept) or chosen:
-            lines.append("That is the person's answer: don't quit those again; the task is done.")
-        if unresolved or any("save panel is in front" in k for k in kept):
-            return "error: not every app quit.\n" + "\n".join(lines)
-        return "\n".join(lines)
-    handler.summary = ""
-    return Tool("quit_apps", QUIT_HINT, _QUIT_ARGS, handler)
-
-
-def _asked_to_quit(task: str, targets: list[str], known: list[str]) -> bool:
-    """Skip confirmation only for a complete affirmative command listing known apps."""
-    command = re.fullmatch(r"(?:please\s+)?(?:quit|close|exit)\s+(.+?)[.!]?", task.strip(), re.I)
-    if not command:
-        return False
-    names = {part.strip().casefold() for part in re.split(r",\s*(?:and\s+)?|\s+(?:and|&)\s+", command[1], flags=re.I)}
-    return names <= {name.casefold() for name in known} and all(app.casefold() in names for app in targets)
-
 
 class Replan(Exception):
     """Drop the rest of the turn and show the model the screen as it is now."""
@@ -261,76 +97,6 @@ class StopNow(Exception):
 
 class _StoppedAfterInput(safety.Stopped):
     """The app stopped the observation after this action's input was posted."""
-
-
-class Link:
-    """JSON lines on the original stdout; anything else the process prints goes to stderr."""
-
-    def __init__(self, out: Any = None, inp: Any = None):
-        self.out = out or os.fdopen(os.dup(1), "w", buffering=1)
-        self.inp = inp or sys.stdin
-        self.lock = threading.Lock()
-        self.pending: dict[int, tuple[threading.Event, dict]] = {}
-        self._png_requests: set[int] = set()
-        self.next_id = 0
-        self.closed = False
-        self.stopping = False
-
-    def send(self, msg: dict) -> None:
-        with self.lock:
-            self.out.write(json.dumps(msg, separators=(",", ":")) + "\n")
-            self.out.flush()
-
-    def event(self, name: str, **fields) -> None:
-        self.send({"type": "event", "event": name, **fields})
-
-    def request(self, method: str, **params) -> dict:
-        """Ask the app and wait for its answer. When the app has gone, every question is answered with a stop."""
-        done, box = threading.Event(), {}
-        with self.lock:
-            if self.closed:
-                return {"stop": "the Legato app closed"}
-            if self.stopping:
-                return {"stop": "stopped from the Legato app"}
-            self.next_id += 1
-            rid = self.next_id
-            self.pending[rid] = (done, box)
-            if method == "capture" and params.get("kind") == "png":
-                self._png_requests.add(rid)
-        self.send({"type": "request", "id": rid, "method": method, **params})
-        done.wait()
-        return box
-
-    def reply(self, msg: dict) -> None:
-        rid = msg.get("id")
-        with self.lock:
-            slot = self.pending.pop(rid, None)
-            expects_png = rid in self._png_requests
-            self._png_requests.discard(rid)
-        if slot:
-            slot[1].update(msg)
-            slot[0].set()
-        elif expects_png and isinstance(msg.get("path"), str):
-            # Stop already woke the caller. The engine still owns this temporary file.
-            try:
-                Path(msg["path"]).unlink(missing_ok=True)
-            except OSError as e:
-                print(f"legato app-engine: couldn't remove temporary screenshot: {e}", file=sys.stderr)
-
-    def _release(self, why: str) -> None:
-        with self.lock:
-            slots, self.pending = list(self.pending.values()), {}
-        for done, box in slots:
-            box["stop"] = why
-            done.set()
-
-    def stop(self) -> None:
-        self.stopping = True
-        self._release("stopped from the Legato app")
-
-    def close(self) -> None:
-        self.closed = True
-        self._release("the Legato app closed")
 
 
 class _NoGrab:
@@ -827,94 +593,3 @@ class Run:
                    steps=self.record["steps"], wall_s=self.record["wall_s"], usage=self.record["usage"],
                    dir=str(self.dir))
         return self.record
-
-
-def _test_png() -> bytes:
-    from PIL import Image
-    buf = io.BytesIO()
-    Image.new("RGB", (64, 64), (220, 30, 30)).save(buf, "PNG")
-    return buf.getvalue()
-
-
-def test_connection(msg: dict) -> dict:
-    """One small vision call: does the endpoint answer, does the model take images, and how long a turn takes."""
-    import base64
-    try:
-        client = PolicyClient(PolicyConfig(base_url=msg["base_url"], model=msg["model"], api_key=msg.get("api_key") or "",
-                                           timeout_s=30.0, retries=0, logprobs=False, token_ids=False))
-        img = "data:image/png;base64," + base64.b64encode(_test_png()).decode()
-        rec = client.chat([{"role": "user", "content": [
-            {"type": "text", "text": "What colour is this image? Answer with one word."},
-            {"type": "image_url", "image_url": {"url": img}}]}], max_tokens=128, temperature=0.0)
-        reply = (rec.get("content") or "").strip()
-        return {"ok": True, "reply": reply[:80], "seconds": round(rec.get("s", 0.0), 2),
-                "sees_images": reply.casefold().strip(" .!\"'") == "red"}
-    except (PolicyError, KeyError, ValueError) as e:
-        return {"ok": False, "error": str(e)[:300]}
-
-
-class Engine:
-    def __init__(self, link: Link, env_factory=None):
-        self.link, self.env_factory = link, env_factory
-        self.run: Run | None = None
-        self.thread: threading.Thread | None = None
-
-    def handle(self, msg: dict) -> None:
-        t = msg.get("type")
-        if t == "reply":
-            self.link.reply(msg)
-        elif t == "run":
-            if self.thread and self.thread.is_alive():
-                self.link.event("finished", id=msg.get("id"), status="error", error="a task is already running",
-                                steps=0, wall_s=0, usage={}, message="")
-                return
-            self.link.stopping = False
-            self.run = Run(self.link, msg, self.env_factory)
-            self.thread = threading.Thread(target=self.run, daemon=True)
-            self.thread.start()
-        elif t == "stop":
-            if self.run:
-                self.run.stopping = True
-                self.link.stop()           # release a handoff even if the client only sent the stop command
-        elif t == "amend":
-            if self.run and self.thread and self.thread.is_alive() and msg.get("id") in (None, self.run.id):
-                self.run.amend(msg.get("text") or "")
-        elif t == "test":
-            threading.Thread(target=lambda: self.link.event("test_result", test_id=msg.get("test_id"), **test_connection(msg)), daemon=True).start()
-
-    def serve(self) -> int:
-        size = None
-        try:
-            import pyautogui
-            size = list(pyautogui.size())
-        except Exception:  # noqa: BLE001
-            pass
-        self.link.send({"type": "ready", "version": __version__, "pid": os.getpid(), "screen": size})
-        for line in self.link.inp:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
-                print(f"legato app-engine: not JSON: {line[:200]}", file=sys.stderr)
-                continue
-            self.handle(msg)
-        # the app has gone: stop any run where it stands and release whatever it waits on
-        if self.run:
-            self.run.stopping = True
-        self.link.close()
-        if self.thread:
-            self.thread.join(5.0)
-        return 0
-
-
-def main(argv=None) -> int:
-    link = Link()
-    os.dup2(2, 1)                               # stray prints, from Python or C, must not corrupt the protocol
-    sys.stdout = sys.stderr
-    return Engine(link).serve()
-
-
-if __name__ == "__main__":
-    sys.exit(main())

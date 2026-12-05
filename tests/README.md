@@ -8,7 +8,7 @@ Docker or a real Mac skip without them.
 | `loop/` | The agent loop: `legato.Harness`, plan and point modes, requirements, tools, settling, visual waits, safety. |
 | `desktops/` | Each desktop: this computer (`legato.local`), background mode, focus, Windows and X11 input, the native helper, bring your own sandbox, Docker cleanup. |
 | `mcp_server/` | `legato mcp`: its tools, long tasks and shutdown. |
-| `mac_app/` | The Mac app's engine (`legato/app_engine.py`). |
+| `mac_app/` | The Mac app's engine (`legato/app_engine/`). |
 | `cli/` | `legato setup`, `legato doctor`, the first run and the install scripts. |
 | `rl/` | `legato rl` and the benchmarks. |
 | `mac_vm/` | The macOS VM tooling and the scripts in `manual/mac_vm`, without a VM. |
