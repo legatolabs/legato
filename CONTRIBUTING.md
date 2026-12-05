@@ -9,6 +9,8 @@
   - `result.report()` from a few runs.
 - Benchmark claims in the docs come with their method and raw data. Please keep it that way: a number without a
   range or a reproduction command does not go in.
+- Edited `skills/`? Run `python scripts/sync_plugin.py` to copy it into the Claude Code plugin. A release sets its
+  version with `python scripts/bump_version.py X.Y.Z`; don't edit version numbers by hand.
 - Found a security problem? Report it privately: see [SECURITY.md](SECURITY.md).
 - Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
 
