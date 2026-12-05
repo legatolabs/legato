@@ -127,15 +127,22 @@ def main():
                 if foreground != proc.pid or target != proc.pid:
                     raise RuntimeError("The fixture does not own the foreground and target point")
                 env.act(legato.Action("scroll", x=x, y=y, direction=direction, amount=3))
-            rows = [tuple(map(int, row.split(","))) for row in (dest / "wheel.txt").read_text().splitlines()]
-            # A driver can deliver three notches in one message or several.
-            totals = []
-            for axis, delta in rows:
-                if totals and totals[-1][0] == axis and (totals[-1][1] > 0) == (delta > 0):
-                    totals[-1] = (axis, totals[-1][1] + delta)
-                else:
-                    totals.append((axis, delta))
             expected = [(0x20A, 360), (0x20A, -360), (0x20E, -360), (0x20E, 360)]
+            # The form logs each message as it handles it, so the last scroll can land after act() returns.
+            until = time.monotonic() + 3
+            while True:
+                path = dest / "wheel.txt"
+                rows = [tuple(map(int, row.split(","))) for row in path.read_text().splitlines()] if path.exists() else []
+                # A driver can deliver three notches in one message or several.
+                totals = []
+                for axis, delta in rows:
+                    if totals and totals[-1][0] == axis and (totals[-1][1] > 0) == (delta > 0):
+                        totals[-1] = (axis, totals[-1][1] + delta)
+                    else:
+                        totals.append((axis, delta))
+                if totals == expected or time.monotonic() > until:
+                    break
+                time.sleep(0.05)
             print(json.dumps({"expected": expected, "received": rows, "matches": totals == expected}))
             if totals != expected:
                 raise AssertionError("Incorrect wheel axis or delta")
