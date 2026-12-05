@@ -191,8 +191,9 @@ def test_winread_text_is_plain_names_and_values_for_check_strings():
 
 def test_local_focus_on_linux_uses_xdotool(monkeypatch):
     local = sys.modules["legato.desktops.local"]
+    from legato.desktops.oses import x11 as oses_x11
     run = Xdo()
-    monkeypatch.setattr(local, "_sh", run)
+    monkeypatch.setattr(oses_x11, "_sh", run)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("DISPLAY", ":9")
     env = local.LocalEnv.__new__(local.LocalEnv)

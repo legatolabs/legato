@@ -23,23 +23,23 @@ import hashlib
 import io
 import os
 import re
-import shutil
 import subprocess
 import sys
-import threading
 import time
 from contextlib import ExitStack
 from typing import Any, Callable
 
 from legato import safety
-from legato.desktops import power
-from legato.desktops import focus
 from legato.actions import Action
+from legato.desktops import power
 from legato.desktops.axwait import AXWaiter, busy_probe
 from legato.desktops.env import DesktopError, DesktopStartError, Env, Obs
+from legato.desktops.oses import mac, this_os, windows
+from legato.desktops.oses.mac import MacKeys, MacMouse, front_windows, mac_activate, mac_focus
+from legato.desktops.oses.x11 import _type_x11_angles, find_x11_display
 from legato.desktops.settle import LOCAL_RULES, Waiter
-from legato.tools import local_shell
 from legato.desktops.x11input import X11Input
+from legato.tools import local_shell
 
 # legato's parser emits xdotool key names; pyautogui has its own
 KEYS = {"Return": "enter", "Escape": "esc", "Tab": "tab", "BackSpace": "backspace", "Delete": "delete",
@@ -51,151 +51,6 @@ KEYS = {"Return": "enter", "Escape": "esc", "Tab": "tab", "BackSpace": "backspac
 # On macOS: text typed key by key instead of pasted. A number, a letter or two, and a sum (digits with arithmetic signs;
 # not "--", which macOS turns into a dash): Calculator ignores a pasted sum that ends in "=".
 KEYED = re.compile(r"[0-9:./]{1,10}|[A-Za-z]{1,2}|(?=.*[0-9])(?!.*--)[0-9.,:/*+\-=%()^]{1,32}")
-
-
-class MacKeys:
-    """Key presses on macOS as events that carry their own modifier flags.
-
-    pyautogui holds a modifier down with one event and presses the key with another, trusting the system to
-    combine them. On macOS that state can go wrong for the rest of the session (after cmd+End, no later cmd
-    shortcut arrived: cmd+v typed nothing or a plain "v"). An event with explicit flags depends on no earlier
-    event, and a plain key press clears whatever was left over."""
-    MODS = {"command": "kCGEventFlagMaskCommand", "cmd": "kCGEventFlagMaskCommand", "shift": "kCGEventFlagMaskShift",
-            "alt": "kCGEventFlagMaskAlternate", "option": "kCGEventFlagMaskAlternate",
-            "ctrl": "kCGEventFlagMaskControl", "control": "kCGEventFlagMaskControl"}
-
-    CODES = {"kCGEventFlagMaskCommand": 55, "kCGEventFlagMaskShift": 56, "kCGEventFlagMaskAlternate": 58,
-             "kCGEventFlagMaskControl": 59}               # the left-hand modifier keys
-
-    def __init__(self, quartz: Any = None, mapping: dict | None = None):
-        if quartz is None:
-            import Quartz as quartz                       # pyautogui's own dependency on macOS
-            from pyautogui import _pyautogui_osx as osx
-            mapping = osx.keyboardMapping
-        self.q, self.map = quartz, mapping or {}
-
-    def hold(self, names: list[str], down: bool) -> None:
-        """Press (or release) modifier keys themselves, for a click made while they are down. A mouse event that
-        only carries the flag left the modifier on for later clicks; a key event for the modifier does not."""
-        flags = 0
-        for n in names:
-            flags |= getattr(self.q, self.MODS[n])
-        for n in names:
-            ev = self.q.CGEventCreateKeyboardEvent(None, self.CODES[self.MODS[n]], down)
-            self.q.CGEventSetFlags(ev, flags if down else 0)
-            self.q.CGEventPost(self.q.kCGHIDEventTap, ev)
-            time.sleep(0.05)
-
-    def chord(self, names: list[str]) -> bool:
-        """Press the keys in `names` with its modifiers held. False if a key has no code here (the caller falls
-        back to pyautogui)."""
-        flags, keys = 0, []
-        for n in names:
-            if n in self.MODS:
-                flags |= getattr(self.q, self.MODS[n])
-            else:
-                keys.append(n)
-        if not keys or any(self.map.get(k) is None for k in keys):
-            return False
-        used = [n for n in names if n in self.MODS]
-        for k in keys:
-            extra = self.q.kCGEventFlagMaskShift if len(k) == 1 and (k.isupper() or k in '~!@#$%^&*()_+{}|:"<>?') else 0
-            if extra and "shift" not in used:
-                used.append("shift")
-            for down in (True, False):
-                ev = self.q.CGEventCreateKeyboardEvent(None, self.map[k], down)
-                self.q.CGEventSetFlags(ev, flags | extra)
-                self.q.CGEventPost(self.q.kCGHIDEventTap, ev)
-                time.sleep(0.01)
-        if used:
-            # The key-up above still carries the flags, and the system keeps them for every later mouse event:
-            # after cmd+v (how text is typed) the next click was a cmd+click. Release the modifiers themselves.
-            self.hold(used, False)
-        return True
-
-
-class MacMouse:
-    """Double and triple clicks on macOS as events that carry their click count.
-
-    pyautogui's multi-click sends plain clicks and trusts the system to count them. In practice Finder then sees
-    separate single clicks (a folder is selected, never opened). An event with kCGMouseEventClickState set is a
-    double click whatever the timing."""
-
-    def __init__(self, quartz: Any = None):
-        if quartz is None:
-            import Quartz as quartz
-        self.q = quartz
-
-    def click(self, x: float, y: float, count: int) -> None:
-        q = self.q
-        for n in range(1, count + 1):
-            for kind in (q.kCGEventLeftMouseDown, q.kCGEventLeftMouseUp):
-                ev = q.CGEventCreateMouseEvent(None, kind, (x, y), q.kCGMouseButtonLeft)
-                q.CGEventSetIntegerValueField(ev, q.kCGMouseEventClickState, n)
-                q.CGEventPost(q.kCGHIDEventTap, ev)
-                time.sleep(0.03)
-
-
-def _type_x11_angles(gui: Any, text: str) -> None:
-    """Use the dedicated X11 angle-bracket key when the active layout produces < unshifted and > with Shift."""
-    from Xlib import X
-
-    # Use the same display and keycode as the input backend, even if the process's DISPLAY changed.
-    backend = getattr(gui, "platformModule", None)
-    conn = getattr(backend, "_display", None)
-    mapping = getattr(backend, "keyboardMapping", {})
-    code, shift = mapping.get("<"), mapping.get("shift")
-    if conn is None or not code or not shift:
-        gui.write(text, interval=0.005)
-        return
-    root = conn.screen().root
-    # The first two XKB groups occupy adjacent unshifted/shifted pairs in the core keymap.
-    group = (root.query_pointer().mask >> 13) & 3
-    row = conn.get_keyboard_mapping(code, 1)[0]
-    if group >= 2 or tuple(row[2 * group:2 * group + 2]) != (ord("<"), ord(">")):
-        gui.write(text, interval=0.005)
-        return
-    for chunk in re.findall(r"[<>]|[^<>]+", text):
-        if chunk not in ("<", ">"):
-            gui.write(chunk, interval=0.005)
-            continue
-        gui.failSafeCheck()
-        press_shift = chunk == ">" and not (root.query_pointer().mask & X.ShiftMask)
-        if press_shift:
-            conn.xtest_fake_input(X.KeyPress, shift)
-        try:
-            conn.xtest_fake_input(X.KeyPress, code)
-            conn.xtest_fake_input(X.KeyRelease, code)
-        finally:
-            if press_shift:
-                conn.xtest_fake_input(X.KeyRelease, shift)
-            conn.sync()
-
-
-def find_x11_display(env: dict | None = None, sockets: str = "/tmp/.X11-unix") -> dict[str, str]:
-    """The X11 variables to add when they are missing: an MCP client may start Legato with a trimmed environment
-    (Codex passes no DISPLAY or XAUTHORITY). DISPLAY: the only X server on this machine (its socket in
-    /tmp/.X11-unix), none when there are several. XAUTHORITY: a display manager's cookie file (GDM keeps it in
-    /run/user/UID/gdm), only when ~/.Xauthority is missing, else an empty one (os.devnull)."""
-    env = os.environ if env is None else env
-    add: dict[str, str] = {}
-    if not env.get("DISPLAY"):
-        try:
-            found = sorted(n[1:] for n in os.listdir(sockets) if n[:1] == "X" and n[1:].isdigit())
-        except OSError:
-            found = []
-        if len(found) == 1:
-            add["DISPLAY"] = f":{found[0]}"
-    if not env.get("XAUTHORITY") and not os.path.exists(os.path.join(env.get("HOME") or os.path.expanduser("~"),
-                                                                     ".Xauthority")):
-        uid = os.getuid() if hasattr(os, "getuid") else -1
-        for f in (f"/run/user/{uid}/gdm/Xauthority", f"/run/user/{uid}/Xauthority"):
-            if os.path.exists(f):
-                add["XAUTHORITY"] = f
-                break
-        else:          # no cookie anywhere: a display with no access control (Xvfb, a container); python-xlib
-            add["XAUTHORITY"] = os.devnull  # refuses to connect at all when ~/.Xauthority is missing
-    return add
 
 
 def _need(name: str):
@@ -219,264 +74,6 @@ def _need(name: str):
         raise
 
 
-def no_dock_icon() -> bool:
-    """Take this process out of the Dock. A Python that macOS treats as an app (Homebrew's and python.org's framework
-    builds) gets a Dock icon once it drives the mouse and keyboard, and the icon keeps animating, so the screen never
-    holds still and every wait runs to its cap (68% of actions on the macOS task VMs). The driver needs no icon, menu
-    or window. Returns whether it could (AppKit is there whenever pyautogui runs on a Mac)."""
-    try:
-        import AppKit
-        app = AppKit.NSApplication.sharedApplication()
-        return bool(app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyProhibited))
-    except Exception:  # noqa: BLE001 - no AppKit: nothing to hide
-        return False
-
-
-def front_windows(quartz: Any) -> tuple[int | None, list[dict]]:
-    """(pid, its on-screen windows) of the app in front: the owner of the topmost ordinary window (layer 0), with all
-    of that app's windows, its menus and sheets included. Read from the window list, which is current in any process;
-    NSWorkspace's frontmost app only updates in a process that runs an AppKit run loop."""
-    info = quartz.CGWindowListCopyWindowInfo(quartz.kCGWindowListOptionOnScreenOnly, quartz.kCGNullWindowID) or []
-    pid = next((w.get("kCGWindowOwnerPID") for w in info
-                if w.get("kCGWindowLayer") == 0 and w.get("kCGWindowAlpha", 1) > 0), None)
-    return pid, [w for w in info if pid is not None and w.get("kCGWindowOwnerPID") == pid]
-
-
-_console_users: dict[int, int] = {}
-_console_lock = threading.Lock()
-
-
-def hide_console() -> Callable[[], None]:
-    """Windows: minimise the console window this program runs in, and give back a function that restores it. The
-    agent sees and uses the whole screen, and a terminal left in front is the first thing it clicks and types into
-    (first-time users' runs typed commands, and once Ctrl+C, into the terminal that launched them). No console
-    window (a pipe, a terminal emulator's pseudo-console), or another OS: nothing to do."""
-    if sys.platform != "win32":
-        return lambda: None
-    try:
-        import ctypes
-        user32, hwnd = ctypes.windll.user32, ctypes.windll.kernel32.GetConsoleWindow()
-        with _console_lock:
-            if hwnd not in _console_users:
-                if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
-                    return lambda: None
-                user32.ShowWindow(hwnd, 6)                # SW_MINIMIZE
-            _console_users[hwnd] = _console_users.get(hwnd, 0) + 1
-        released = False
-
-        def restore() -> None:
-            nonlocal released
-            with _console_lock:
-                if released:
-                    return
-                released = True
-                _console_users[hwnd] -= 1
-                if not _console_users[hwnd]:
-                    del _console_users[hwnd]
-                    user32.ShowWindow(hwnd, 9)            # SW_RESTORE for the last screen using this console
-
-        return restore
-    except Exception:  # noqa: BLE001 - never a reason not to run the task
-        return lambda: None
-
-
-# WM_CLASS words of terminal emulators: the window in front is hidden only when it is one of these
-_TERMINALS = ("terminal", "xterm", "konsole", "kitty", "alacritty", "wezterm", "tilix", "terminator", "urxvt",
-              "rxvt", "foot", "ghostty", "warp", "tabby", "hyper", "guake", "yakuake", "st-256color", "terminology")
-
-
-def _ancestors(pid: int) -> list[int]:
-    out = []
-    while pid > 1 and len(out) < 64:
-        out.append(pid)
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                pid = int(f.read().rpartition(")")[2].split()[1])
-        except (OSError, ValueError, IndexError):
-            break
-    return out
-
-
-def hide_x11_terminal() -> Callable[[], None]:
-    """Linux (X11): minimise the terminal window this program runs in, as hide_console does on Windows, and give
-    back a function that shows it again. The window is the one whose _NET_WM_PID is this process or a parent
-    (GNOME Terminal, Konsole, xterm), else the terminal's WINDOWID, else the window in front when it is a terminal
-    emulator (a terminal multiplexer hides the parent). None found, or no X server: nothing to do."""
-    if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
-        return lambda: None
-    try:
-        from Xlib import X, display, protocol
-        d = display.Display()
-        root = d.screen().root
-        atom = d.intern_atom
-        pids = set(_ancestors(os.getpid()))
-
-        def prop(w, name):
-            p = w.get_full_property(atom(name), X.AnyPropertyType)
-            return p.value if p is not None else []
-
-        win = None
-        for wid in prop(root, "_NET_CLIENT_LIST"):
-            w = d.create_resource_object("window", wid)
-            pid = prop(w, "_NET_WM_PID")
-            if len(pid) and int(pid[0]) in pids:
-                win = w
-                break
-        if win is None and os.environ.get("WINDOWID", "").isdigit():
-            win = d.create_resource_object("window", int(os.environ["WINDOWID"]))
-        if win is None:
-            active = prop(root, "_NET_ACTIVE_WINDOW")
-            if len(active) and active[0]:
-                w = d.create_resource_object("window", int(active[0]))
-                cls = " ".join(w.get_wm_class() or ()).lower()
-                if any(t in cls for t in _TERMINALS):
-                    win = w
-        if win is None:
-            return lambda: None
-        mask = X.SubstructureRedirectMask | X.SubstructureNotifyMask
-        root.send_event(protocol.event.ClientMessage(window=win, client_type=atom("WM_CHANGE_STATE"),
-                                                     data=(32, [3, 0, 0, 0, 0])), event_mask=mask)   # IconicState
-        d.sync()
-        released = False
-
-        def restore() -> None:
-            nonlocal released
-            if released:
-                return
-            released = True
-            try:
-                root.send_event(protocol.event.ClientMessage(window=win, client_type=atom("_NET_ACTIVE_WINDOW"),
-                                                             data=(32, [2, X.CurrentTime, 0, 0, 0])), event_mask=mask)
-                win.map()
-                d.sync()
-                d.close()
-            except Exception:  # noqa: BLE001 - the terminal may be gone
-                pass
-        def in_front() -> bool:
-            """Is the hidden terminal back in front (the model clicked it in the taskbar)?"""
-            try:
-                return bool(not released and int((prop(root, "_NET_ACTIVE_WINDOW") or [0])[0]) == win.id)
-            except Exception:  # noqa: BLE001
-                return False
-        restore.in_front = in_front                 # type: ignore[attr-defined]
-        return restore
-    except Exception:  # noqa: BLE001 - never a reason not to run the task
-        return lambda: None
-
-
-def _sh(cmd: str) -> str:
-    try:
-        return subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, timeout=10).stdout
-    except subprocess.TimeoutExpired:
-        return ""
-
-
-MAC_WINDOWS = """set out to ""
-tell application "System Events"
-  repeat with p in (every application process whose background only is false)
-    set n to name of p
-    set ws to {}
-    try
-      set ws to name of every window of p
-    end try
-    if ws is {} then set ws to {""}
-    repeat with w in ws
-      try
-        set out to out & n & tab & (w as text) & linefeed
-      on error
-        set out to out & n & tab & linefeed
-      end try
-    end repeat
-  end repeat
-end tell
-return out"""
-MAC_RAISE = """on run argv
-  tell application "System Events" to tell process (item 1 of argv)
-    perform action "AXRaise" of (first window whose name is (item 2 of argv))
-  end tell
-end run"""
-
-
-def mac_windows(timeout_s: float = 5.0) -> list[tuple[str, str]]:
-    """(app, window title) for each window of the apps in the Dock, and (app, "") for an app with none. Without
-    System Events (no Automation permission), the apps alone."""
-    try:
-        r = subprocess.run(["osascript", "-e", MAC_WINDOWS], capture_output=True, text=True, timeout=timeout_s)
-        if r.returncode == 0 and r.stdout.strip():
-            return [(a, w.strip()) for a, _, w in (ln.partition("\t") for ln in r.stdout.splitlines()) if a]
-    except (OSError, subprocess.SubprocessError):
-        pass
-    try:
-        from AppKit import NSWorkspace
-        return [(str(a.localizedName()), "") for a in NSWorkspace.sharedWorkspace().runningApplications()
-                if a.activationPolicy() == 0 and a.localizedName()]
-    except Exception:  # noqa: BLE001 - no AppKit: nothing to list
-        return []
-
-
-def pick_window(title: str, entries: list[tuple[str, str]]) -> tuple[str, str] | None:
-    """The (app, window) `title` names: an app's name, then a window's title, exactly (any case), then as a part."""
-    t = title.strip().lower()
-    t = t[:-4] if t.endswith(".app") else t
-    if not t:
-        return None
-    for test, by_window in ((lambda a, w: a.lower() == t, False), (lambda a, w: w.lower() == t, True),
-                            (lambda a, w: t in a.lower(), False), (lambda a, w: t in w.lower(), True)):
-        for a, w in entries:
-            if (w or not by_window) and test(a, w):
-                return (a, w if by_window else "")
-    return None
-
-
-def mac_front() -> str | None:
-    """The name of the app in front (macOS)."""
-    try:
-        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=5).stdout.strip()
-        out = subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True,
-                             timeout=5).stdout
-        return out.split("=", 1)[1].strip().strip('"') or None
-    except (OSError, subprocess.SubprocessError, IndexError):
-        return None
-
-
-def mac_activate(app: str, wait_s: float = 2.0) -> bool:
-    """Bring the running app named `app` to the front (AppleScript activate, else `open -a`); whether it is."""
-    for cmd in (["osascript", "-e", f'tell application "{app.replace(chr(34), "")}" to activate'], ["open", "-a", app]):
-        try:
-            subprocess.run(cmd, capture_output=True, timeout=5)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        t = time.monotonic()
-        while time.monotonic() - t < wait_s:
-            if (mac_front() or "").lower() == app.lower():
-                return True
-            time.sleep(0.1)
-    return False
-
-
-def mac_focus(title: str, activate: Callable[[str], bool] | None = None,
-              windows: Callable[[], list[tuple[str, str]]] | None = None) -> str:
-    """focus_window on a Mac: bring the app (or the app of the window) that `title` names to the front, then raise
-    that window through System Events (at most 5 s)."""
-    entries = (windows or mac_windows)()
-    hit = pick_window(title, entries)
-    if hit is None:
-        listed = ", ".join(f"{a}: {w}" if w else a for a, w in entries[:40]) or "(none could be listed)"
-        return f"not found: {title}; open windows: {listed}"
-    app, win = hit
-    if not (activate or mac_activate)(app):
-        return f"could not bring {app} to the front"
-    if win:
-        try:
-            raised = subprocess.run(["osascript", "-e", MAC_RAISE, app, win], capture_output=True,
-                                    timeout=5).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            raised = False
-        if not raised:          # the app is in front, but maybe with another of its windows on top
-            return f"could not raise the window {win} of {app}"
-    return f"focused {app}" + (f": {win}" if win else "")
-
-
 class LocalEnv(Env):
     """This computer's primary screen. `mac_cmd` sends Ctrl shortcuts as Cmd on macOS, since models learn Linux and
     Windows shortcuts (ctrl+c, ctrl+s). `confirm(description) -> bool` is asked before a risky action
@@ -495,13 +92,14 @@ class LocalEnv(Env):
         if wait_scope not in ("screen", "app"):
             raise ValueError('wait_scope must be "screen" or "app"')
         self.wait_scope = wait_scope
-        if sys.platform == "darwin" and gui is None:
-            no_dock_icon()
-        self._windows_gui = sys.platform == "win32" and gui is None
+        self.system = this_os()                # what differs by OS: legato/desktops/oses/
+        if gui is None:
+            self.system.prepare()
+        self._windows_gui = self.system is windows and gui is None
         self._x11_gui = sys.platform.startswith("linux") and gui is None
         self.gui = gui or _need("pyautogui")
         self.gui.PAUSE = 0.02                     # pyautogui sleeps 0.1 s after every call by default
-        self.mac = sys.platform == "darwin"
+        self.mac = self.system is mac
         self._check_mac_input = self.mac and gui is None
         self.mac_cmd = mac_cmd
         # how text is typed on macOS: pasted (the default), or key by key with paste=None
@@ -549,14 +147,11 @@ class LocalEnv(Env):
                 opening.callback(grabber.close)
             self.sct = grabber
             monitors = grabber.monitors[1:]               # entry zero spans the virtual desktop
-            self.mon = monitors[0]
-            if sys.platform == "win32":
-                # MSS 9 has no primary flag. Windows' primary display starts at (0, 0).
-                self.mon = next((m for m in monitors if (m.get("left"), m.get("top")) == (0, 0)), self.mon)
+            self.mon = self.system.primary(monitors)
             self.size = tuple(self.gui.size())            # the coordinates pyautogui clicks in
             self.show_terminal: Callable[[], None] = lambda: None
-            if hide_terminal and (self._windows_gui or (sys.platform.startswith("linux") and gui is None)):
-                self.show_terminal = hide_console() if self._windows_gui else hide_x11_terminal()
+            if hide_terminal and gui is None and self.system.hide_terminal is not None:
+                self.show_terminal = self.system.hide_terminal()
                 atexit.register(self.show_terminal)
                 opening.callback(atexit.unregister, self.show_terminal)
                 opening.callback(self.show_terminal)
@@ -718,11 +313,9 @@ class LocalEnv(Env):
         """macOS: activate and AXRaise; Windows: user32; Linux: xdotool on this X display."""
         if getattr(self, "mac", False):
             return mac_focus(title, self._activate)
-        if sys.platform == "win32":
-            return focus.win32(title)
-        if sys.platform.startswith("linux") and os.environ.get("DISPLAY"):
-            return focus.x11(_sh, title)
-        return super().focus_window(title)
+        system = getattr(self, "system", None) or this_os()
+        said = system.focus(title) if system.focus is not None else None
+        return said if said is not None else super().focus_window(title)
 
     def _front(self) -> str | None:
         """The bundle id of the app in front (macOS), to bring it back after the person answers in the terminal."""
@@ -739,23 +332,7 @@ class LocalEnv(Env):
     def foreground(self) -> str | None:
         """The app in front (macOS) or the focused window's title (Windows, Linux X11 with xdotool); None otherwise."""
         try:
-            if self.mac:
-                asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=2).stdout.strip()
-                out = subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True,
-                                     timeout=2).stdout
-                return out.split("=", 1)[1].strip().strip('"') or None
-            if sys.platform == "win32":
-                import ctypes
-                user32 = ctypes.windll.user32                    # type: ignore[attr-defined]
-                hwnd = user32.GetForegroundWindow()
-                buf = ctypes.create_unicode_buffer(512)
-                user32.GetWindowTextW(hwnd, buf, 512)
-                return buf.value or None
-            if os.environ.get("DISPLAY") and shutil.which("xdotool"):
-                for how in ("getactivewindow", "getwindowfocus"):
-                    r = subprocess.run(["xdotool", how, "getwindowname"], capture_output=True, text=True, timeout=2)
-                    if r.returncode == 0 and r.stdout.strip():
-                        return r.stdout.strip()
+            return (mac if self.mac else this_os()).foreground()
         except (OSError, subprocess.SubprocessError, IndexError, AttributeError, ValueError):
             pass
         return None
@@ -809,7 +386,7 @@ class LocalEnv(Env):
         if not self._typed or not refused.startswith(("press Return after typing", "type and run")):
             return
         try:
-            self._chord(["esc"] if sys.platform == "win32" else ["ctrl", "u"])
+            self._chord((getattr(self, "system", None) or this_os()).CLEAR_LINE)
             self._typed = ""
         except Exception:  # noqa: BLE001 - the refusal matters more than the tidying
             pass

@@ -4,6 +4,7 @@ import sys
 from legato.actions import Action
 from legato.desktops.env import png_size
 from legato.desktops.local import LocalEnv
+from legato.desktops.oses import mac as oses_mac, windows as oses_windows
 
 
 class Grab:
@@ -137,7 +138,7 @@ def test_text_is_pasted_in_one_piece_on_mac():
 
 
 def test_mac_keys_carry_their_own_modifier_flags():
-    from legato.desktops.local import MacKeys
+    from legato.desktops.oses.mac import MacKeys
 
     class Q:
         kCGEventFlagMaskCommand, kCGEventFlagMaskShift, kCGEventFlagMaskAlternate, kCGEventFlagMaskControl = 1, 2, 4, 8
@@ -173,7 +174,7 @@ def test_mac_keys_carry_their_own_modifier_flags():
 
 
 def test_mac_double_click_carries_its_click_count():
-    from legato.desktops.local import MacMouse
+    from legato.desktops.oses.mac import MacMouse
 
     class Q:
         kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGMouseButtonLeft, kCGMouseEventClickState = 1, 2, 0, 1
@@ -256,7 +257,7 @@ def test_click_with_a_held_key():
         def CGEventPost(self, tap, ev):
             self.posted.append((ev["code"], ev["down"], ev["flags"]))
 
-    from legato.desktops.local import MacKeys
+    from legato.desktops.oses.mac import MacKeys
     q = Q()
     e = env(mac=True)
     e.mackeys = MacKeys(q, {})
@@ -288,11 +289,11 @@ def test_the_driver_takes_itself_out_of_the_dock_on_a_mac(monkeypatch):
     fake = types.SimpleNamespace(NSApplication=types.SimpleNamespace(sharedApplication=lambda: app),
                                  NSApplicationActivationPolicyProhibited=2)
     monkeypatch.setitem(sys.modules, "AppKit", fake)
-    assert L.no_dock_icon() is True and calls == [2]
+    assert oses_mac.no_dock_icon() is True and calls == [2]
     monkeypatch.setitem(sys.modules, "AppKit", None)          # no AppKit: nothing to do, no error
-    assert L.no_dock_icon() is False
+    assert oses_mac.no_dock_icon() is False
     hidden = []
-    monkeypatch.setattr(L, "no_dock_icon", lambda: hidden.append(1))
+    monkeypatch.setattr(oses_mac, "no_dock_icon", lambda: hidden.append(1))
     monkeypatch.setattr(L.sys, "platform", "darwin")
     env(mac=True)                                             # a fake gui (tests, the app's own input): left alone
     assert hidden == []
@@ -394,12 +395,12 @@ def test_a_chord_written_with_spaces_is_a_chord():
 
 def test_the_console_is_only_minimised_on_windows_with_the_real_screen(monkeypatch):
     L, hidden = sys.modules["legato.desktops.local"], []
-    monkeypatch.setattr(L, "hide_console", lambda: hidden.append(1) or (lambda: None))
+    monkeypatch.setattr(oses_windows, "hide_console", lambda: hidden.append(1) or (lambda: None))
     e = LocalEnv(fixed_wait_s=0, gui=Gui(), grabber=Screen())
     e.show_terminal()                                  # always there to call
-    assert hidden == [] and L.hide_console.__doc__ is None
+    assert hidden == [] and oses_windows.hide_console.__doc__ is None
     monkeypatch.undo()
-    assert L.hide_console()() is None or sys.platform == "win32"      # elsewhere: nothing to do
+    assert oses_windows.hide_console()() is None or sys.platform == "win32"      # elsewhere: nothing to do
 
 
 def test_windows_captures_the_display_that_receives_pointer_coordinates(monkeypatch):
@@ -474,7 +475,7 @@ def test_linux_screen_without_x11_display_fails_before_input(monkeypatch):
 
 def test_a_trimmed_environment_still_finds_the_only_x_display(tmp_path):
     # Codex starts MCP servers without DISPLAY: the one X server's socket names it
-    from legato.desktops.local import find_x11_display
+    from legato.desktops.oses.x11 import find_x11_display
     sockets = tmp_path / "x11"
     sockets.mkdir()
     (sockets / "X0").touch()
@@ -490,7 +491,7 @@ def test_a_trimmed_environment_still_finds_the_only_x_display(tmp_path):
 
 def test_no_xauthority_anywhere_means_an_empty_one(tmp_path, monkeypatch):
     # python-xlib will not connect when ~/.Xauthority is missing, even to a display with no access control
-    from legato.desktops.local import find_x11_display
+    from legato.desktops.oses.x11 import find_x11_display
     monkeypatch.setattr("os.path.exists", lambda p: False)
     got = find_x11_display({"HOME": str(tmp_path), "DISPLAY": ":0"}, str(tmp_path))
     assert got == {"XAUTHORITY": __import__("os").devnull}
@@ -498,7 +499,7 @@ def test_no_xauthority_anywhere_means_an_empty_one(tmp_path, monkeypatch):
 
 def test_the_terminal_is_found_among_this_programs_parents(monkeypatch):
     import os
-    from legato.desktops.local import _ancestors, hide_x11_terminal
+    from legato.desktops.oses.x11 import _ancestors, hide_x11_terminal
     if sys.platform.startswith("linux"):
         chain = _ancestors(os.getpid())
         assert chain[0] == os.getpid() and os.getppid() in chain
@@ -529,16 +530,16 @@ def test_mac_focus_window_activates_the_app_then_raises_the_titled_window(monkey
     import importlib
     lo = importlib.import_module("legato.desktops.local")
     wins = [("Finder", ""), ("TextEdit", "Untitled"), ("TextEdit", "Report.rtf"), ("Numbers", "Deal model")]
-    assert lo.pick_window("textedit", wins) == ("TextEdit", "")
-    assert lo.pick_window("Report.rtf", wins) == ("TextEdit", "Report.rtf")
-    assert lo.pick_window("deal", wins) == ("Numbers", "Deal model")
-    assert lo.pick_window("Finder.app", wins) == ("Finder", "") and lo.pick_window("Keynote", wins) is None
+    assert oses_mac.pick_window("textedit", wins) == ("TextEdit", "")
+    assert oses_mac.pick_window("Report.rtf", wins) == ("TextEdit", "Report.rtf")
+    assert oses_mac.pick_window("deal", wins) == ("Numbers", "Deal model")
+    assert oses_mac.pick_window("Finder.app", wins) == ("Finder", "") and oses_mac.pick_window("Keynote", wins) is None
     ran, up = [], []
     code = [0]
-    monkeypatch.setattr(lo.subprocess, "run",
+    monkeypatch.setattr(oses_mac.subprocess, "run",
                         lambda cmd, **kw: ran.append(cmd) or lo.subprocess.CompletedProcess(cmd, code[0]))
     e = env(mac=True)
-    monkeypatch.setattr(lo, "mac_windows", lambda timeout_s=5.0: wins)
+    monkeypatch.setattr(oses_mac, "mac_windows", lambda timeout_s=5.0: wins)
     monkeypatch.setattr(e, "_activate", lambda app: up.append(app) or True)
     assert e.focus_window("Report.rtf") == "focused TextEdit: Report.rtf"
     assert up == ["TextEdit"] and ran[-1][-2:] == ["TextEdit", "Report.rtf"]
