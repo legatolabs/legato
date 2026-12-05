@@ -147,8 +147,8 @@ agent.run("Sign up with the name Ada Lovelace", env)
   background clicks on a web page's elements. Use them with `--screen`.
 - Your stop signals (a corner, Escape) don't apply, since the mouse and keyboard are yours: stop it from the program
   that runs it. Risky keys and typed commands still wait for your yes.
-- **Tested** with `tests/test_background.py` (any OS) and, on a Mac, `LEGATO_TEST_BACKGROUND=1 pytest
-  tests/test_background_live.py`: TextEdit and Safari in the back while Terminal stays in front, checking
+- **Tested** with `tests/desktops/test_background.py` (any OS) and, on a Mac, `LEGATO_TEST_BACKGROUND=1 pytest
+  tests/desktops/test_background_live.py`: TextEdit and Safari in the back while Terminal stays in front, checking
   after each test that the front app, the pointer and the clipboard are unchanged.
 
 ## A desktop container on this machine
