@@ -729,6 +729,78 @@ def test_a_stalled_window_capture_falls_back_to_screencapture(monkeypatch):
         app.capture([7], (10, 20, 300, 200))
 
 
+def _png(color, size=(40, 30)):
+    import io
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", size, (0, 0, 0))
+    if color:
+        ImageDraw.Draw(im).rectangle((5, 5, 12, 9), fill=color)          # a little text on a dark page
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _black_api_app(monkeypatch, tmp_path, api_png, fallback_png):
+    import legato.background as bg
+    calls = {"api": 0, "fallback": 0}
+
+    class Q:
+        kCGWindowImageBoundsIgnoreFraming = kCGWindowImageNominalResolution = 0
+
+        @staticmethod
+        def CGRectMake(*r):
+            return r
+
+        @staticmethod
+        def CGWindowListCreateImageFromArray(rect, ids, opts):
+            calls["api"] += 1
+            return "cgimage"
+
+    app = bg.MacApp.__new__(bg.MacApp)
+    app.Q = Q
+    app.windows = lambda: []
+    monkeypatch.setattr(bg, "_stall_file", lambda: tmp_path / "capture-stalled")
+    monkeypatch.setattr(bg, "_cg_png", lambda img: api_png)
+    monkeypatch.setattr(bg, "_screencapture", lambda wid, rect, hosts, scale: calls.__setitem__(
+        "fallback", calls["fallback"] + 1) or fallback_png)
+    return bg, app, calls
+
+
+def test_an_all_black_window_capture_while_the_screen_is_recorded_switches_to_screencapture(monkeypatch, tmp_path):
+    """On macOS 26, once anything records the screen, the window capture API returned an all-black image instead of
+    failing, and the agent worked blind. One `screencapture` shows the window: the API is then left alone, as after
+    a stall, and the next Legato process is told."""
+    seen = _png((200, 200, 200))
+    bg, app, calls = _black_api_app(monkeypatch, tmp_path, _png(None), seen)
+    assert app.capture([7], (10, 20, 40, 30)) == seen
+    assert app.capture([7], (10, 20, 40, 30)) == seen
+    assert calls == {"api": 1, "fallback": 2}
+    assert bg._stall_left(300) > 290
+
+
+def test_a_window_that_really_is_black_keeps_the_window_capture(monkeypatch, tmp_path):
+    """A dark video or a game's black screen is black in `screencapture` too: the API's image stands, and the API is
+    tried again next time (switching would only make every capture slower)."""
+    black = _png(None)
+    bg, app, calls = _black_api_app(monkeypatch, tmp_path, black, _png(None))
+    assert app.capture([7], (10, 20, 40, 30)) == black
+    assert app.capture([7], (10, 20, 40, 30)) == black
+    assert calls == {"api": 2, "fallback": 2}
+    assert bg._stall_left(300) == 0.0
+    monkeypatch.setattr(bg, "_screencapture", lambda *a: None)       # screencapture failing changes nothing
+    assert app.capture([7], (10, 20, 40, 30)) == black
+
+
+def test_a_dark_window_with_anything_on_it_is_not_black(monkeypatch, tmp_path):
+    """Only an image with nothing brighter than BLACK_MAX counts: a dark page with a little text is taken as it is,
+    without asking `screencapture`."""
+    page = _png((60, 60, 60))
+    bg, app, calls = _black_api_app(monkeypatch, tmp_path, page, b"unused")
+    assert app.capture([7], (10, 20, 40, 30)) == page
+    assert calls == {"api": 1, "fallback": 0}
+    assert not bg._black(b"not a png")
+
+
 def test_menus_go_in_front_of_the_window_in_the_capture(monkeypatch):
     """The window capture API draws the first window of its list on top: with the window first, an open menu or
     popover was hidden behind it (seen with a Chess pop-up). The fallback still takes the window itself, and is told
@@ -1568,3 +1640,11 @@ def test_read_control_centers_use_the_owned_window_and_omit_disabled_or_off_wind
     lines = e.read(include_points=True).splitlines()
     assert '- button "Apply" [center x=33, y=34]' in lines
     assert all("center" not in line for line in lines if '"Outside"' in line or '"Disabled"' in line)
+
+
+def test_focus_window_is_its_own_window_or_a_refusal():
+    e, _ = env()
+    assert e.focus_window("TextEdit") == "focused TextEdit"
+    assert e.focus_window("textedit.app") == "focused TextEdit"
+    said = e.focus_window("Finder")
+    assert said.startswith("not available in background mode") and "TextEdit" in said and "Finder" in said

@@ -134,10 +134,11 @@ does.
   pass `tools=`).
 - **Two models:** a strong model plans each action and a small one finds it on the screen. It is how our Windows
   runs work (GPT-6.1 Terra with UI-TARS-1.5-7B). The quickest way in is the preset: `legato.run(task,
-  preset="planner")` or `legato run --preset planner` (both models on OpenRouter, notes, and a shell beside the screen
-  that asks before a command that can't be undone). By hand:
+  preset="planner")` or `legato run --preset planner`. Your model plans (the one you name with `model=` or
+  `--model`, else the saved one, else GPT-6.1 Terra), UI-TARS-1.5-7B on OpenRouter points, the planner keeps notes,
+  and a shell sits beside the screen that asks before a command that can't be undone. By hand:
   `legato.Harness("bytedance/ui-tars-1.5-7b", url, key, coords="pixels", native_tools=False,
-  planner=legato.Planner("openai/gpt-6.1-terra", url, key, style="point"))`,
+  planner=legato.Planner("openai/gpt-6.1-terra", url, key))`,
   where `url` and `key` are the provider's, such as `"https://openrouter.ai/api/v1"` and
   `os.environ["OPENROUTER_API_KEY"]`.
   `steps`, `usage`, `timings` and `report()` count both models' calls; `result.planner` is the planner's share
@@ -204,6 +205,27 @@ the other built-in desktops raise `legato.DesktopStartError` when they can't sta
 `legato init` writes `agent.py`, a working agent with your saved model and desktop, to run as it is or copy into your
 own code: `python agent.py "Open example.com and tell me the page's heading"`. It prints each turn, the answer and
 the report.
+
+### Use the hosted session API
+
+If you already have a desktop environment and a Legato Cloud key in `LEGATO_API_KEY`, use the hosted SDK to
+request decisions from Cloud and apply them on that desktop.
+
+```python
+from legato import hosted
+
+result = hosted.run("Save the invoice as a draft and tell me its reference", env=env)
+print(result.answer)
+```
+
+`result.answer` contains the text the model sent with its final `done` or `fail` action. It is empty when the
+model supplied no terminal text. Check `result.done` to see whether the model reported success.
+
+At the official Cloud endpoint, `hosted.run` and `hosted.Agent` send the first screenshot when opening the session.
+This saves one client request on a supporting gateway. Set `first_step_on_open=False` to use separate requests.
+Custom endpoints use separate requests by default. Set `first_step_on_open=True` to try the shortcut on a private
+gateway. An older gateway ignores the optional field, so the SDK sends the image again and applies the returned
+action once.
 
 ## Benchmarks
 

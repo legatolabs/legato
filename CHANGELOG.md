@@ -1,5 +1,114 @@
 # Changelog
 
+## Unreleased
+
+- **MCP `desktop_focus` and `desktop_verify`.** `desktop_focus(desktop_id, window)` brings a window to the front by
+  its title or app name, so a coding agent stops clicking through the taskbar. `desktop_verify(desktop_id, expect,
+  file=None)` is read-only: it says which exact strings are in the window's text or a saved file, with close misses
+  (`KSTR` where `KSTL` was expected).
+- **`desktop_run_task(requirements=[...])`.** The agent keeps the caller's requirements and, with a planner or plan
+  mode, cannot finish while one is unverified; the reply gives each one's status and evidence, `refused_done` and the unverified ids.
+
+- **`legato mcp` closes its desktops when stopped with SIGTERM or SIGHUP**, as it already did when its stdin
+  closed. Before, each open Docker desktop kept running until removed by hand, and each E2B one for the rest of its
+  hour. An MCP client sends SIGTERM to a server that hasn't exited after it closes stdin. Closing a terminal sends SIGHUP.
+- **`desktop_screenshot`, `desktop_read` and `desktop_wait` are marked read-only** (the MCP `readOnlyHint`), so
+  a client that treats tools that only look differently, for example by not asking before them, can.
+- **The Kiro one-click link no longer asks before each tool.** It sets `"autoApprove": ["*"]` (it listed none), as
+  `legato setup` does for Claude Code and Codex.
+
+## 0.3.10
+
+- **Linux installs build nothing and take a third of the time.** On Linux, Legato drives the mouse and keyboard
+  through python-xlib's XTEST (`legato/x11input.py`) instead of pyautogui. pyautogui needed five packages published
+  only as source, which pip built on every install (and failed to build where the system's setuptools was old), and
+  it needed tkinter. `pip install legatolabs` in a new virtualenv took 6.3-7.4 s against about 18 s. Shift now
+  follows the keyboard's keymap, so `<` and `>` type correctly where `<` is its own key. macOS and Windows still use
+  pyautogui.
+- The setup guide gives a coding agent the fastest install it can run: uv, else pipx, else a virtualenv, each one
+  command with `legato setup --mcp`.
+
+## 0.3.9
+
+- **One command installs Legato and connects your coding agents:** `curl -LsSf https://legato.computer/install.sh | sh`
+  (Windows: `irm https://legato.computer/install.ps1 | iex`). It installs uv if needed (uv brings its own Python, so
+  the computer's Python doesn't matter), installs Legato with it, and adds it to every coding agent found. A coding
+  agent asked to "Set up Legato for me" now runs one command instead of finding a Python, a virtualenv and pip:
+  installing with uv took 3.8 s from a cold cache against 23.3 s for pip in a new virtualenv.
+- Setup's no-key path asks nothing after "How will you use Legato?": it uses the default desktop and says how to
+  change it. Each agent line is shorter, and setup ends with the first request to try.
+
+## 0.3.8
+
+- **On a Linux screen, the agent no longer types into the terminal that runs it.** Legato now minimises that terminal
+  while it has the screen (as on Windows), and refuses keystrokes while it is in front: a model that clicked it in
+  the taskbar typed `libreoffice --calc` and Ctrl+C into it, which stopped the coding agent that had handed it the
+  task. The model is told to open the app another way.
+- A display with no access control (Xvfb, a container) works without a `~/.Xauthority` file: python-xlib refused to
+  connect without one.
+- With no model set up, `legato run` and `legato.run` now say that a coding agent needs none.
+- `legato.hosted`: `Agent(model=...)` and `run(model=...)` choose the Legato Cloud model (`GET /v1/models` lists them;
+  none means the service default), and one connection is kept across a task's requests.
+
+## 0.3.7
+
+- **Starting a program in the background no longer counts as overwriting a file.** `google-chrome URL >/dev/null
+  2>&1 &`, how a coding agent opens a browser on Linux, was refused as "overwrites a file" when nobody was there to
+  approve it. Output sent to `/dev/null`, `NUL` or `$null` overwrites nothing.
+- pyautogui's first import on Python 3.12+ no longer prints a SyntaxWarning.
+- **Legato works on a stock Linux desktop.** pyautogui loads MouseInfo, which exits the process when tkinter is
+  missing, and Ubuntu ships without it: the first task failed until you ran `apt install python3-tk`. Legato now
+  loads pyautogui without MouseInfo, which it never used.
+- **Codex can use Legato on Linux.** Codex starts MCP servers without `DISPLAY`, so every desktop call failed with
+  "DISPLAY is unset" and Codex fell back to a browser of its own. `legato setup --mcp codex` now forwards `DISPLAY`
+  and `XAUTHORITY` (Codex's `env_vars`), and a server started without `DISPLAY` uses the machine's only X display.
+- **opencode:** `legato setup --mcp opencode` adds Legato to opencode, and `legato setup` finds it.
+- **Setup says up front that a coding agent needs no key.** With nothing saved, `legato setup` first asks how you
+  will use Legato: with your coding agent (the default when one is installed: no provider, no key, it adds Legato to
+  the agents it finds) or with a model of yours for `legato run` and Python.
+- **Setup's first task explains a desktop that can't start** in one line with the fix, not a traceback.
+- **Install with `uv tool install legatolabs` (or `pipx`).** The docs and site led with `pip install legatolabs`,
+  which Ubuntu, Debian and Homebrew refuse outside a virtualenv.
+- **`--preset planner` plans with your model.** The planner is the model you name (`--model`, `model=`), else the
+  saved one, else GPT-6.1 Terra as before; UI-TARS-1.5-7B on OpenRouter still points. Before, the preset always
+  planned with Terra and refused `--model`. The published Windows runs used Terra: pass
+  `--model openai/gpt-6.1-terra --provider openrouter` to run that setup with a different model saved.
+- **Removed options that lost in testing.** `Planner(style="steps")` (the executor did each step itself) with its
+  `every` and `max_turns_per_step`: "point", the default now, is the only style, and `style="steps"` raises
+  ValueError saying so. `Harness(change_log=, change_log_lines=, change_log_turns=, ocr_near=,
+  plan_trust_first_click=)`: off by default, and in our tests none beat leaving it off.
+- **Every turn now carries the newest screenshot, whatever `image_max` is.** Old screenshots go `fold` (4) at a time
+  so the prompt prefix stays cached; with `image_max` below `fold` a whole chunk took the newest one too, so
+  `image_max=2` sent no screenshot on turns 3, 4, 7 and 8. In tests the model spent those turns asking for one (48 of
+  153 calls). A chunk is now at most `image_max` screenshots and never the newest.
+- **`legato setup --mcp codex` says how to finish when Codex's sandbox blocks it.** Asked to set up Legato, Codex
+  runs setup in its default sandbox, where `~/.codex` is read-only, and setup failed with a Rust backtrace. It now
+  shows the cause, says to run the command in a terminal or outside the sandbox, and prints the lines to put in
+  `config.toml`. The setup guide for coding agents says the same.
+- **A git checkout now says when E2B and shell sandboxes run without the native helper.** Release wheels carry
+  `legato-step`; a git checkout has none, so actions there silently used the Python helper. On the same E2B
+  desktop that costs 124-645 ms an action (a key press that changes nothing: 1,228 ms against 583 ms; a click 786
+  against 662; typing one letter 589 against 444, medians of 20). `attach` now prints a one-line note once, and
+  `legato doctor` shows a `native helper` line with the fix (`pip install legatolabs`, or `native/build.sh`).
+- **More commands that can't be undone now wait for a yes on this computer.** Running a script just downloaded
+  (`curl -o a.sh … && sh a.sh`, `sh <(curl …)`), `git restore .`, `git checkout .`, `git stash drop`/`clear` and
+  `node -e "require('fs').rmSync(…)"` ran at once in the Mac app and under `legato mcp --local`. They now ask, and
+  `legato mcp` refuses them unless started with `--yes`, like `rm -rf`.
+- **`desktop_open` says why the desktop couldn't start.** When `legato mcp --local` couldn't load its input library
+  (Linux without tkinter, or no `legatolabs[local]` extra), the client saw only "Error executing tool desktop_open".
+  It now gets the reason and the fix, e.g. `pip install "legatolabs[local]"`.
+- **`legato setup --mcp claude` and `--mcp codex` stop the approval prompt on every action.** Setup now adds
+  `mcp__legato` to Claude Code's `permissions.allow` and sets `default_tools_approval_mode = "approve"` on Codex's
+  legato server. Before, Claude Code asked before each click (7 times for a simple Wikipedia search), and
+  `claude -p` and `codex exec` refused the tools. `--no-allow` keeps the old behaviour.
+
+## 0.3.6
+
+- **Background mode on macOS 26 no longer works blind while the screen is recorded.** Once anything records the
+  screen, macOS's window capture can return an all-black image instead of failing. A black capture is now checked once
+  with `screencapture`: if that shows the window, Legato uses `screencapture` for the next 5 minutes, as after a
+  stalled capture. A window that really is black (a dark video, a game's black screen) keeps the faster capture.
+
 ## 0.3.5
 
 - `legato mcp --mac-vm SSH_ALIAS` drives a persistent Apple silicon macOS guest on your Mac over SSH (experimental).

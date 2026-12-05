@@ -9,17 +9,22 @@ App to engine:
     {"type": "run", "id", "task", "context", "model", "base_url", "api_key", "max_steps", "max_cost_usd", "image_max",
      "wait_scope", "shell", "runs_dir"}
     {"type": "stop"}
+    {"type": "amend", "id", "text"}                    the person adds to the running task (merged as a new instruction)
     {"type": "test", "model", "base_url", "api_key"}
     {"type": "reply", "id", ...}                      the answer to a request
 
 Engine to app:
     {"type": "ready", "version", "pid", "screen": [w, h]}
-    {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "finished" | "test_result", ...}
+    {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "requirements" | "finished" | "test_result", ...}
     {"type": "request", "id", "method": "capture" | "will_act" | "confirm" | "auth_handoff", ...}   the engine waits for the reply
     {"type": "notify", "method": "acted"}             the action's input events have all been posted
 
 `max_cost_usd` (0 or missing: no cap) ends the run with status "cost_cap" once the model calls' reported cost reaches
 it. Only providers that report a cost (OpenRouter) count toward it.
+
+A "requirements" event ({"id", "items": [Requirement as a dict, ...]}) comes whenever the run's requirements list
+changes. A requirement the plan marks verified right after an applescript step with a `check` gets that check's output
+as its evidence, and stays unverified while its values are not all in it.
 
 `will_act` is asked before every action, with the action in screen points (origin top left of the main display).
 The app answers {"go": true}, {"stop": why}, {"deny": why} or {"replan": note}: replan drops the rest of the turn and
@@ -44,11 +49,12 @@ from typing import Any, Callable
 from legato import safety
 from legato.actions import Action
 from legato import plan as plans
+from legato.requirements import check_strings
 from legato.harness import DENIED_NOTE, END_NOTE, Harness, _answer
 from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
-from legato.tools import Tool, ToolCall, applescript, clip, local_shell
+from legato.tools import Tool, ToolCall, applescript, clip, local_shell, timeout_note
 
 REPLAN_NOTE = ("The run was paused and the person may have used the computer, so the actions left in your last "
                "reply were not run. {why} Look at this screenshot before you act.")
@@ -59,6 +65,10 @@ REPEAT_NOTE = ("\n\nYou did this same task on this Mac before; these steps finis
                "They worked from the screen as it was then. If they would finish it from this screen too, do them as one "
                "plan in this reply (each labelled click is found again before it runs); if not, plan from what the screen "
                "shows now.")
+AMEND_NOTE = ("The person added to the task while it ran: “{text}”. Merge it into `requirements` as new or edited items "
+              "(cancel only what it cancels, with cancelled_by quoting it), and keep the work that is done.")
+CHECK_MISSING = ("{rid} is not verified: the applescript check's output does not have {missing}{near}. Fix it, check "
+                 "again, then mark it verified")
 REPEAT_MAX_STEPS = 12          # a routine longer than this is not a repeat worth suggesting
 _NOT_STEPS = re.compile(r'^(wait|screenshot|done|fail|authentication handoff)$|^bash\(\{"command": "(echo|sleep|true)\b')
 
@@ -86,7 +96,7 @@ def known_routine(runs_dir: str | Path | None, task: str, limit: int = 300) -> d
             r = json.loads((d / "run.json").read_text())
         except (OSError, ValueError):
             continue
-        if r.get("status") != "done" or _task_key(r.get("task") or "") != key:
+        if r.get("status") != "done" or r.get("amends") or _task_key(r.get("task") or "") != key:
             continue
         steps = [a for t in r.get("turns") or [] for a in t.get("actions") or [] if not _NOT_STEPS.search(a.strip())]
         if not steps or len(steps) > REPEAT_MAX_STEPS:
@@ -126,7 +136,12 @@ _SHELL_C = re.compile(r"(?:^|[\s;&|(`'\"])(?:/bin/|/usr/bin/)?(?:sh|bash|zsh|das
 # a program written inline (python3 -c "...", node -e "...") that deletes, writes, runs programs or uses the network
 _INLINE = re.compile(r"(?:^|[\s;&|(`'\"])(?:python3?|perl|ruby|node|php)\s+(?:-\w+\s+)*-[ce]\b", re.I)
 _INLINE_RISK = re.compile(r"remove|unlink|rmtree|rmdir|truncate|subprocess|\bsystem\s*\(|popen|\bexec|\beval|spawn|"
-                          r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.", re.I)
+                          r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.|"
+                          r"\brm(?:Sync)?\s*\(|require\s*\(\s*['\"](?:node:)?fs\b", re.I)
+# a shell or interpreter reading a download straight in: sh <(curl ...)
+_FETCH_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:sh|bash|zsh|dash|ksh|source|\.|python3?|perl|ruby|node)\s+(?:-\w+\s+)*"
+                        r"<\(\s*(?:curl|wget)\b")
+_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "python", "python3", "perl", "ruby", "node", "php"}
 # the environment's secrets, which a command's output would carry to the model's provider
 # bare `set` prints the environment; `set x to ...` is AppleScript's everyday assignment (and `set -e` a shell option)
 _SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:(?:printenv|export\s+-p)\s*(?:$|[;&|)`'\"]|\s\w)|set\s*(?:$|[;&|)`]))"
@@ -149,6 +164,7 @@ _TELLS = re.compile(r"(?:tell application|Application\()\s*\(?\s*[\"']([^\"']+)[
 
 
 def _tokens(cmd: str) -> list[str]:
+    cmd = cmd.replace("\\\n", " ").replace("\n", "\n ; ")      # a line break ends a command (and a # comment), as ; does
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     return list(lex)
@@ -199,6 +215,52 @@ def _overwrites(segs: list[list[str]]) -> bool:
     return False
 
 
+def _git_words(seg: list[str]) -> list[str]:
+    """`git` and what follows its global options (`git -C ~/proj -c x=y restore .` is `git restore .`)."""
+    i = 1
+    while i < len(seg) and seg[i].startswith("-"):
+        i += 2 if seg[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
+    return seg[:1] + seg[i:]
+
+
+def _only_unstages(seg: list[str]) -> bool:
+    """`git restore --staged` leaves the working files alone; plain `git restore` (or with --worktree) discards edits."""
+    return bool({"--staged", "-S"} & set(seg)) and not {"--worktree", "-W"} & set(seg)
+
+
+def _runs_one_of(seg: list[str], got: set[str]) -> bool:
+    """Does this shell or interpreter run one of `got`? Its options and their values can name code (`node -r a.js`,
+    `python3 -W ignore a.py`); its script, the first argument that looks like a file, ends them, and what follows
+    is the script's input (`node validate.js data.json`), as is all that follows `python3 -m module`."""
+    for t in seg[1:]:
+        if os.path.basename(t) in got:
+            return True
+        if t == "-m" and os.path.basename(seg[0]).startswith("python") or not t.startswith("-") and ("." in t or "/" in t):
+            return False
+    return False
+
+
+def _runs_a_download(segs: list[list[str]]) -> bool:
+    """Does a segment run a file an earlier `curl -o`/`wget -O` wrote (`sh a.sh`, `./a.sh`, `source a.sh`)?"""
+    got: set[str] = set()
+    for seg in segs:
+        prog = os.path.basename(seg[0])
+        if prog in ("curl", "wget"):
+            short, long = ("o", "--output") if prog == "curl" else ("O", "--output-document")
+            for i, t in enumerate(seg[1:], 1):
+                if t == long and i + 1 < len(seg):
+                    got.add(os.path.basename(seg[i + 1]))
+                elif t.startswith(long + "="):
+                    got.add(os.path.basename(t.split("=", 1)[1]))
+                elif t.startswith("-") and not t.startswith("--") and short in t:     # -o a.sh, -sSLo a.sh, -oa.sh
+                    rest = t[t.index(short) + 1:]
+                    if rest or i + 1 < len(seg):
+                        got.add(os.path.basename(rest or seg[i + 1]))
+        elif got and (prog in got or prog in _RUNNERS and _runs_one_of(seg, got)):
+            return True
+    return False
+
+
 def command_risk(cmd: str) -> str | None:
     """Why `cmd` waits for the person's yes, or None to run it at once. It asks when the command may not be undone
     (deletes, overwrites, empties the Trash, quits apps), sends something off this Mac, changes system settings or
@@ -217,13 +279,15 @@ def command_risk(cmd: str) -> str | None:
         return "runs a program inline that deletes, writes, runs commands or uses the network"
     if _PRIVATE.search(cmd):
         return "reads private data, which would go to the model's provider"
-    if _RUNS_HIDDEN.search(cmd):
+    if _RUNS_HIDDEN.search(cmd) or _FETCH_RUN.search(cmd):
         return "runs code it can't show"
     try:
         toks = _tokens(cmd)
     except ValueError:
         return "can't be read"
     segs = _segments(toks)
+    if _runs_a_download(segs):
+        return "runs code it can't show"
     for seg in segs:
         words = [os.path.basename(t) for t in seg]
         for why, progs in _ASK_PROGRAMS.items():
@@ -238,8 +302,10 @@ def command_risk(cmd: str) -> str | None:
             return "changes permissions on a whole folder"
         if prog == "defaults" and len(seg) > 1 and seg[1] == "delete":
             return "deletes settings"
-        if prog == "git" and len(seg) > 1 and (seg[1] in ("push", "clean") or "--hard" in seg or
-                                               (seg[1] in ("checkout", "restore") and "--" in seg) or "-D" in seg):
+        if prog == "git" and len(g := _git_words(seg)) > 1 and (
+                g[1] in ("push", "clean") or "--hard" in g or "-D" in g or
+                (g[1] in ("checkout", "restore") and "--" in g) or (g[1] == "checkout" and "." in g) or
+                (g[1] == "restore" and not _only_unstages(g)) or g[1:3] in (["stash", "drop"], ["stash", "clear"])):
             return "can't be undone in git"
         if prog in ("curl", "wget") and any(t in ("-d", "--data", "--data-binary", "--data-raw", "-F", "--form", "-T",
                                                   "--upload-file", "--post-data", "--post-file") or
@@ -330,7 +396,7 @@ def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) 
                 focus(target)
             except Exception:  # noqa: BLE001 - the command ran; the screenshot shows where things are
                 pass
-        return clip(out, max_chars)
+        return clip(timeout_note(out, timeout_s), max_chars)
     return Tool("bash", SHELL_HINT, {"type": "object", "required": ["command"],
                                      "properties": {"command": {"type": "string", "description": "The shell command"}}},
                 handler)
@@ -702,6 +768,15 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
             self.waiter.settle("click")
 
         # -------------------------------------------------- the person
+        def _activate(self, app: str) -> bool:
+            """focus_window's last step, done by the app, which has Accessibility access."""
+            r = link.request("focus", app=app, step=True)
+            if r.get("stop"):
+                raise safety.Stopped(r["stop"])
+            if r.get("replan"):
+                raise Replan(r["replan"])
+            return bool(r.get("ok"))
+
         def _confirm(self, question: str) -> bool:
             """A yes from the person. "Allow for this task" counts for the rest of the run for the same kind of
             question (what comes before ":", e.g. "run this command, which deletes files")."""
@@ -778,6 +853,92 @@ class Run:
         base = Path(msg.get("runs_dir") or Path.home() / "Library/Application Support/Legato/runs")
         self.dir = base / self.id
         self.record: dict = {}
+        self.amends: list[str] = []          # what the person added mid-run, not yet shown to the model
+        self._lock = threading.Lock()
+        self.reqs: Any = None                # the episode's Requirements (plan mode)
+        self.last_check: str | None = None   # the output of the latest applescript check, this turn or the last
+        self.held: set[str] = set()          # marked verified in a plan whose applescript check has not run yet
+        self._sent: list = []
+
+    def amend(self, text: str) -> None:
+        """The person's addition to the running task; the model sees it at its next call."""
+        text = str(text or "").strip()
+        if text:
+            with self._lock:
+                self.amends.append(text[:2000])
+
+    def _take_amends(self) -> list[str]:
+        with self._lock:
+            out, self.amends = self.amends, []
+        return out
+
+    # -------------------------------------------------- requirements
+    def _publish(self) -> None:
+        """A requirements event when the list changed since the last one."""
+        items = self.reqs.to_list() if self.reqs is not None else []
+        if items != self._sent:
+            self._sent = items
+            self.link.event("requirements", id=self.id, items=items)
+
+    def _settle(self, rid: str, out: str) -> str | None:
+        """Verify requirement `rid` against a check's output: its evidence when all its values are there, else a
+        warning (and it stays done)."""
+        r = self.reqs.items.get(rid)
+        if r is None or r.status == "cancelled":
+            return None
+        got = check_strings(out, list(r.values.values()))
+        if got["missing"]:
+            r.status, r.evidence = ("done" if r.status == "verified" else r.status), ""
+            near = "".join(f'; it has "{v}" where {k!r} was expected' for k, v in got["near"].items())
+            return CHECK_MISSING.format(rid=rid, missing=", ".join(f'"{x}"' for x in got["missing"]), near=near)
+        r.status, r.evidence = "verified", f"applescript check: {out.strip()[:400]}"
+        return None
+
+    def _verified_by_check(self, plan: Any) -> None:
+        """Items the plan marks verified: held until this plan's applescript check runs, or checked now against the
+        last turn's check."""
+        if self.reqs is None:
+            return
+        self.held.clear()                     # a hold lasts only until its own plan's check: never a later plan's
+        marked = [str(i.get("id")).strip() for i in plans.plan_requirements(plan.rec) or []
+                  if isinstance(i, dict) and str(i.get("status") or "").strip().lower() == "verified" and i.get("id")]
+        checks = any(isinstance(a, ToolCall) and a.name == "applescript" and a.args.get("check") for a in plan.actions)
+        warn = list(getattr(plan, "warnings", None) or [])
+        for rid in marked:
+            if rid not in self.reqs.items:
+                continue
+            if checks:
+                self.held.add(rid)
+                r = self.reqs.items[rid]
+                r.status, r.evidence = ("done" if r.status == "verified" else r.status), ""
+                warn = [w for w in warn if not w.startswith(f"{rid} is not verified without evidence")]
+            elif self.last_check is not None:
+                warn = [w for w in warn if not w.startswith(f"{rid} is not verified without evidence")]
+                w = self._settle(rid, self.last_check)
+                if w:
+                    warn.append(w)
+        if hasattr(plan, "warnings"):
+            plan.warnings = warn
+        if checks or not marked:
+            self.last_check = None
+
+    def _checked(self, args: dict, out: str) -> str:
+        """The applescript tool's result, with the held items settled against its check."""
+        if not (isinstance(args.get("check"), str) and args["check"].strip()):
+            return out
+        _, sep, check = out.partition("\n\ncheck (exit 0):\n")
+        if not sep:                           # the check failed: what it would have verified stays unverified
+            self.held.clear()
+            return out
+        self.last_check = check
+        warn = [w for rid in sorted(self.held) if (w := self._settle(rid, check))]
+        self.held.clear()
+        return out + "".join(f"\n\nWarning: {w}" for w in warn)
+
+    def _with_check(self, tool: Tool) -> Tool:
+        inner = tool.handler
+        return Tool(tool.name, tool.description, tool.parameters, lambda args: self._checked(args, inner(args)),
+                    tool.runs)
 
     # -------------------------------------------------- record
     def _save(self) -> None:
@@ -853,7 +1014,7 @@ class Run:
             activity.enter_context(awake_for_run(env))
             req = getattr(env, "_request", None)
             tools = ([shell_tool(env._confirm, focus=getattr(env, "_focus", None)),
-                      applescript_tool(env._confirm, quits=req is not None)] if m.get("shell") else [])
+                      self._with_check(applescript_tool(env._confirm, quits=req is not None))] if m.get("shell") else [])
             if req is not None:
                 quitter = quit_apps_tool(req, env._confirm, task=task)
                 tools.append(quitter)
@@ -868,6 +1029,7 @@ class Run:
             plan_mode = bool(getattr(h, "plan_mode", False))
             obs = env.observe()
             ep = h.begin(full_task, obs.screenshot)
+            self.reqs = getattr(ep, "requirements", None)
             seen = obs.screenshot                             # the screenshot the model plans on
             if plan_mode:                                     # the text reader loads once (~1-10 s): during the 1st call
                 threading.Thread(target=plans.warm_up, args=(obs.screenshot,), daemon=True).start()
@@ -880,6 +1042,8 @@ class Run:
                 except PolicyError as e:
                     status, error = "error", str(e)[:300]
                     break
+                self._verified_by_check(plan)
+                self._publish()
                 u = plan.rec.get("usage") or {}
                 for k in ("prompt", "completion", "cached"):
                     self.record["usage"][k] += u.get(k) or 0
@@ -960,7 +1124,10 @@ class Run:
                     if silent and not plan.handoff and not plan.actions and not plan.done and not plan.failed and \
                             not getattr(plan, "cut_off", False):
                         idle += 1
-                        if idle >= 2:
+                        refusal = self.reqs.gate() if idle >= 2 and self.reqs else None
+                        if refusal:
+                            idle, results = 0, list(results or []) + [refusal]
+                        elif idle >= 2:
                             plan.done, timing["ended"] = True, "no action twice"
                             ran.append("done")
                         else:
@@ -978,7 +1145,8 @@ class Run:
                 if stopped:
                     status, message = "stopped", stopped
                     break
-                if not note and (plan.done or plan.failed):
+                amends = self._take_amends()
+                if not note and (plan.done or plan.failed) and not amends:
                     # the done step's own words, not the whole reply (which can carry the step's JSON too)
                     status, message = ("done" if plan.done else "failed"), _answer(plan.rec, plan.actions) \
                         or (getattr(quitter.handler, "summary", "") if quitter and plan.done else "") or text
@@ -988,6 +1156,14 @@ class Run:
                     status, message = "cost_cap", (f"Stopped at ${self.record['usage']['cost_usd']:.2f}, the most a task "
                                                    f"may cost (${cap:.2f}). You can allow more in Settings.")
                     break
+                self._publish()
+                if amends:
+                    idle = 0
+                    self.record.setdefault("amends", []).extend(amends)
+                    if hasattr(ep, "task"):
+                        ep.task += "".join(f"\n\nAdded by the person while it ran: {a}" for a in amends)
+                    results = list(results or []) + [AMEND_NOTE.format(text=a) for a in amends]
+                    link.event("amended", id=self.id, texts=amends)
                 if pngs:
                     seen = pngs[-1]
                 h.feed(ep, plan, pngs or [seen], results or None, note)
@@ -1059,6 +1235,9 @@ class Engine:
             if self.run:
                 self.run.stopping = True
                 self.link.stop()           # release a handoff even if the client only sent the stop command
+        elif t == "amend":
+            if self.run and self.thread and self.thread.is_alive() and msg.get("id") in (None, self.run.id):
+                self.run.amend(msg.get("text") or "")
         elif t == "test":
             threading.Thread(target=lambda: self.link.event("test_result", test_id=msg.get("test_id"), **test_connection(msg)), daemon=True).start()
 

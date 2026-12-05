@@ -13,16 +13,20 @@ enters them into a desktop app that has no API.</sub>
 
 ## Start
 
-Tell Claude Code, Codex or Cursor:
+Tell Claude Code, Codex, opencode or Cursor:
 
 > Set up Legato for me: https://legato.computer/setup
 
-Or in a terminal:
+No API key needed: your coding agent drives the desktop with its own model.
+
+Or in a terminal, one command installs it and adds it to your coding agents:
 
 ```bash
-pip install legatolabs
-legato setup          # your model, where it works, your coding agents; offers a first task
+curl -LsSf https://legato.computer/install.sh | sh       # Windows: irm https://legato.computer/install.ps1 | iex
 ```
+
+Then `legato setup` to run tasks from the terminal or Python with a model of yours. If legato.computer shows a "Security Checkpoint" page instead of the script (some cloud machines get one), use
+`curl -LsSf https://raw.githubusercontent.com/legatolabs/legato/main/site/install.sh | sh`.
 
 Or on a Mac, with no code: [download Legato for Mac](https://github.com/legatolabs/legato/releases/latest/download/Legato.dmg),
 hold Fn and say what to do.
@@ -38,7 +42,7 @@ The CLI, Python and delegated MCP tasks share the model saved by `legato setup`.
 |---|---|---|
 | **Mac app** | Hold Fn, say the task | Your own apps, no code ([docs](https://legato.computer/docs/mac)) |
 | **Terminal** | `legato run "On Wikipedia, look up the Eiffel Tower and tell me how tall it is"` | One task at a time, scripts, cron |
-| **Your coding agent** | Claude Code, Codex or Cursor gets a computer (MCP); `legato setup` adds it | Test the app you are building, do the GUI part of a task ([docs](https://legato.computer/docs/mcp)) |
+| **Your coding agent** | Claude Code, Codex, opencode or Cursor gets a computer (MCP), with its own model; `legato setup` adds it | Test the app you are building, do the GUI part of a task ([docs](https://legato.computer/docs/mcp)) |
 | **Python** | `legato.run("...")`, or `legato.Harness(...).run(task, desktop)` | Your own agent ([docs](https://legato.computer/docs/python)) |
 
 **Any model** with an OpenAI-compatible API and vision: Qwen, Claude, GPT, Gemini, Grok, through OpenRouter or the

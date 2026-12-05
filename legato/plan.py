@@ -12,6 +12,8 @@ import re
 import sys
 from dataclasses import dataclass
 
+from legato.requirements import SCHEMA as REQUIREMENTS
+
 PLAN_SYSTEM = """You control a computer desktop ({w}x{h} pixels) to complete the user's task. Each turn you see the \
 current screenshot. Act by calling the `plan` tool once with `steps`: a list of up to {batch} steps that run in order, \
 so one turn can do a whole part of the task.
@@ -31,6 +33,8 @@ faster than the screen: open apps (open -a "Name") and links (open https://...),
 script is compiled against the app's dictionary first; an error comes back with the app's real classes and commands, \
 so use exactly those names. check is a read-only script that reads back what you changed.
 - wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen.
+- type_value (ref, such as "R1.ticker"): types the value stored under that requirement, exactly, into the focused field.
+- focus (text: a window title or app name): brings that window to the front, faster than the taskbar or dock.
 - done or fail, last.
 The plan stops at the first step that cannot go on (a label not found, a command or script that fails, a wait that \
 times out) and you then see what ran, why it stopped, and the screen. done counts in the same plan only right after a \
@@ -43,6 +47,7 @@ current format."""
 
 STEP_ACTIONS = ["left_click", "right_click", "double_click", "triple_click", "left_click_drag", "type", "key",
                 "scroll", "wait", "click_text", "shell", "applescript", "wait_for", "done", "fail"]
+VALUE_ACTIONS = ["type_value", "focus"]     # steps on the run's requirements and windows, offered on every desktop
 LABELLED = ("left_click", "right_click", "double_click", "triple_click")     # clicks that may carry their target's label
 MODIFIERS = {"shift", "cmd", "command", "ctrl", "control", "alt", "option", "super"}
 POINTER = ("click", "double_click", "triple_click", "right_click", "drag", "scroll")
@@ -179,29 +184,39 @@ PROGRESS_NOTE = ("\nEach plan also carries `progress`: one line, what is done so
                  "screenshots are left out of what you see, so your progress lines are how you keep your place.")
 
 
+def _with_values(actions: list[str]) -> list[str]:
+    """`actions` with type_value and focus, ahead of done and fail."""
+    rest = [a for a in actions if a not in VALUE_ACTIONS]
+    end = [a for a in rest if a in ("done", "fail")]
+    return [a for a in rest if a not in end] + VALUE_ACTIONS + end
+
+
 def plan_tool(max_steps: int, progress: bool = False, actions: list[str] | None = None,
               extra: dict[str, dict] | None = None) -> dict:
     """The `plan` tool in OpenAI function format (progress: a required one-line `progress` beside the steps; actions:
     the steps it offers, as step_actions gives them, default all; extra: other tools, {name: parameters}, offered as
     steps of their own name)."""
     step = {"type": "object", "required": ["action"], "properties": {
-        "action": {"type": "string", "enum": actions or STEP_ACTIONS},
+        "action": {"type": "string", "enum": _with_values(actions or STEP_ACTIONS)},
         "coordinate": {"type": "array", "items": {"type": "number"}, "description": "[x, y] on the screenshot you see now"},
         "end_coordinate": {"type": "array", "items": {"type": "number"}, "description": "[x, y] for left_click_drag"},
         "text": {"type": "string", "description": "type: the text; click_text and wait_for: the label"},
         "keys": {"type": "string"}, "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
         "amount": {"type": "integer"}, "command": {"type": "string", "description": "shell: the bash command"},
-        "timeout_s": {"type": "number", "description": f"wait_for: at most {MAX_WAIT_S:g}"},
+        "timeout_s": {"type": "number", "description": f"wait_for: at most {MAX_WAIT_S:g}; shell: seconds "
+                                                        "before the command is stopped, for one known to be slow"},
         "script": {"type": "string", "description": "applescript: the script"},
         "check": {"type": "string", "description": "applescript: a read-only script that reads back what changed"},
-        "double": {"type": "boolean"}, "right": {"type": "boolean"}}}
+        "double": {"type": "boolean"}, "right": {"type": "boolean"},
+        "ref": {"type": "string", "description": 'type_value: the stored value to type, as "R1.ticker"'}}}
     tool = {"type": "function", "function": {
         "name": "plan", "description": "Run steps in order: screen actions, click_text, shell, wait_for, then done.",
         "parameters": {"type": "object", "required": ["steps"], "properties": {
-            "steps": {"type": "array", "items": step, "maxItems": max_steps}}}}}
+            "steps": {"type": "array", "items": step, "maxItems": max_steps},
+            "requirements": REQUIREMENTS}}}}
     if actions and not set(STEP_ACTIONS).issubset(actions):      # only what can run here is offered
-        gone = {"shell": ("command",), "applescript": ("script", "check"), "wait_for": ("timeout_s",),
-                "click_text": ("double", "right")}
+        gone = {"shell": ("command",), "applescript": ("script", "check"),
+                "wait_for": () if "shell" in actions else ("timeout_s",), "click_text": ("double", "right")}
         for name, keys in gone.items():
             if name not in actions:
                 for k in keys:
@@ -267,6 +282,34 @@ def plan_steps(rec: dict) -> list[dict] | None:
     return steps or None
 
 
+def plan_requirements(rec: dict) -> list | None:
+    """The `requirements` a reply's plan carries (its tool call, or an object in its text), or None."""
+    import json
+    for tc in rec.get("tool_calls") or []:
+        a = (tc.get("function") or {}).get("arguments")
+        if isinstance(a, str):
+            try:
+                a = json.loads(a)
+            except json.JSONDecodeError:
+                continue
+        if isinstance(a, dict) and a.get("requirements") is not None:
+            v = a["requirements"]
+            if isinstance(v, str):
+                try:
+                    v = json.loads(v)
+                except json.JSONDecodeError:
+                    continue
+            return [v] if isinstance(v, dict) else v if isinstance(v, list) else None
+    content = rec.get("content") or ""
+    for obj in _objects(content if isinstance(content, str) else ""):
+        if isinstance(obj, dict) and isinstance(obj.get("arguments"), dict) and "steps" not in obj \
+                and "action" not in obj:        # {"name": "plan", "arguments": {...}}, as plan_steps reads it
+            obj = obj["arguments"]
+        if isinstance(obj, dict) and isinstance(obj.get("requirements"), list):
+            return obj["requirements"]
+    return None
+
+
 def _objects(text: str) -> list:
     import json
     out, depth, start = [], 0, None
@@ -320,26 +363,6 @@ def find_text(png: bytes, text: str, near: tuple[int, int] | None = None) -> tup
     else:
         key = lambda h: (h[0], h[1][1], h[1][0])  # noqa: E731
     return min(hits, key=key)[1]
-
-
-NEAR_HALF = (320, 140)       # Harness(ocr_near=True): the box read first around a labelled click, in screenshot pixels
-
-
-def find_text_near(png: bytes, text: str, near: tuple[int, int], half: tuple[int, int] = NEAR_HALF):
-    """find_text on the part of the screenshot around `near` (2*half wide and high): the reader's time grows with
-    the area it reads (0.09 s for 640x280 against 0.29 s for 1024x768 on an M-series Mac; ~3 s a whole read in the
-    task VMs). None if the label is not in that box."""
-    from PIL import Image
-    im = Image.open(io.BytesIO(png))
-    w, h = im.size
-    x0, y0 = max(0, near[0] - half[0]), max(0, near[1] - half[1])
-    x1, y1 = min(w, near[0] + half[0]), min(h, near[1] + half[1])
-    if x1 - x0 < 16 or y1 - y0 < 16:
-        return None
-    buf = io.BytesIO()
-    im.crop((x0, y0, x1, y1)).save(buf, "PNG")
-    xy = find_text(buf.getvalue(), text, (near[0] - x0, near[1] - y0))
-    return (xy[0] + x0, xy[1] + y0) if xy else None
 
 
 OCR_CACHE = False            # Harness(ocr_cache=True): a screenshot read before is not read again
@@ -447,9 +470,10 @@ def _read_lines(png: bytes) -> list:
 
 
 def tool_failed(result: str) -> bool:
-    """A tool result that reports a failure: a command's non-zero exit, or a handler's error."""
+    """A tool result that reports a failure: a command's non-zero exit or timeout, or a handler's error."""
+    from legato.tools import timed_out
     m = re.search(r"\[exit (-?\d+)\]\s*$", result)
-    return bool(m and m.group(1) != "0") or result.startswith(("error:", "did not compile", "compiled, then failed",
+    return bool(m and m.group(1) != "0") or timed_out(result) or result.startswith(("error:", "did not compile", "compiled, then failed",
                                                                "not run:"))
 
 
@@ -481,40 +505,4 @@ def target_moved(before_png: bytes, after_png: bytes, x: int, y: int) -> bool:
         return False
     d = ImageChops.difference(b0.crop(box), b1.crop(box)).point(lambda v: 255 if v > TOL_DELTA else 0)
     return d.histogram()[255] > TARGET_PIXELS
-
-
-# ---------------------------------------------------------------- the screen's text, for a log of what changed
-def screen_lines(png: bytes) -> list[tuple[str, int, int]]:
-    """[(line, x, y)] of the text on the screenshot, top to bottom (macOS Vision)."""
-    out = []
-    for line, box_of in read_lines(png):
-        x, y = box_of(None)
-        out.append((line.strip(), x, y))
-    return sorted((l for l in out if l[0]), key=lambda l: (l[2] // 8, l[1]))
-
-
-def describe_changes(before: list, now: list, most: int = 15, width: int = 60) -> str:
-    """The text that appeared and went between two screens, for the model: what its steps changed, so older
-    screenshots can be left out. Lines are matched by their text; a line that moved is neither new nor gone."""
-    from collections import Counter
-    def words(ls):                                # icons read as one letter ("Q", "X") are noise
-        return [l for l in ls if sum(c.isalnum() for c in l[0]) >= 2]
-    before, now = words(before), words(now)
-    b, n = Counter(l[0] for l in before), Counter(l[0] for l in now)
-    new = [l for l in now if n[l[0]] > b.get(l[0], 0)]
-    gone = [l for l in before if b[l[0]] > n.get(l[0], 0)]
-    if not new and not gone:
-        return "Text on the screen after your steps: unchanged."
-
-    def fmt(ls):
-        shown = [f'"{l[0][:width]}" ({l[1]}, {l[2]})' for l in ls[:most]]
-        more = f" ... and {len(ls) - most} more" if len(ls) > most else ""
-        return "; ".join(shown) + more
-    parts = ["Text on the screen after your steps (at x, y as you click):"]
-    if new:
-        parts.append(f"appeared: {fmt(new)}")
-    if gone:
-        parts.append(f"went: {fmt(gone)}")
-    parts.append(f"unchanged: {sum((n & b).values())} lines.")
-    return "\n".join(parts)
 

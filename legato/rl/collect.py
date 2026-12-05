@@ -452,7 +452,7 @@ class PlannedHarness:
     def predict(self, instruction: str, obs: dict):
         from legato.point import Pointing
         if self.s is None:
-            self.s = Pointing(self.h, instruction, obs["screenshot"], max_calls=self.max_calls)
+            self.s = Pointing(self.h, instruction, obs["screenshot"], max_calls=self.max_calls, focus=False)
         acts = self.s.next(obs["screenshot"])
         actions = [to_pyautogui(a) for a in acts]
         if not acts:      # the planner ended the task; at the call limit the rollout ends and is graded as it stands

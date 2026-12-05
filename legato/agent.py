@@ -25,24 +25,29 @@ from legato.env import DesktopStartError, Env
 # answer back; a done without one then gets one more turn when the task's words ask (asks_for_information)
 from legato.harness import ANSWER_NOTE, Harness, RunResult, _Limits, asks_for_information  # noqa: F401
 
-# Named setups: what a measured run used, as one name. "planner": GPT-6.1 Terra plans and keeps notes, UI-TARS-1.5-7B
-# points, with a shell beside the screen (PowerShell on Windows), both models on OpenRouter. Every published
-# Legato-vs-Devin run on Windows used it (docs/benchmarks.md). Elsewhere it is less measured: on 150 held-out OSWorld
-# Linux tasks it scored 77.9 against GPT-6.1 Terra alone's 83.9, at 0.94x the time.
+# Named setups. "planner": your model plans and keeps notes, UI-TARS-1.5-7B (on OpenRouter) points, with a shell
+# beside the screen (PowerShell on Windows). The planner is the model you name, else the saved one, else GPT-6.1
+# Terra on OpenRouter. Every published Legato-vs-Devin run on Windows used it with Terra planning
+# (docs/benchmarks.md). Elsewhere it is less measured: on 150 held-out OSWorld Linux tasks, Terra with UI-TARS scored
+# 77.9 against Terra alone's 83.9, at 0.94x the time.
 PRESETS = ("planner",)
 PLANNER_MODEL = "openai/gpt-6.1-terra"
 POINTER_MODEL = "bytedance/ui-tars-1.5-7b"
 
 
-def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s: float = 60.0,
+SHELL_MAX_S = 300.0
+
+
+def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s: float = 15.0,
                   max_chars: int = 6000) -> Any:
     """legato.tools.bash in `env` (None: this computer; bash, or PowerShell on Windows), with the typed-command
     guard: a command that deletes, erases a disk, shuts down, runs a downloaded script or overwrites a file
-    (legato.safety.text_risk, which reads bash and PowerShell) waits for `ask`'s yes. ask=None runs everything."""
+    (legato.safety.text_risk, which reads bash and PowerShell) waits for `ask`'s yes. ask=None runs everything.
+    A call may ask for its own `timeout_s`, up to SHELL_MAX_S."""
     from legato import tools
     if env is not None and not callable(getattr(env, "shell", None)):
         raise ValueError("the planner preset needs a shell on the selected desktop")
-    inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars)
+    inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars, max_timeout_s=SHELL_MAX_S)
 
     def handler(args: dict) -> str:
         cmd = args.get("command")
@@ -53,31 +58,47 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
     return tools.Tool(inner.name, inner.description, inner.parameters, handler, runs=inner.runs)
 
 
-def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config, *, api_key: str | None = None,
+def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config, *, model: str | None = None,
+                   provider: str | None = None, base_url: str | None = None, api_key: str | None = None,
                    api_key_env: str | None = None, confirm: Any = "auto") -> Harness:
-    """The Harness for a named setup (PRESETS). Both models run on OpenRouter with your OpenRouter key (`legato
-    setup --add-key openrouter`, or OPENROUTER_API_KEY). ValueError for an unknown name, a background desktop, or no
-    key."""
+    """The Harness for a named setup (PRESETS). The planner is the model named here, else the saved one, else
+    PLANNER_MODEL on OpenRouter, with its own key (api_key / api_key_env, else its provider's). The pointer
+    (POINTER_MODEL) runs on OpenRouter with your OpenRouter key (`legato setup --add-key openrouter`, or
+    OPENROUTER_API_KEY), or with api_key when the planner is on OpenRouter too. ValueError for an unknown name, a
+    background desktop, or no key."""
     if preset not in PRESETS:
         raise ValueError(f"unknown preset {preset!r}: one of {', '.join(PRESETS)}")
     if desktop_kind(env) == "mac-background":
         raise ValueError('the "planner" preset needs the whole screen or a sandbox, not background mode '
                          "(it was measured on a whole screen)")
     from legato.delegate import Planner
-    choice = cfgmod.resolve(PLANNER_MODEL, provider="openrouter", api_key_env=api_key_env, cfg=cfg)
-    if api_key is None and choice.missing():
-        raise ValueError(f'the "planner" preset runs on OpenRouter: {choice.missing()}')
-    key = choice.key if api_key is None else api_key
-    if not key:
-        raise ValueError('the "planner" preset runs on OpenRouter and needs an API key')
-    low = {"reasoning": {"effort": "low"}}
+    plan = planner_choice(cfg, model=model, provider=provider, base_url=base_url, api_key_env=api_key_env)
+    plan_key = plan.key if api_key is None else api_key
+    if not plan_key and api_key is None and plan.missing():
+        raise ValueError(f'the "planner" preset\'s planner ({plan.model}): {plan.missing()}')
+    same = plan.provider == "openrouter"
+    point = cfgmod.resolve(POINTER_MODEL, provider="openrouter", api_key_env=api_key_env if same else None, cfg=cfg)
+    point_key = plan_key if same else point.key
+    if not point_key:
+        raise ValueError(f'the "planner" preset points with {POINTER_MODEL} on OpenRouter: '
+                         f'{point.missing() or "it needs an OpenRouter key"}')
     ask = getattr(env, "confirm", "auto") if confirm == "auto" else confirm
     if ask == "auto":
         ask = safety.default_confirm(unattended=safety.deny)
-    return Harness(POINTER_MODEL, choice.base_url, key, coords="pixels", native_tools=False,
+    low = {"reasoning": {"effort": "low"}} if same else None     # OpenRouter's way to ask for short reasoning
+    return Harness(POINTER_MODEL, point.base_url, point_key, coords="pixels", native_tools=False,
                    progress_note=True, tools=[guarded_shell(env, ask)],
-                   planner=Planner(PLANNER_MODEL, choice.base_url, key, style="point", extra_body=low,
-                                   notes=True))
+                   planner=Planner(plan.model, plan.base_url, plan_key or "", extra_body=low, notes=True))
+
+
+def planner_choice(cfg: cfgmod.Config, *, model: str | None = None, provider: str | None = None,
+                   base_url: str | None = None, api_key_env: str | None = None) -> cfgmod.Choice:
+    """The "planner" preset's planner: the model named, else the saved one, else PLANNER_MODEL on OpenRouter."""
+    if model or provider or base_url:
+        return cfgmod.resolve(model, provider=provider, base_url=base_url, api_key_env=api_key_env, cfg=cfg)
+    if cfg.model and cfg.base_url:
+        return cfgmod.resolve(api_key_env=api_key_env, cfg=cfg)
+    return cfgmod.resolve(PLANNER_MODEL, provider="openrouter", api_key_env=api_key_env, cfg=cfg)
 
 
 # What legato.run says for a desktop name that is none of these (the CLI says it with --sandbox's words).
@@ -100,16 +121,15 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
     ("anthropic", "openai", "openrouter", ...) names it instead. Without api_key, the key is that provider's: saved
     by `legato setup --add-key`, or in its usual environment variable (or in api_key_env).
 
-    preset: a named setup instead (PRESETS): "planner" is the one every published Legato-vs-Devin run used; it takes
-    no model (its two are fixed) and runs on OpenRouter."""
+    preset: a named setup instead (PRESETS). "planner": the model (named, else saved, else GPT-6.1 Terra) plans and
+    UI-TARS-1.5-7B points, on OpenRouter; every published Legato-vs-Devin run used it with Terra planning."""
     cfg = cfg or cfgmod.load()
     if preset:
-        if model or base_url or provider:
-            raise ValueError(f'preset {preset!r} sets its own models: leave out model, base_url and provider')
         confirm = options.pop("confirm", "auto")
         if options:
             raise ValueError(f"unsupported options for preset {preset!r}: {', '.join(sorted(options))}")
-        return preset_harness(preset, env, cfg, api_key=api_key, api_key_env=api_key_env, confirm=confirm)
+        return preset_harness(preset, env, cfg, model=model, provider=provider, base_url=base_url, api_key=api_key,
+                              api_key_env=api_key_env, confirm=confirm)
     choice = cfgmod.resolve(model, provider=provider, base_url=base_url, api_key_env=api_key_env, cfg=cfg)
     model, base_url = choice.model, choice.base_url
     source = "the api_key you passed"

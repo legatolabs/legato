@@ -14,6 +14,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from legato import config as C
 
 DOCS = "https://legato.computer/docs"
 FIRST_TASK = "On Wikipedia, look up the Eiffel Tower and tell me how tall it is"
-CLIENTS = ("claude", "codex", "cursor", "claude-desktop")
+CLIENTS = ("claude", "codex", "opencode", "cursor", "claude-desktop")
 
 
 # ------------------------------------------------------------ asking
@@ -95,9 +96,9 @@ def _claude_desktop_file() -> Path:
 
 
 def coding_agents() -> list[str]:
-    """The MCP clients found on this machine: Claude Code and Codex (their command), Cursor and Claude Desktop (their
-    config folder)."""
-    found = [c for c in ("claude", "codex") if shutil.which(c)]
+    """The MCP clients found on this machine: Claude Code, Codex and opencode (their command), Cursor and Claude
+    Desktop (their config folder)."""
+    found = [c for c in ("claude", "codex", "opencode") if shutil.which(c)]
     if _cursor_file().parent.exists():
         found.append("cursor")
     if _claude_desktop_file().parent.exists():
@@ -105,23 +106,108 @@ def coding_agents() -> list[str]:
     return found
 
 
-def _merge_json(file: Path, cmd: list[str]) -> None:
-    data = {}
-    if file.exists():
-        try:
-            data = json.loads(file.read_text() or "{}")
-        except json.JSONDecodeError as e:
-            raise RuntimeError(f"{file} is not valid JSON, so it was left alone: {e}") from None
-    data.setdefault("mcpServers", {})["legato"] = {"command": cmd[0], "args": cmd[1:] + ["mcp"]}
+def _claude_settings_file() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+
+
+def _codex_config_file() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+
+
+CLAUDE_ALLOW = "mcp__legato"
+
+
+def _read_json(file: Path) -> dict:
+    if not file.exists():
+        return {}
+    try:
+        return json.loads(file.read_text(encoding="utf-8") or "{}")
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"{file} is not valid JSON, so it was left alone: {e}") from None
+
+
+def _write_json(file: Path, data: dict) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps(data, indent=2) + "\n")
+    file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def add_mcp(client: str, cmd: list[str] | None = None, run=None) -> str:
-    """Add Legato's MCP server to one coding agent (user-wide where it has that), replacing an older entry.
-    Returns what was done, as one line."""
+def _merge_json(file: Path, cmd: list[str]) -> None:
+    data = _read_json(file)
+    data.setdefault("mcpServers", {})["legato"] = {"command": cmd[0], "args": cmd[1:] + ["mcp"]}
+    _write_json(file, data)
+
+
+def allow_tools(client: str) -> str:
+    """Let Claude Code or Codex call Legato's tools without asking before each call: an approval prompt per click
+    costs more time than the click. Claude Code gets the `mcp__legato` rule in its settings' permissions.allow;
+    Codex gets `default_tools_approval_mode = "approve"` on its legato server, without which `codex exec` refuses
+    every call. Returns where it was written."""
+    if client == "claude":
+        f = _claude_settings_file()
+        data = _read_json(f)
+        allow = data.setdefault("permissions", {}).setdefault("allow", [])
+        if CLAUDE_ALLOW not in allow:
+            allow.append(CLAUDE_ALLOW)
+            _write_json(f, data)
+        return f"{CLAUDE_ALLOW} in {f}"
+    if client == "codex":
+        return _codex_set("default_tools_approval_mode", '"approve"')
+    raise ValueError(f"{client} has no setting to allow Legato's tools")
+
+
+# Codex starts an MCP server with a trimmed environment: without these Legato can't see the screen on Linux
+CODEX_ENV_VARS = '["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]'
+
+
+def _codex_set(key: str, value: str) -> str:
+    """Set `key = value` (TOML) in Codex's [mcp_servers.legato] table, replacing an older value. Returns where."""
+    f = _codex_config_file()
+    lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    if "[mcp_servers.legato]" not in (line.strip() for line in lines):
+        raise RuntimeError(f"no [mcp_servers.legato] in {f}")
+    start = next(i for i, line in enumerate(lines) if line.strip() == "[mcp_servers.legato]") + 1
+    end = next((i for i in range(start, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    setting = f"{key} = {value}"
+    old = [i for i in range(start, end) if lines[i].split("=")[0].strip() == key]
+    if old:
+        lines[old[0]] = setting
+    else:
+        lines.insert(start, setting)
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return f"{setting} in {f}"
+
+
+def in_agent_sandbox() -> bool:
+    """True inside a coding agent's sandbox (Codex sets CODEX_SANDBOX and CODEX_SANDBOX_NETWORK_DISABLED), where
+    files outside the project are read-only and the network is off."""
+    return bool(os.environ.get("CODEX_SANDBOX") or os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED"))
+
+
+def codex_toml(cmd: list[str], allow: bool = True) -> str:
+    """The lines `legato setup --mcp codex` writes to Codex's config.toml, for adding by hand."""
+    lines = ["[mcp_servers.legato]", f"command = {json.dumps(cmd[0])}", f"args = {json.dumps(cmd[1:] + ['mcp'])}",
+             f"env_vars = {CODEX_ENV_VARS}"]
+    return "\n".join(lines + (['default_tools_approval_mode = "approve"'] if allow else []))
+
+
+def _sandboxed_hint(client: str, err: str, cmd: list[str], allow: bool) -> str:
+    """When a coding agent ran setup inside its own sandbox, its config folder is read-only: say how to finish."""
+    if not (in_agent_sandbox() or "Read-only file system" in err or "os error 30" in err):
+        return ""
+    hint = (f"\n   This ran inside a sandbox that can't write {client}'s settings. Run `legato setup --mcp {client}` "
+            f"in your own terminal, or let the agent run it outside its sandbox.")
+    if client == "codex":
+        hint += (f" Or put these lines in {_codex_config_file()}, in place of any [mcp_servers.legato] there:"
+                 f"\n\n{codex_toml(cmd, allow)}")
+    return hint
+
+
+def add_mcp(client: str, cmd: list[str] | None = None, run=None, *, allow: bool = True) -> str:
+    """Add Legato's MCP server to one coding agent (user-wide where it has that), replacing an older entry, and with
+    `allow` let Claude Code and Codex call its tools without asking each time (`allow_tools`). Returns what was
+    done, as one line."""
     cmd = cmd or legato_command()
-    if client in ("claude", "codex") and run is None:
+    if client in ("claude", "codex", "opencode") and run is None:
         import shutil
         exe = shutil.which(client)              # the full path: on Windows these are .cmd files a bare name does not run
         if exe is None:
@@ -136,6 +222,12 @@ def add_mcp(client: str, cmd: list[str] | None = None, run=None) -> str:
     elif client == "codex":
         run(["codex", "mcp", "remove", "legato"], capture_output=True, text=True)
         r = run(["codex", "mcp", "add", "legato", "--", *cmd, "mcp"], capture_output=True, text=True)
+    elif client == "opencode":              # run from home: its global config (a project folder would get its own)
+        try:
+            r = run(["opencode", "mcp", "add", "legato", "--", *cmd, "mcp"], capture_output=True, text=True,
+                    cwd=str(Path.home()), stdin=subprocess.DEVNULL, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("opencode mcp add did not finish in 60 s: nothing was added") from None
     elif client in ("cursor", "claude-desktop"):
         f = _cursor_file() if client == "cursor" else _claude_desktop_file()
         _merge_json(f, cmd)
@@ -143,12 +235,26 @@ def add_mcp(client: str, cmd: list[str] | None = None, run=None) -> str:
     else:
         raise ValueError(f"unknown coding agent {client!r}: one of {', '.join(CLIENTS)}")
     if r.returncode != 0:
-        raise RuntimeError(f"{client} mcp add failed: {(r.stderr or r.stdout).strip()[-300:]}")
-    return f"{client}: added (`{client} mcp list` shows it)"
+        err = (r.stderr or r.stdout).split("Stack backtrace:")[0].strip()   # Codex appends a Rust backtrace
+        cause = re.sub(r"^\d+: ", "", (err.splitlines() or [""])[-1].strip())  # and its root cause comes last
+        raise RuntimeError(f"{client} mcp add failed: {cause[-300:]}{_sandboxed_hint(client, err, cmd, allow)}")
+    done = f"{client}: added (`{client} mcp list` shows it)"
+    if client == "codex":
+        try:
+            _codex_set("env_vars", CODEX_ENV_VARS)
+        except (RuntimeError, OSError) as e:
+            done += f"; Codex may not pass it your display ({e})"
+    if not allow or client not in ("claude", "codex"):      # opencode runs MCP tools without asking already
+        return done
+    try:
+        allow_tools(client)
+        return f"{done}; its tools run without asking (--no-allow: ask each time)"
+    except (RuntimeError, OSError) as e:
+        return f"{done}; it will ask before each tool call ({e})"
 
 
 def _register_clients(selection: str | None, cfg: C.Config, say: Callable[[str], None], *,
-                      asking: bool, yes: bool) -> tuple[list[str], dict[str, str]]:
+                      asking: bool, yes: bool, allow: bool = True, hint: bool = True) -> tuple[list[str], dict[str, str]]:
     if selection == "all":
         want = coding_agents()
     elif selection is not None:
@@ -160,13 +266,14 @@ def _register_clients(selection: str | None, cfg: C.Config, say: Callable[[str],
     added, errors = [], {}
     for client in want:
         try:
-            say(f"   {add_mcp(client)}")
+            say(f"   {add_mcp(client, allow=allow)}")
             added.append(client)
         except (RuntimeError, ValueError, OSError) as e:
             errors[client] = str(e)
             say(f"   {client}: {e}")
-    if added:
-        say("   Ask your coding agent to use a desktop app or check something on screen. It can drive Legato directly.")
+    if added and hint:
+        say(f'\nStart a new {_client_name(added[0])} session and ask: "{FIRST_ASK}"\nIt drives the desktop with its '
+            "own model: no key needed.")
         if cfg.api_key_env and not cfg.api_key:
             save = f"--add-key {cfg.provider}" if cfg.provider in C.KEYED else "--api-key -"
             say(f"   For delegation to a separate model, your key is read from {C.env_name(cfg.api_key_env)}, "
@@ -245,7 +352,11 @@ def first_task(cfg: C.Config, task: str = FIRST_TASK) -> int:
     """Run `task` with the saved choice, printing each turn with a timer."""
     from legato.agent import open_desktop, run
     t0 = time.monotonic()
-    env, close, what = open_desktop(cfg.desktop or None, task=task, cfg=cfg)
+    try:
+        env, close, what = open_desktop(cfg.desktop or None, task=task, cfg=cfg)
+    except (ImportError, OSError, RuntimeError, ValueError) as e:     # DesktopStartError is a RuntimeError
+        print(f"\nThe desktop could not start: {e}\n`legato doctor` checks what this computer needs.", file=sys.stderr)
+        return 1
     print(f"\nWorking in {what}. Watch it there" + (": your mouse and keyboard stay yours." if "background" in what
                                                    else "; move the mouse to a screen corner to stop it."))
 
@@ -274,6 +385,94 @@ def main(argv=None) -> int:
         return 1
 
 
+USES = {"agent": "With my coding agent (Claude Code, Codex, opencode, Cursor...): it drives the desktop with its "
+                  "own model. No key needed",
+        "model": "From the terminal or Python (legato run): Legato runs a model of yours. Needs a key (OpenRouter, "
+                  "Anthropic, OpenAI...) or a model server on this machine"}
+FIRST_ASK = "Open example.com in a browser window and tell me the page's title."
+
+
+def _agent_only(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None], agents: list[str]) -> int:
+    """Setup for a coding agent's own model: where it works, then add Legato to the coding agents found. No model,
+    no key."""
+    rc = _desktop_step(a, cfg, say, False)          # the default desktop, no question: it says where and how to change
+    if rc is not None:
+        return rc
+    if not agents:
+        say("\nNo coding agent found here. Install one (Claude Code, Codex, opencode, Cursor), then run "
+            "`legato setup --mcp NAME`.")
+        return 0
+    say("Adding Legato to your coding agents:")
+    added, errors = _register_clients(a.mcp or ",".join(agents), cfg, say, asking=False, yes=True, allow=a.allow,
+                                      hint=False)
+    if added:
+        say(f'\nDone. Start a new {_client_name(added[0])} session and ask:\n\n  "{FIRST_ASK}"\n\n'
+            "It drives this desktop with its own model: there is no key to add. For `legato run` in a terminal "
+            "too, run `legato setup` again and pick the other option.")
+    say(f"Docs: {DOCS}")
+    return int(bool(errors) and not added)
+
+
+def _client_name(client: str) -> str:
+    return {"claude": "Claude Code", "codex": "Codex", "opencode": "opencode", "cursor": "Cursor",
+            "claude-desktop": "Claude Desktop"}.get(client, client)
+
+
+def _desktop_step(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None], asking: bool,
+                  step: str = "2.") -> int | None:
+    """Ask where it works (or take --desktop), check what that desktop needs, save. An exit code on error."""
+    mac = sys.platform == "darwin"
+    choices = [d for d in C.DESKTOPS if mac or d != "background"] + ["own"]
+    desktop = a.desktop or cfg.desktop or C.default_desktop()
+    if asking and not a.desktop:
+        say("")
+        picked = _ask(f"{step} Where should it work?", choices, "own" if C.is_own(desktop) else desktop,
+                      lambda d: C.OWN if d == "own" else C.DESKTOPS[d])
+        if picked == "own":
+            say("   A function that starts your sandbox and returns legato.attach(shell=run): "
+                "https://legato.computer/docs/sandboxes")
+            picked = _text("   The function, as path/to/file.py:function", desktop if C.is_own(desktop) else "")
+        desktop = picked
+    try:
+        desktop = C.desktop_spec(desktop)
+        if C.is_own(desktop):
+            from legato import providers
+            providers.load(desktop)                        # imports it and finds the function; does not start it
+    except Exception as e:  # noqa: BLE001 - any error in the user's file is the answer
+        print(f"legato setup: cannot use that desktop: {e}", file=sys.stderr)
+        return 2
+    if desktop == "background" and not mac:
+        print("legato setup: background is macOS only; use screen or docker", file=sys.stderr)
+        return 2
+    cfg.desktop = desktop
+    if a.app is not None:
+        cfg.app = a.app
+    elif asking and desktop == "background":
+        cfg.app = _text("   Always work in one app? Name it, or Enter to use the app each task names "
+                        "(else Safari)", cfg.app)
+    if desktop in ("background", "screen") and mac:
+        problems = permission_lines(request=asking)
+        for p in problems:
+            say(f"   needs: {p}")
+        if problems and asking:
+            from legato import safety
+            if _yes("   Open System Settings there now?"):
+                subprocess.run(["open", safety.PANE + ("ScreenCapture" if "screen" in problems[0] else "Accessibility")])
+    elif desktop == "docker":
+        from legato import doctor
+        d = doctor._docker()
+        if not d["ok"]:
+            say(f"   needs: {d['fix']}")
+    elif C.is_own(desktop):
+        say(f"   your sandbox: each task calls {desktop.rpartition(':')[2]}() for a fresh desktop and closes it after")
+    path = C.save(cfg)
+    where = (f"in the background, in {cfg.app or 'the app each task names, else ' + C.pick_app('', cfg)}"
+             if desktop == "background" else f"in your sandbox ({desktop})" if C.is_own(desktop)
+             else C.DESKTOPS.get(desktop, desktop).split(":")[0])
+    say(f"\nSaved to {path}. Legato will work {where}." + ("" if asking else " `legato setup --desktop` changes it."))
+    return None
+
+
 def _main(argv) -> int:
     ap = argparse.ArgumentParser(prog="legato setup", description="Choose your model and desktop; add Legato to your "
                                  "coding agents; run a first task.")
@@ -292,6 +491,9 @@ def _main(argv) -> int:
                                   "Safari)")
     ap.add_argument("--mcp", help=f"add Legato to these coding agents ({', '.join(CLIENTS)}, all found, or none). "
                                   "Use this option alone to register desktop tools without setting up a model.")
+    ap.add_argument("--no-allow", dest="allow", action="store_false",
+                    help="leave Claude Code and Codex asking before each Legato tool call (by default setup allows "
+                         "Legato's tools in them)")
     ap.add_argument("--try", dest="try_task", nargs="?", const=FIRST_TASK, metavar="TASK",
                     help="run a first task after setup (default task: the Eiffel Tower on Wikipedia)")
     ap.add_argument("--coords", choices=["pixels", "norm1000"],
@@ -324,13 +526,22 @@ def _main(argv) -> int:
             a.provider, a.model, a.base_url, a.api_key, a.api_key_env, a.coords, a.desktop, a.app, a.try_task)):
         if not any(c.strip() for c in a.mcp.split(",")):
             ap.error("--mcp needs at least one coding agent, all, or none")
-        added, errors = _register_clients(a.mcp, cfg, say, asking=False, yes=a.yes)
+        added, errors = _register_clients(a.mcp, cfg, say, asking=False, yes=a.yes, allow=a.allow)
         if a.json:
             print(json.dumps({**state(), "mcp_added": added, "mcp_errors": errors}))
         return int(bool(errors))
     from legato import __version__
-    say(f"Legato {__version__} setup: your model, where it works, and your coding agents "
-        f"(kept in {C.path()}).\n")
+    say(f"Legato {__version__} setup (kept in {C.path()}).\n")
+    if asking and not cfg.model and not any([a.provider, a.model, a.base_url, a.api_key, a.api_key_env]):
+        agents = coding_agents()
+        keyed = next((v.name.split(":")[0] for v in C.PROVIDERS.values() if v.key_env and os.environ.get(v.key_env)),
+                     None)
+        how = _ask("How will you use Legato?", ["agent", "model"], "model" if keyed and not agents else "agent",
+                   lambda c: USES[c] + (f" (found: {', '.join(agents)})" if c == "agent" and agents else
+                                        f" (found your {keyed} key)" if c == "model" and keyed else ""))
+        if how == "agent":
+            return _agent_only(a, cfg, say, agents)
+        say("")
 
     # 1. the model
     provider = a.provider or ("custom" if a.base_url and not a.provider else "")
@@ -443,58 +654,12 @@ def _main(argv) -> int:
             say("; ".join([f"ok, {r['seconds']} s a call"] + notes))
 
     # 2. the desktop
-    mac = sys.platform == "darwin"
-    choices = [d for d in C.DESKTOPS if mac or d != "background"] + ["own"]
-    desktop = a.desktop or cfg.desktop or C.default_desktop()
-    if asking and not a.desktop:
-        say("")
-        picked = _ask("2. Where should it work?", choices, "own" if C.is_own(desktop) else desktop,
-                      lambda d: C.OWN if d == "own" else C.DESKTOPS[d])
-        if picked == "own":
-            say("   A function that starts your sandbox and returns legato.attach(shell=run): "
-                "https://legato.computer/docs/sandboxes")
-            picked = _text("   The function, as path/to/file.py:function", desktop if C.is_own(desktop) else "")
-        desktop = picked
-    try:
-        desktop = C.desktop_spec(desktop)
-        if C.is_own(desktop):
-            from legato import providers
-            providers.load(desktop)                        # imports it and finds the function; does not start it
-    except Exception as e:  # noqa: BLE001 - any error in the user's file is the answer
-        print(f"legato setup: cannot use that desktop: {e}", file=sys.stderr)
-        return 2
-    if desktop == "background" and not mac:
-        print("legato setup: background is macOS only; use screen or docker", file=sys.stderr)
-        return 2
-    cfg.desktop = desktop
-    if a.app is not None:
-        cfg.app = a.app
-    elif asking and desktop == "background":
-        cfg.app = _text("   Always work in one app? Name it, or Enter to use the app each task names "
-                        "(else Safari)", cfg.app)
-    if desktop in ("background", "screen") and mac:
-        problems = permission_lines(request=asking)
-        for p in problems:
-            say(f"   needs: {p}")
-        if problems and asking:
-            from legato import safety
-            if _yes("   Open System Settings there now?"):
-                subprocess.run(["open", safety.PANE + ("ScreenCapture" if "screen" in problems[0] else "Accessibility")])
-    elif desktop == "docker":
-        from legato import doctor
-        d = doctor._docker()
-        if not d["ok"]:
-            say(f"   needs: {d['fix']}")
-    elif C.is_own(desktop):
-        say(f"   your sandbox: each task calls {desktop.rpartition(':')[2]}() for a fresh desktop and closes it after")
-    path = C.save(cfg)
-    where = (f"in the background, in {cfg.app or 'the app each task names, else ' + C.pick_app('', cfg)}"
-             if desktop == "background" else f"in your sandbox ({desktop})" if C.is_own(desktop)
-             else C.DESKTOPS.get(desktop, desktop).split(":")[0])
-    say(f"\nSaved to {path}. Legato will work {where}.")
+    rc = _desktop_step(a, cfg, say, asking)
+    if rc is not None:
+        return rc
 
     # 3. coding agents
-    added, errors = _register_clients(a.mcp, cfg, say, asking=asking, yes=a.yes)
+    added, errors = _register_clients(a.mcp, cfg, say, asking=asking, yes=a.yes, allow=a.allow)
 
     if a.json:
         print(json.dumps({**state(), "mcp_added": added, "mcp_errors": errors}))

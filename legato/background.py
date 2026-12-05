@@ -280,6 +280,26 @@ def _within(seconds: float, fn):
     return box[0] if box else None
 
 
+def _cg_png(img: Any) -> bytes:
+    """A CGImage as PNG bytes."""
+    from AppKit import NSBitmapImageRep, NSPNGFileType
+    rep = NSBitmapImageRep.alloc().initWithCGImage_(img)
+    return bytes(rep.representationUsingType_properties_(NSPNGFileType, None))
+
+
+BLACK_MAX = 4        # brightest pixel, 0-255, of an image counted as all black (macOS 26 returns exact zeros)
+
+
+def _black(png: bytes) -> bool:
+    """Is the image all black (or unreadable as one, which is not black)?"""
+    import io
+    from PIL import Image
+    try:
+        return Image.open(io.BytesIO(png)).convert("L").getextrema()[1] <= BLACK_MAX
+    except (OSError, ValueError):
+        return False
+
+
 def _screencapture(window_id: int, rect: tuple[float, float, float, float],
                    hosts: list[tuple[float, float, float, float]] = (), scale: float | None = None) -> bytes | None:
     """PNG of window `window_id` at `rect` (screen points) with macOS's `screencapture`, one pixel per point, or None.
@@ -440,7 +460,12 @@ class MacApp:
 
         macOS's window capture can stall for 30 s and return nothing while its capture service is busy (seen with a
         screen recorder running and several captures at once), while `screencapture` still works. So the API call
-        gets API_WAIT_S, and after a stall the front window is taken with `screencapture` for API_OFF_S."""
+        gets API_WAIT_S, and after a stall the front window is taken with `screencapture` for API_OFF_S.
+
+        On macOS 26 it can also return an all-black image instead of failing once anything records the screen, and
+        the model then works blind. A black image is checked once with `screencapture`: if that shows the window,
+        the API is treated as stalled; if it is black too, the window really is black (a dark video, a game's black
+        screen) and the image stands."""
         q = self.Q
         if not hasattr(self, "_api_off_until"):        # a stall another Legato process saw in the last minutes
             self._api_off_until = time.monotonic() + max(0.0, _stall_left(self.API_OFF_S))
@@ -450,21 +475,31 @@ class MacApp:
                 q.CGRectMake(*rect), ids[1:] + ids[:1],
                 q.kCGWindowImageBoundsIgnoreFraming | q.kCGWindowImageNominalResolution))
             if img is not None:
-                from AppKit import NSBitmapImageRep, NSPNGFileType
-                rep = NSBitmapImageRep.alloc().initWithCGImage_(img)
-                return bytes(rep.representationUsingType_properties_(NSPNGFileType, None))
+                png = _cg_png(img)
+                if not _black(png):
+                    return png
+                other = self._screencapture(ids, rect)
+                if other is None or _black(other):
+                    return png
+                self._api_off_until = time.monotonic() + self.API_OFF_S
+                _note_stall()
+                return other
             self._api_off_until = time.monotonic() + self.API_OFF_S
             _note_stall()
-        x, y, w, h = rect
-        hosts = [(v["x"], v["y"], v["w"], v["h"]) for v in self.windows()
-                 if v["layer"] == 0 and v["id"] != ids[0] and v["x"] <= x and v["y"] <= y
-                 and v["x"] + v["w"] >= x + w and v["y"] + v["h"] >= y + h]
-        png = _screencapture(ids[0], rect, hosts, self.scale_at(x + w / 2, y + h / 2) if hosts else None)
+        png = self._screencapture(ids, rect)
         if png is None:
             raise DesktopError("the window could not be captured: check Screen Recording for this app in System "
                                "Settings; if it is on, macOS's screen capture is busy (quit other screen recorders) "
                                "or needs a restart")
         return png
+
+    def _screencapture(self, ids: list[int], rect: tuple[float, float, float, float]) -> bytes | None:
+        """The front window `ids[0]` at `rect` with `screencapture`, told which of the app's windows could hold it."""
+        x, y, w, h = rect
+        hosts = [(v["x"], v["y"], v["w"], v["h"]) for v in self.windows()
+                 if v["layer"] == 0 and v["id"] != ids[0] and v["x"] <= x and v["y"] <= y
+                 and v["x"] + v["w"] >= x + w and v["y"] + v["h"] >= y + h]
+        return _screencapture(ids[0], rect, hosts, self.scale_at(x + w / 2, y + h / 2) if hosts else None)
 
     def scale_at(self, x: float, y: float) -> float | None:
         """Pixels per point of the display at screen point (x, y), or None."""
@@ -1066,6 +1101,18 @@ class BackgroundEnv(LocalEnv):
                 return True
             time.sleep(0.05)
         return False
+
+    def focus_window(self, title: str) -> str:
+        """Its own window is the only one it works in: naming its app or that window brings the window forward in
+        the app (the screen's front app is the person's); any other app is refused."""
+        t = title.strip().lower()
+        names = {self.app.lower(), str(getattr(self.m, "name", "") or "").lower()} - {""}
+        win = str((self.win or {}).get("name") or "").lower()
+        if t and (t in names or t.removesuffix(".app") in names or (win and t in win)):
+            self._focus_own()
+            return f"focused {self.app}"
+        return (f"not available in background mode: this desktop works only in {self.app}'s window, so it cannot "
+                f"bring {title} forward. Do the task in {self.app}, or use the whole screen for other apps")
 
     def _sheet_on(self, el: Any, win: Any) -> bool:
         return self.m.attr(el, "AXRole") == "AXSheet" and self.m.attr(el, "AXParent") == win

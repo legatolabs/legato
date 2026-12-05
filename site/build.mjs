@@ -20,7 +20,7 @@ const NAV = [
   ["Start", [["README.md", "Overview"], ["docs/setup.md", "Set up"]]],
   ["Ways in", [["docs/mac.md", "Mac app"], ["docs/mcp.md", "Coding agents (MCP)"], ["docs/python.md", "Terminal and Python"]]],
   ["Reference", [["docs/sandboxes.md", "Desktops"], ["docs/models.md", "Models"], 
-                 ["docs/benchmarks.md", "Benchmarks"], ["docs/faq.md", "FAQ"]]],
+                 ["docs/benchmarks.md", "Benchmarks"], ["docs/legato-vs-devin.md", "Legato vs Devin"], ["docs/faq.md", "FAQ"]]],
   ["More", [["docs/guides.md", "Guides"], ["docs/compare.md", "Comparisons"]]],
 ];
 
@@ -137,7 +137,7 @@ const FOOTER = shell.match(/<footer>[\s\S]*?<\/footer>/)[0];
 
 rmSync(DIST, { recursive: true, force: true });
 mkdirSync(DIST, { recursive: true });
-for (const f of ["index.html", "mac.html", "styles.css", "site.js", "demo.js", "favicon.svg"]) cpSync(join(SITE, f), join(DIST, f));
+for (const f of ["index.html", "mac.html", "styles.css", "site.js", "demo.js", "favicon.svg", "install.sh", "install.ps1"]) cpSync(join(SITE, f), join(DIST, f));
 // IndexNow key (Bing and others): https://www.indexnow.org/documentation
 for (const f of readdirSync(SITE).filter((n) => /^[0-9a-f]{32}\.txt$/.test(n))) cpSync(join(SITE, f), join(DIST, f));
 cpSync(join(SITE, "brand"), join(DIST, "brand"), { recursive: true });

@@ -14,6 +14,13 @@ def own_config(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def own_coding_agent_settings(tmp_path, monkeypatch):
+    """`legato setup --mcp` writes Claude Code's and Codex's settings: tests keep theirs private."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+
+
+@pytest.fixture(autouse=True)
 def no_shared_stall_note(tmp_path, monkeypatch):
     """Background mode notes a window-capture stall in ~/.cache for the next process: tests keep theirs private."""
     try:

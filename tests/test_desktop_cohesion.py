@@ -129,27 +129,43 @@ def test_point_planner_and_pointer_use_latest_frame_geometry(planner_aims):
 
 
 def test_the_planner_preset_is_the_setup_the_published_devin_runs_used(monkeypatch):
-    # the setup of the Windows runs against Devin: Terra plans with notes (effort low), UI-TARS points in pixels
-    # with no native tools and a progress note, a shell beside the screen; all on OpenRouter
+    # with no model saved or named: the setup of the Windows runs against Devin. Terra plans with notes (effort
+    # low), UI-TARS points in pixels with no native tools and a progress note, a shell beside the screen; all on
+    # OpenRouter
     from legato import agent as ag
     from legato.background import BackgroundEnv
     from legato.delegate import Planner
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
-    h = agent_for(None, preset="planner")
+    h = agent_for(None, preset="planner", cfg=ag.cfgmod.Config())
     assert h.model == "bytedance/ui-tars-1.5-7b" and h.coords == "pixels" and not h.native_tools and h.progress_note
-    assert isinstance(h.planner, Planner) and h.planner.model == "openai/gpt-6.1-terra" and h.planner.style == "point"
+    assert isinstance(h.planner, Planner) and h.planner.model == "openai/gpt-6.1-terra"
     assert h.planner.notes and h.planner.extra_body == {"reasoning": {"effort": "low"}}
     assert "openrouter.ai" in h.planner.base_url and list(h.tools) == ["bash"]
-    with pytest.raises(ValueError, match="sets its own models"):
-        agent_for(None, preset="planner", model="m")
     with pytest.raises(ValueError, match="unknown preset"):
         agent_for(None, preset="fastest")
     monkeypatch.setattr(sys, "platform", "darwin")
     with pytest.raises(ValueError, match="not background mode"):
         agent_for(object.__new__(BackgroundEnv), preset="planner")
     monkeypatch.delenv("OPENROUTER_API_KEY")
-    with pytest.raises(ValueError, match="runs on OpenRouter"):
-        ag.preset_harness("planner", None, ag.cfgmod.load())
+    with pytest.raises(ValueError, match="no key for OpenRouter"):
+        ag.preset_harness("planner", None, ag.cfgmod.Config())
+
+
+def test_the_planner_preset_plans_with_your_model_and_points_on_openrouter(monkeypatch):
+    from legato import agent as ag
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "an-key")
+    saved = ag.cfgmod.Config(model="claude-sonnet-5-5", base_url="https://api.anthropic.com/v1", provider="anthropic",
+                             api_key_env="ANTHROPIC_API_KEY")
+    h = agent_for(None, preset="planner", cfg=saved)                     # the saved model plans
+    assert (h.planner.model, h.planner.api_key, h.planner.extra_body) == ("claude-sonnet-5-5", "an-key", None)
+    assert "anthropic.com" in h.planner.base_url
+    assert h.model == "bytedance/ui-tars-1.5-7b" and "openrouter.ai" in h.client.cfg.base_url and h.client.cfg.api_key == "or-key"
+    h = agent_for(None, preset="planner", cfg=saved, model="openai/gpt-6.1-terra", provider="openrouter")
+    assert (h.planner.model, h.planner.api_key) == ("openai/gpt-6.1-terra", "or-key")       # or the one named
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    with pytest.raises(ValueError, match="points with bytedance/ui-tars-1.5-7b on OpenRouter"):
+        agent_for(None, preset="planner", cfg=saved)
 
 
 def test_the_presets_shell_asks_before_what_cant_be_undone(monkeypatch):

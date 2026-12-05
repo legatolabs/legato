@@ -1,15 +1,19 @@
-# Computer use in Claude Code, Codex and Cursor
+# Computer use in Claude Code, Codex, opencode and Cursor
 
 Legato gives your coding agent a desktop. Ask it to operate an app, fill a form, or check what a window shows.
 
 ## Try a first task in Claude Code
 
 ```bash
-pip install legatolabs
-legato setup --mcp claude
+curl -LsSf https://legato.computer/install.sh | sh      # Windows: irm https://legato.computer/install.ps1 | iex
 ```
 
-Start a new session, check that `/mcp` lists **legato**, then ask *“Open example.com in a browser window and tell me the main heading you see on screen.”* Look for a Legato tool call and the answer **Example Domain**.
+It installs Legato and adds it to Claude Code and the other coding agents found here. By hand:
+`uv tool install legatolabs`, then `legato setup --mcp claude`.
+
+No API key is needed: Claude drives the desktop with its own model.
+
+Start a new session, check that `/mcp` lists **legato**, then ask *“Open example.com in a browser window and tell me the page's title.”* Look for a Legato tool call and the answer **Example Domain**.
 
 The server recommends `desktop_run_task` first when its configured model is available. Claude passes the goal in one call and gets the answer and final screen. Without a Legato model, Claude uses `desktop_open` and `desktop_act` with its own model. Registering the server works either way. To turn on delegation, run `legato setup` and reconnect Claude. For a particular Mac background app, the client can open that app first and delegate on its ID.
 
@@ -45,12 +49,20 @@ claude mcp add legato -s user -- legato mcp --local                  # whole scr
 claude mcp add legato -s user -- legato mcp --sandbox my_desktop.py:desktop
 ```
 
+**No prompt per action.** `legato setup --mcp claude` and `--mcp codex` also let the client call Legato's tools
+without asking each time: the `mcp__legato` rule in `~/.claude/settings.json` (`permissions.allow`) and
+`default_tools_approval_mode = "approve"` on Codex's legato server. Without them, Claude Code asks before every
+click, and `claude -p` and `codex exec` refuse the tools. `legato setup --no-allow` leaves the client asking.
+The Kiro link below sets `"autoApprove": ["*"]` for the same reason.
+To undo, delete those lines. On your own screen, Legato still refuses risky shell commands unless the server
+runs with `--yes`.
+
 ## Connect another client
 
-- **Codex or Cursor:** run `legato setup --mcp codex` or `legato setup --mcp cursor`. Codex also accepts `codex mcp add legato -- legato mcp`.
+- **Codex, opencode or Cursor:** run `legato setup --mcp codex`, `--mcp opencode` or `--mcp cursor`. For Codex, setup also forwards `DISPLAY` and `XAUTHORITY` (`env_vars`), which Codex otherwise withholds from MCP servers, so Legato can see a Linux screen. Run it outside Codex's sandbox, which can't write `~/.codex`.
 - **Claude Desktop:** `legato setup --mcp claude-desktop` uses the saved desktop or the OS default. If you install the [Claude Desktop extension](https://github.com/legatolabs/legato/releases/latest/download/legato.mcpb) instead, its own desktop setting defaults to Docker. Start Docker, or choose `local` for your whole screen or `e2b` for a cloud desktop.
 - **Claude Code plugin:** `/plugin install legato --marketplace legatolabs/legato` adds the server, with the desktop `legato setup` saved as above, and two skills.
-- **One click:** [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=legato&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsZWdhdG9sYWJzW21jcF0iLCJsZWdhdG8iLCJtY3AiXX0%3D) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Legato-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522legato%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522--from%2522%252C%2522legatolabs%255Bmcp%255D%2522%252C%2522legato%2522%252C%2522mcp%2522%255D%257D) [![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=legato&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22legatolabs%5Bmcp%5D%22%2C%22legato%22%2C%22mcp%22%5D%2C%22disabled%22%3Afalse%2C%22autoApprove%22%3A%5B%5D%7D)
+- **One click:** [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=legato&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJsZWdhdG9sYWJzW21jcF0iLCJsZWdhdG8iLCJtY3AiXX0%3D) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Legato-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522legato%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522uvx%2522%252C%2522args%2522%253A%255B%2522--from%2522%252C%2522legatolabs%255Bmcp%255D%2522%252C%2522legato%2522%252C%2522mcp%2522%255D%257D) [![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=legato&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22legatolabs%5Bmcp%5D%22%2C%22legato%22%2C%22mcp%22%5D%2C%22disabled%22%3Afalse%2C%22autoApprove%22%3A%5B%22*%22%5D%7D)
   These run `legato mcp` with `uvx`, so they need [uv](https://docs.astral.sh/uv/), and use the desktop `legato setup`
   saved, as above.
 - **Other clients:** the server speaks MCP over stdio. `legato setup` writes the command with its full path, so the
@@ -81,17 +93,21 @@ The shell reply contains the text. For a large or binary export, write to a [mou
 
 When the tool opens its own **local screen or background window**, it releases it after the task. It also cleans up an implicitly opened sandbox on any incomplete run. To inspect a failure or continue a local session, call `desktop_open` first and pass its ID to `desktop_run_task`. A caller-opened desktop stays open across results until the caller closes it or the session ends.
 
+A cancelled visual wait stops polling when its in-flight read returns on server SDKs that handle MCP cancellation. Its screenshot is not recorded or returned as a completed wait.
+
 ## Tool reference
 
 | tool | what it does |
 |---|---|
 | `desktop_open(width, height, url=None, app=None)` | opens a desktop (the configured local window, screen or sandbox); returns its id, size and first screenshot, and `{desktop_id, width, height, started, start_error}` as structured content. `width` and `height` size a new container or cloud desktop (default 1280x800); a real screen keeps its own size, which the result gives. With `url` or `app` it starts that first and returns once the window has drawn (`app` is an app name on macOS, a command on Linux and Windows); one that did not start is marked as a tool error (`isError`) with the reason in `start_error`, and the desktop is open all the same |
-| `desktop_act(desktop_id, action, x, y, text, keys, direction, amount, end_x, end_y, observation="screenshot")` | click, double_click, triple_click, right_click, type, key, scroll, drag or wait, in pixels of the latest screenshot; returns the settled screenshot and how long the screen took |
+| `desktop_act(desktop_id, action, x, y, text, keys, direction, amount, end_x, end_y, observation="screenshot")` | Send input in pixels of the latest screenshot. The default reply includes the settled screen. Use `observation="immediate"` on a local screen to sample a moving scene directly after sending input. |
 | `desktop_screenshot(desktop_id)` | the current screen |
 | `desktop_read(desktop_id, max_chars=8000)` | the window's text without a screenshot, as an outline (`- heading "Counter"`, `- text "Count: 1"`, `- button "+1"`) of at most `max_chars` characters; in a browser, the page with its title and address. In the background on a Mac (the desktop's window, from its Accessibility tree) and on a Windows screen (the foreground window, from UI Automation). A custom desktop can implement `env.read(*, max_chars)` to return the text of its own target. Text waits use that reader too. An optional `env.wait_for_text_change(seconds)` can return early on a target-window notification and must return by the supplied timeout. Legato rereads the text after every wake |
-| `desktop_wait(desktop_id, text=None, timeout_s=10)` | with `text`: waits until the window's text contains it (where `desktop_read` works) and returns the lines that have it; without: waits until the screen differs from the last screenshot and holds still, on any desktop, and returns it. Text that never came is a tool error that says what the window read |
+| `desktop_wait(desktop_id, text=None, timeout_s=10, until="settled", region=None)` | waits for matching window text or a visual change. Text waits return matching lines or a tool error with the last text read. Visual waits return the whole screen and wait for the change to settle by default. Use `until="change"` to see the first detected change and `region` to watch just part of the screen. |
+| `desktop_focus(desktop_id, window)` | brings a window to the front by its title or app name (part of either), instead of clicking the taskbar or dock; a tool error lists the open windows when none matches. On desktops that cannot focus a window it says so |
+| `desktop_verify(desktop_id, expect, file=None)` | read-only: which of the exact strings in `expect` are in the window's text (what `desktop_read` reads) or, with `file`, in a file on the desktop's computer (text, `.docx`, `.xlsx`, `.pptx` or OpenDocument, read through its shell). A missing one is listed with the close miss found instead (`KSTR` where `KSTL` was expected) |
 | `desktop_shell(desktop_id, command, timeout_s=30)` | runs a shell command on the desktop's computer (the container, the sandbox, or yours with `--local` or `--background`, where it is not sandboxed); returns its output and exit code |
-| `desktop_run_task(task, desktop_id=None, model=None, provider=None, base_url=None, api_key_env=None, max_steps=40, timeout_s=None, max_requests=None)` | delegates a GUI task to the configured model or [one you name](#any-model-your-keys). Returns the report, final screen when available, and structured `status`, `answer`, `seconds`, `steps`, `error` and `cost_usd` (where reported). An implicitly opened sandbox that completed the task also returns a [desktop ID for follow-up](#retrieve-a-sandbox-export). Failed, timed-out or errored runs set `isError` in clients with structured results. `timeout_s` includes startup. Opening a desktop or taking a screenshot can finish after the deadline. |
+| `desktop_run_task(task, desktop_id=None, model=None, provider=None, base_url=None, api_key_env=None, max_steps=40, timeout_s=None, max_requests=None, requirements=None)` | delegates a GUI task to the configured model or [one you name](#any-model-your-keys). Returns the report, final screen when available, and structured `status`, `answer`, `seconds`, `steps`, `error` and `cost_usd` (where reported). `requirements` (strings, or `{id, text, values}` with the exact strings each turns on) are kept by the agent, which with a planner or plan mode cannot finish while one is unverified; the reply then adds each one's `status` and `evidence`, `refused_done` and the `unverified` ids. An implicitly opened sandbox that completed the task also returns a [desktop ID for follow-up](#retrieve-a-sandbox-export). Failed, timed-out or errored runs set `isError` in clients with structured results. `timeout_s` includes startup. Opening a desktop or taking a screenshot can finish after the deadline. |
 | `desktop_close(desktop_id)` | stops the desktop (a container or sandbox is deleted; in the background, the browser window the desktop opened is closed, a new document stays open, and the app stays open). A normal server exit releases any desktops it still owns |
 
 - **`desktop_act` lets your agent drive.** Use it when your agent's own model (for example Claude in Claude Code) does
@@ -116,9 +132,19 @@ When the tool opens its own **local screen or background window**, it releases i
   with Playwright's snapshot. On a Mac in the background it reads the window that `desktop_act` works in; on Windows
   the foreground window: an Edge, Chrome or Firefox page, Notepad, a dialog, Settings. It uses the UI Automation that
   PowerShell ships with, so there is nothing to install.
+- **Continuously moving scenes.** On a local screen, in a Mac VM guest, or with a directly attached input and screenshot
+  provider, `desktop_act(desktop_id=id, action="click", x=x, y=y, observation="immediate")` returns one full
+  capture after dispatch. The app may paint the effect in a later frame. Check with `desktop_screenshot` before
+  repeating an input whose effect is unclear. The Python equivalent is `env.act(action, settle=False)`.
+- **`desktop_verify` checks exact strings before you report done.** `desktop_verify(desktop_id=id, expect=["KSTL",
+  "12.5%"])` says which are in the window and which are close misses, so a value retyped wrong is caught.
 - **`desktop_wait` waits for what is on its way.** A window started with `desktop_shell` takes a moment to appear:
   `desktop_wait(text="Sign in")` returns when the window says so, and `desktop_wait()` when the screen has changed
-  and holds still.
+  and holds still. A visual timeout returns the latest frame and says whether a change was seen.
+  For example, if a progress indicator occupies a known rectangle in your last screenshot, use
+  `desktop_wait(desktop_id=id, until="change", region=[240, 180, 600, 220])` to inspect its first visible update.
+  The rectangle uses full-screenshot pixels and excludes the right and bottom edges. The reply shows the whole
+  screenshot, which may still be moving. If the desktop resizes, inspect the new full screenshot to locate the indicator again.
 - **A fixed-sleep baseline:** `legato mcp --fixed-wait 2` sleeps after every action instead of waiting for the screen.
 - **See what the agent did:** `legato mcp --record DIR` saves every screenshot the agent got, with a `log.jsonl` of its
   actions, under `DIR/<desktop_id>/`, including each step of a `desktop_run_task`.

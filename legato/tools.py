@@ -69,6 +69,24 @@ def clip(text: str, max_chars: int) -> str:
     return f"{text[:half]}\n...({len(text) - 2 * half} characters cut)...\n{text[-half:]}"
 
 
+TIMED_OUT = "timed out after {s:g} s; do not retry this command; use the screen or a different command"
+_TIMEOUT_EXIT = re.compile(r"\[exit (?:timeout[^\]]*|124)\]\s*$")
+
+
+def timed_out(out: str) -> bool:
+    """A shell result whose command ran out of time: local_shell's "[exit timeout ...]", GNU timeout's 124."""
+    return bool(_TIMEOUT_EXIT.search(str(out)))
+
+
+def timeout_note(out: str, timeout_s: float) -> str:
+    """`out` with TIMED_OUT just before its exit line when the command ran out of time."""
+    m = _TIMEOUT_EXIT.search(out)
+    if not m:
+        return out
+    head = out[:m.start()].rstrip()
+    return f"{head}\n{TIMED_OUT.format(s=timeout_s)}\n{out[m.start():]}".lstrip("\n")
+
+
 def wrap_command(cmd: str, timeout_s: float) -> str:
     """A command for a remote Linux shell: bash if it is there, stderr folded in, bounded by `timeout`, exit code last.
     The wrapper itself exits 0, so shells that raise on a failed command (E2B) return the output instead."""
@@ -149,7 +167,11 @@ def local_shell(cmd: str, timeout_s: float = 30.0) -> str:
         except subprocess.TimeoutExpired:
             if unix:
                 os.killpg(p.pid, signal.SIGKILL)
-            else:
+            else:       # the whole tree: a program PowerShell started keeps running when only PowerShell is killed
+                try:
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=10)
+                except (OSError, subprocess.SubprocessError):
+                    pass
                 p.kill()
             p.wait()
             code = f"timeout after {timeout_s:g} s"
@@ -159,10 +181,10 @@ def local_shell(cmd: str, timeout_s: float = 30.0) -> str:
 
 
 def bash(target: Union["Env", Callable[[str], Any], None] = None, *, timeout_s: float = 30.0, max_chars: int = 4000,
-         name: str = "bash") -> Tool:
+         name: str = "bash", max_timeout_s: float | None = None) -> Tool:
     """A shell tool. `target`: an `Env` (runs in that desktop's shell: E2B, `attach(shell=...)`, `--sandbox docker`,
     `legato.local()`), a Linux `run(cmd) -> output` function, or None for this computer (bash; PowerShell on
-    Windows)."""
+    Windows). With `max_timeout_s`, a call may give its own `timeout_s` (default `timeout_s`, at most that)."""
     run: Callable[[str, float], str]
     if target is None:
         run = local_shell
@@ -180,11 +202,18 @@ def bash(target: Union["Env", Callable[[str], Any], None] = None, *, timeout_s: 
         cmd = args.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
             return "error: give a command"
-        return clip(run(cmd, timeout_s), max_chars)
+        t = timeout_s
+        if max_timeout_s is not None and isinstance(args.get("timeout_s"), (int, float)):
+            t = min(max(float(args["timeout_s"]), 1.0), max_timeout_s)
+        return clip(timeout_note(run(cmd, t), t), max_chars)
 
+    props: dict = {"command": {"type": "string", "description": "The shell command"}}
+    if max_timeout_s is not None:
+        props["timeout_s"] = {"type": "number", "description": f"seconds before it is stopped: default {timeout_s:g}, "
+                                                               f"at most {max_timeout_s:g}; ask for more only when a "
+                                                               "command is known to be slow"}
     return Tool(name, POWERSHELL_HINT if windows else BASH_HINT,
-                {"type": "object", "required": ["command"],
-                 "properties": {"command": {"type": "string", "description": "The shell command"}}},
+                {"type": "object", "required": ["command"], "properties": props},
                 handler, runs="PowerShell" if windows else "bash")
 
 
@@ -287,6 +316,8 @@ def applescript(target: Union["Env", Callable[[str], Any], None] = None, *, time
             if code != "0":
                 return failed(apps, f"did not compile, so nothing ran:\n{out}")
             out, code = _exit_of(run(f"osascript {shlex.quote(path + '.scpt')}", timeout_s))
+            if code.startswith("timeout") or code == "124":
+                return failed(apps, f"compiled, then failed when it ran ({TIMED_OUT.format(s=timeout_s)}):\n{out}")
             if code != "0":
                 return failed(apps, f"compiled, then failed when it ran (exit {code}):\n{out}")
             text = f"ran (exit 0). Result:\n{out or '(nothing)'}"
@@ -305,4 +336,5 @@ def applescript(target: Union["Env", Callable[[str], Any], None] = None, *, time
         handler)
 
 
-__all__ = ["Tool", "ToolCall", "applescript", "bash", "clip", "dictionary_summary", "local_shell", "wrap_command"]
+__all__ = ["TIMED_OUT", "Tool", "ToolCall", "applescript", "bash", "clip", "dictionary_summary", "local_shell",
+           "timed_out", "timeout_note", "wrap_command"]

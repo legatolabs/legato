@@ -97,9 +97,9 @@ def foreground_claim(path: Path) -> Iterator[None]:
 
 
 class GuestScreen(LocalEnv):
-    def act(self, action: Action) -> Obs:
+    def act(self, action: Action, *, settle: bool = True) -> Obs:
         verify_console()
-        return super().act(action)
+        return super().act(action, settle=settle)
 
     def observe(self) -> Obs:
         verify_console()

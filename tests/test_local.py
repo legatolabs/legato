@@ -72,6 +72,37 @@ def test_actions_map_to_pyautogui():
                            ("dragTo", (3, 4), {"duration": 0.3, "button": "left"}), ("write", ("hi",), {"interval": 0.005})]
 
 
+def test_x11_text_uses_the_active_layout_for_angle_brackets():
+    from types import SimpleNamespace
+    import pytest
+    X = pytest.importorskip("Xlib.X")
+
+    e = env()
+    e._x11_gui = True
+    group = 1
+    modifiers = 0
+    row = [ord(","), ord(";"), ord("<"), ord(">")]
+    calls = e.gui.calls
+    root = SimpleNamespace(query_pointer=lambda: SimpleNamespace(mask=(group << 13) | modifiers))
+    conn = SimpleNamespace(screen=lambda: SimpleNamespace(root=root), get_keyboard_mapping=lambda code, count: [row],
+                           xtest_fake_input=lambda event, code: calls.append((event, code)), sync=lambda: None)
+    e.gui.platformModule = SimpleNamespace(_display=conn, keyboardMapping={"<": 94, "shift": 50})
+    e._type("a<<b>")
+    press = [("failSafeCheck", ()), (X.KeyPress, 94), (X.KeyRelease, 94)]
+    assert calls == [("write", ("a",), {"interval": 0.005}), *press, *press,
+                     ("write", ("b",), {"interval": 0.005}), ("failSafeCheck", ()),
+                     (X.KeyPress, 50), (X.KeyPress, 94), (X.KeyRelease, 94), (X.KeyRelease, 50)]
+    calls.clear()
+    modifiers = X.ShiftMask             # a modifier held by the person belongs to them
+    e._type(">")
+    assert calls == press
+    modifiers = 0
+    calls.clear()
+    row[2:] = [ord(","), ord("<")]  # on a shifted comma the backend already gives the correct result
+    e._type("a<b")
+    assert calls == [("write", ("a<b",), {"interval": 0.005})]
+
+
 def test_triple_click_is_three_quick_clicks():
     e = env()
     e.act(Action("triple_click", x=10, y=20))
@@ -438,3 +469,83 @@ def test_linux_screen_without_x11_display_fails_before_input(monkeypatch):
     monkeypatch.delenv("DISPLAY", raising=False)
     with pytest.raises(DesktopStartError, match="X11 display.*--desktop docker"):
         LocalEnv()
+
+
+def test_a_trimmed_environment_still_finds_the_only_x_display(tmp_path):
+    # Codex starts MCP servers without DISPLAY: the one X server's socket names it
+    from legato.local import find_x11_display
+    sockets = tmp_path / "x11"
+    sockets.mkdir()
+    (sockets / "X0").touch()
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".Xauthority").touch()
+    assert find_x11_display({"HOME": str(home)}, str(sockets)) == {"DISPLAY": ":0"}
+    assert find_x11_display({"HOME": str(home), "DISPLAY": ":5"}, str(sockets)) == {}
+    (sockets / "X1").touch()                        # two servers: which one is the person's is unknown
+    assert find_x11_display({"HOME": str(home)}, str(sockets)) == {}
+    assert find_x11_display({"HOME": str(home)}, str(tmp_path / "none")) == {}
+
+
+def test_no_xauthority_anywhere_means_an_empty_one(tmp_path, monkeypatch):
+    # python-xlib will not connect when ~/.Xauthority is missing, even to a display with no access control
+    from legato.local import find_x11_display
+    monkeypatch.setattr("os.path.exists", lambda p: False)
+    got = find_x11_display({"HOME": str(tmp_path), "DISPLAY": ":0"}, str(tmp_path))
+    assert got == {"XAUTHORITY": __import__("os").devnull}
+
+
+def test_the_terminal_is_found_among_this_programs_parents(monkeypatch):
+    import os
+    from legato.local import _ancestors, hide_x11_terminal
+    if sys.platform.startswith("linux"):
+        chain = _ancestors(os.getpid())
+        assert chain[0] == os.getpid() and os.getppid() in chain
+    monkeypatch.delenv("DISPLAY", raising=False)
+    restore = hide_x11_terminal()                  # no X server: nothing hidden, nothing to restore
+    restore()
+
+
+def test_no_typing_into_the_terminal_that_runs_the_agent():
+    """A model on a Linux screen clicked the hidden terminal in the taskbar and typed `libreoffice --calc` and
+    Ctrl+C into it, which stopped the coding agent that had started it."""
+    import pytest
+    from legato import safety
+    e = env()
+    front = {"yes": True}
+    show = lambda: None  # noqa: E731
+    show.in_front = lambda: front["yes"]
+    e.show_terminal = show
+    for a in (Action("type", text="libreoffice --calc\n"), Action("key", keys="ctrl+c")):
+        with pytest.raises(safety.Unavailable, match="terminal that runs this agent"):
+            e.act(a)
+    e.act(Action("click", x=10, y=10))                  # a click is fine: it can take the focus away
+    front["yes"] = False
+    e.act(Action("type", text="hello"))
+
+
+def test_mac_focus_window_activates_the_app_then_raises_the_titled_window(monkeypatch):
+    import importlib
+    lo = importlib.import_module("legato.local")
+    wins = [("Finder", ""), ("TextEdit", "Untitled"), ("TextEdit", "Report.rtf"), ("Numbers", "Deal model")]
+    assert lo.pick_window("textedit", wins) == ("TextEdit", "")
+    assert lo.pick_window("Report.rtf", wins) == ("TextEdit", "Report.rtf")
+    assert lo.pick_window("deal", wins) == ("Numbers", "Deal model")
+    assert lo.pick_window("Finder.app", wins) == ("Finder", "") and lo.pick_window("Keynote", wins) is None
+    ran, up = [], []
+    code = [0]
+    monkeypatch.setattr(lo.subprocess, "run",
+                        lambda cmd, **kw: ran.append(cmd) or lo.subprocess.CompletedProcess(cmd, code[0]))
+    e = env(mac=True)
+    monkeypatch.setattr(lo, "mac_windows", lambda timeout_s=5.0: wins)
+    monkeypatch.setattr(e, "_activate", lambda app: up.append(app) or True)
+    assert e.focus_window("Report.rtf") == "focused TextEdit: Report.rtf"
+    assert up == ["TextEdit"] and ran[-1][-2:] == ["TextEdit", "Report.rtf"]
+    assert e.focus_window("Finder") == "focused Finder" and len(ran) == 1
+    code[0] = 1
+    assert e.focus_window("Report.rtf") == "could not raise the window Report.rtf of TextEdit"
+    said = e.focus_window("Keynote")
+    assert said.startswith("not found: Keynote; open windows: Finder, TextEdit: Untitled")
+    monkeypatch.setattr(e, "_activate", lambda app: False)
+    assert e.focus_window("Finder") == "could not bring Finder to the front"
+    assert env(mac=False).focus_window("Finder") == "focus_window is not available on this desktop"

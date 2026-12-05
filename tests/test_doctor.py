@@ -177,3 +177,12 @@ def test_doctor_prints_ascii_where_stdout_is_not_utf8(plain, monkeypatch):
     doctor.main([])
     sys.stdout.flush()
     assert buf.getvalue().isascii() and b"m/x - " in buf.getvalue()
+
+
+def test_doctor_reports_whether_this_install_has_the_native_helper(monkeypatch):
+    import legato.env as E
+    monkeypatch.delenv("LEGATO_HELPER", raising=False)
+    monkeypatch.delenv("LEGATO_HELPER_BIN", raising=False)
+    monkeypatch.setattr(E, "NATIVE_DIR", E.Path("/nonexistent"))
+    c = doctor.checks()
+    assert c["native_helper"]["ok"] is False and "native/build.sh" in c["native_helper"]["fix"]

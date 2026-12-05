@@ -42,6 +42,8 @@ from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError, RequestBud
 from legato.safety import Denied, Stopped, Unavailable, NeedsYes
 from legato.tools import Tool, ToolCall
 from legato import plan as plans
+from legato.requirements import NOTE as REQUIREMENTS_NOTE
+from legato.requirements import UNDO_NOTE, Requirements, undos, watches
 
 if TYPE_CHECKING:
     from legato.delegate import Planner
@@ -302,8 +304,7 @@ class Episode:
     mw: int
     mh: int
     turns: list = field(default_factory=list)   # {"role": "user", "pngs": [b64...]} / {"role": "assistant", "text"}
-    last_png: bytes | None = None               # change_log: the screen the model saw last, and its text lines
-    last_lines: list | None = None
+    requirements: Requirements = field(default_factory=Requirements)   # plan mode: kept and shown at every call
 
 
 @dataclass
@@ -319,6 +320,8 @@ class Plan:
     cut_off: bool = False       # the reply hit the token limit before any action (a thinking model ran out of room)
     invalid: str = ""           # plan mode: why a step could not be read; it and the steps after it did not run
     handoff: bool = False       # yield to the person after the preceding steps finish
+    warnings: list = field(default_factory=list)  # plan mode: requirements not taken, shown with this plan's results
+    reqs: Requirements | None = None              # plan mode: the run's requirements (Episode.requirements)
 
 
 # How a run ended (RunResult.status); docs/python.md has the table of what to do about each:
@@ -339,6 +342,24 @@ class Usage(TypedDict):
     cached: int
     cost_usd: float
     complete: bool
+
+
+def _no_stats() -> dict:
+    return {"switch_only_s": 0.0, "shell_timeouts": 0, "per_app_s": {}, "undo_bursts": 0}
+
+
+REPEAT_TIMEOUT = "not run: this command already timed out twice in this run; use the screen or a different command"
+
+
+def _count_app(stats: dict, env: Env, seconds: float) -> None:
+    """Add a turn's seconds to the app in front, when the desktop can tell (Env.foreground)."""
+    try:
+        app = env.foreground()
+    except Exception:  # noqa: BLE001 - telemetry only
+        app = None
+    if app:
+        per = stats.setdefault("per_app_s", {})
+        per[app] = round(per.get(app, 0.0) + seconds, 2)
 
 
 def _no_usage() -> Usage:
@@ -380,6 +401,11 @@ class RunResult:
     planner: dict = field(default_factory=dict)   # with a planner: its calls, by trigger, seconds, tokens, cost, notes
     trace: list = field(default_factory=list)     # each turn, in order (with a planner: each planner call too)
     status: RunStatus = "error"  # how it ended (RunStatus above); every run sets it
+    requirements: list = field(default_factory=list)  # with a planner or plan=True: the task's requirements at the end
+    refused_done: int = 0       # done calls refused while a requirement was not verified
+    # switch_only_s: seconds of batches that only switched windows (legato.bounce); shell_timeouts; per_app_s:
+    # seconds per app in front, where the desktop can tell; undo_bursts: batches with 3 or more undo keys
+    stats: dict = field(default_factory=_no_stats)
 
     def report(self) -> str:
         tot = {k: sum(t.get(k, 0.0) for t in self.timings) for k in ("model_s", "act_s", "settle_s", "obs_s", "tool_s")}
@@ -402,7 +428,20 @@ class RunResult:
                  f"screenshots {tot['obs_s']:.1f} s ({share(tot['obs_s'])})"]
         if tot["tool_s"]:
             parts.append(f"tools {tot['tool_s']:.1f} s ({share(tot['tool_s'])})")
-        return f"{head}\n" + dot().join(parts + [f"other {other:.1f} s"])
+        return f"{head}\n" + dot().join(parts + [f"other {other:.1f} s"]) + self._stats_line()
+
+    def _stats_line(self) -> str:
+        st = self.stats or {}
+        bits = []
+        if st.get("switch_only_s"):
+            bits.append(f"{st['switch_only_s']:.1f} s switching windows without acting")
+        for k, one in (("shell_timeouts", "shell timeout"), ("undo_bursts", "undo burst")):
+            if st.get(k):
+                bits.append(f"{st[k]} {one}{'s' if st[k] != 1 else ''}")
+        apps = sorted((st.get("per_app_s") or {}).items(), key=lambda kv: -kv[1])[:5]
+        if apps:
+            bits.append("by app: " + ", ".join(f"{a[:40]} {v:.1f} s" for a, v in apps))
+        return f"\n{'; '.join(bits)}." if bits else ""
 
 
 class _Limits:
@@ -475,10 +514,9 @@ class Harness:
                  screenshot_action: bool = False, model_size: str | tuple | None = "auto",
                  cache_breakpoints: bool | None = None, extra_body: dict | None = None, profile: str = "legato",
                  tools: list[Tool] | None = None, plan: bool = False, plan_max_steps: int = 12,
-                 end_fix: bool = False, change_log: bool = False, hedge_after_s: float | None = None,
-                 plan_trust_first_click: bool = False, ocr_cache: bool = False,
-                 ocr_near: bool = False, strict_done: bool = False, image_format: str = "jpeg", jpeg_quality: int = 85,
-                 change_log_lines: int = 15, change_log_turns: int | None = None, progress_note: bool = False,
+                 end_fix: bool = False, hedge_after_s: float | None = None, ocr_cache: bool = False,
+                 strict_done: bool = False, image_format: str = "jpeg", jpeg_quality: int = 85,
+                 progress_note: bool = False,
                  history_scale: float | None = None, planner: "Planner | None" = None, ask_answer: bool | None = None,
                  on_auth_handoff: Callable[[], bool] | None = None):
         """plan: one `plan` tool whose steps (screen actions, click_text, shell through the `bash` tool in `tools`,
@@ -537,12 +575,6 @@ class Harness:
         self._labels: bool | None = None              # plan mode: whether the screen's text can be read here
         self.image_format, self.jpeg_quality = image_format, jpeg_quality
         self._jpeg: dict[str, str] = {}               # PNG b64 -> JPEG b64: each kept screenshot is encoded once
-        # change_log: each turn carries the text that appeared and went on the screen (macOS Vision), so the history
-        # holds earlier screens as text and image_max can be 1. Older screenshots then go one at a time (fold=1).
-        self.change_log = change_log
-        # change_log_lines: at most this many appeared and gone lines a turn; change_log_turns: only the newest N
-        # turns keep their change text (older ones say it was left out), so a long task's prompt stops growing
-        self.change_log_lines, self.change_log_turns = max(1, change_log_lines), change_log_turns
         # progress_note: each plan carries `progress`, one line of what is done and what is left; it stays in the
         # history as the model's own memory when older screenshots go
         self.progress_note = progress_note
@@ -550,26 +582,19 @@ class Harness:
         # quarter of the image tokens); clicks are on the newest, so they are unaffected
         self.history_scale = history_scale
         self._scaled: dict[tuple, str] = {}
-        # planner: a stronger model plans and checks, this harness's model executes one step at a time with a short
-        # context (legato/delegate.py); run() then delegates
+        # planner: a stronger model names the actions and this harness's model points (legato/point.py)
         self.planner = planner
+        self._timeouts: dict = {}                # (tool, command) -> times it timed out this run
+        self._stats: dict | None = None          # the running result's stats
         self.on_usage = None                  # called with each pointer call's usage (legato/point.py), for a cost meter
         # hedge_after_s: a call with no reply after this many seconds is sent again, and the first reply wins (the
         # provider stalls now and then: 25 calls of 12-66 s with short replies in our tests)
         self.hedge_after_s = hedge_after_s
-        # plan_trust_first_click: a labelled click before any step of its plan has acted clicks where the model
-        # aimed, without reading the screen (it is the screen the model just saw)
-        self.plan_trust_first_click = plan_trust_first_click
         if ocr_cache:                         # a still screen is read once (the VM's reader takes ~1 s a read)
             plans.OCR_CACHE = True
-        # ocr_near: a labelled click reads the box around the model's coordinate first, the whole screen only when
-        # the label is not in it
-        self.ocr_near = ocr_near
         # strict_done: done in the same plan counts only after a shell or applescript step that exits 0 and printed
         # what it checked; a wait_for does not count (plans.STRICT_DONE_SWAPS says so in the prompt)
         self.strict_done = strict_done
-        if change_log:
-            self.fold = 1
         self.max_batch = max(1, max_batch) if max_batch else None
         self.temperature, self.max_tokens, self.native_tools, self.system = temperature, max_tokens, native_tools, system
         self.screenshot_each_action, self.end_on_text, self.screenshot_action = (screenshot_each_action, end_on_text,
@@ -611,7 +636,7 @@ class Harness:
             png = resize_png(png, (ep.mw, ep.mh))
         return base64.b64encode(png).decode()
 
-    def _messages(self, task: str, w: int, h: int, turns: list) -> list:
+    def _messages(self, task: str, w: int, h: int, turns: list, pinned: str = "") -> list:
         """System + task, then one user turn per observation and one assistant turn per reply. Old screenshots are
         replaced by a placeholder `fold` at a time, so the prefix stays identical for several turns."""
         if self.plan_mode:
@@ -627,6 +652,7 @@ class Harness:
                              "end the plan with auth_handoff. The person completes it in the app.")
             if self.progress_note:
                 sys_text += plans.PROGRESS_NOTE
+            sys_text += REQUIREMENTS_NOTE.format(action='a type_value step (ref "R1.ticker")')
         else:
             sys_text = (self.system or SYSTEM).format(w=w, h=h, coords=COORDS[self.coords], batch=self.max_batch or "several")
         if not self.native_tools:
@@ -635,31 +661,26 @@ class Harness:
             sys_text += "\n" + self._tools_prompt()
         n_img = sum(len(t.get("pngs") or [t["png_b64"]]) for t in turns if t["role"] == "user")
         excess = max(0, n_img - self.image_max) if self.image_max is not None else 0
-        drop = -(-excess // self.fold) * self.fold if excess else 0     # round up to a whole chunk
+        # round up to a whole chunk, but never past the newest screenshot: with image_max below fold a whole chunk
+        # used to drop every screenshot on some turns, and the model spent those turns asking for one
+        chunk = max(1, min(self.fold, self.image_max or 1))
+        drop = min(-(-excess // chunk) * chunk, n_img - 1) if excess else 0
         msgs, seen, first = [{"role": "system", "content": sys_text}], 0, True
-        users = sum(1 for t in turns if t["role"] == "user")
-        u = 0
         for t in turns:
             if t["role"] == "user":
-                u += 1
-                parts = [{"type": "text", "text": f"Task: {task}"}] if first else []
+                parts = [{"type": "text", "text": f"Task: {task}" + (f"\n\n{pinned}" if pinned else "")}] if first else []
                 first = False
                 if t.get("note"):
                     parts.append({"type": "text", "text": t["note"]})
                 for text in t.get("results") or []:
                     parts.append({"type": "text", "text": text})
-                if t.get("change"):
-                    keep_change = self.change_log_turns is None or users - u < self.change_log_turns
-                    parts.append({"type": "text", "text": t["change"] if keep_change else
-                                  "(what changed on this older screen is left out)"})
                 pngs = t.get("pngs") or [t["png_b64"]]
                 for j, b64 in enumerate(pngs):
                     seen += 1
                     if len(pngs) > 1:
                         parts.append({"type": "text", "text": f"(screenshot after action {j + 1})"})
                     if seen <= drop:
-                        parts.append({"type": "text", "text": "(older screenshot omitted)" if not self.change_log else
-                                      "(older screenshot omitted: what changed is in the text)"})
+                        parts.append({"type": "text", "text": "(older screenshot omitted)"})
                     elif self.history_scale and seen < n_img:
                         parts.append({"type": "image_url", "image_url": {"url": self._scaled_url(b64)}})
                     else:
@@ -729,31 +750,9 @@ class Harness:
     def begin(self, task: str, png: bytes) -> Episode:
         w, h = png_size(png)
         mw, mh = self._size(w, h)
-        ep = Episode(task, w, h, mw, mh)
+        ep = Episode(task, w, h, mw, mh, requirements=Requirements(watch=watches(task)))
         ep.turns.append({"role": "user", "pngs": [self._png(ep, png)]})
-        ep.last_png = png
         return ep
-
-    def _changes(self, ep: Episode, png: bytes) -> str | None:
-        """change_log: the text that appeared and went on the screen since the model last saw it, or None when the
-        screen's text cannot be read here."""
-        t = time.monotonic()
-        try:
-            if ep.last_lines is None and ep.last_png is not None:
-                ep.last_lines = plans.screen_lines(ep.last_png)
-            now = plans.screen_lines(png)
-        except Exception:  # noqa: BLE001 - no text reader (not macOS): the screenshot alone
-            return None
-        finally:
-            ep.change_s = getattr(ep, "change_s", 0.0) + time.monotonic() - t
-        before = ep.last_lines or []
-        ep.last_png, ep.last_lines = png, now
-        w, h = png_size(png)
-        sx, sy = (1000.0 / w, 1000.0 / h) if self.coords == "norm1000" else (ep.mw / w, ep.mh / h)
-
-        def place(ls):                            # where the model would click: its own coordinates
-            return [(t, round(x * sx), round(y * sy)) for t, x, y in ls]
-        return plans.describe_changes(place(before), place(now), most=self.change_log_lines)
 
     def _parse(self, args: dict, ep: Episode) -> tuple[Action | None, str]:
         if self.coords == "norm1000":
@@ -770,7 +769,8 @@ class Harness:
 
     def decide(self, ep: Episode) -> Plan:
         """One model call: the actions to run next. Raises PolicyError when the call fails."""
-        msgs = self._messages(ep.task, ep.mw, ep.mh, ep.turns)
+        msgs = self._messages(ep.task, ep.mw, ep.mh, ep.turns,
+                              pinned=ep.requirements.pinned() if self.plan_mode else "")
         names = CLAUDE_STYLE_ACTIONS + (["screenshot"] if self.screenshot_action else [])
         if self.plan_mode:
             extra = {n: t.parameters for n, t in self.tools.items() if n not in ("bash", "applescript")}
@@ -859,10 +859,13 @@ class Harness:
     def _decide_plan(self, rec: dict, msgs: list, ep: Episode) -> Plan:
         """A plan reply: its steps, in order, as Action / ToolCall / plans.FindClick / plans.WaitFor; done or fail last
         (asked for: run() decides whether it counts)."""
-        plan = Plan(rec, msgs, [], [])
+        plan = Plan(rec, msgs, [], [], reqs=ep.requirements)
         text = (rec.get("content") or "").strip()
         if text and rec.get("tool_calls"):
             plan.reply.append(text[:2000])
+        items = plans.plan_requirements(rec)
+        if items is not None:
+            plan.warnings = ep.requirements.merge(items)
         if self.progress_note:
             note = _progress(rec)
             if note:
@@ -906,12 +909,29 @@ class Harness:
                     break
                 plan.actions.append(ToolCall("applescript", {k: st[k] for k in ("script", "check") if st.get(k)}))
                 continue
+            if kind == "type_value":
+                ref = str(st.get("ref") or st.get("text") or "")
+                v = ep.requirements.value(ref)
+                if v is None:
+                    plan.invalid = f'there is no stored value "{ref}"'
+                    break
+                plan.actions.append(Action("type", text=v))
+                continue
+            if kind == "focus":
+                title = str(st.get("text") or st.get("window") or "").strip()
+                if not title:
+                    plan.invalid = "focus needs text: the window title or app name"
+                    break
+                plan.actions.append(ToolCall("focus", {"window": title}))
+                continue
             if kind == "shell":
                 if shell is None or not isinstance(st.get("command"), str):
                     plan.invalid = ("shell needs a command" if shell is not None else
                                     "there is no shell step in this run: use the screen (keys, typing, clicks)")
                     break
-                plan.actions.append(ToolCall("bash", {"command": st["command"]}))
+                t = st.get("timeout_s")
+                plan.actions.append(ToolCall("bash", {"command": st["command"], **(
+                    {"timeout_s": float(t)} if isinstance(t, (int, float)) and not isinstance(t, bool) else {})}))
             elif kind in ("click_text", "wait_for"):
                 label = str(st.get("text") or "").strip()
                 if not label or not labels:
@@ -967,24 +987,31 @@ class Harness:
             t = time.monotonic()
             try:
                 png = look()
-                if self.ocr_near and near is not None:
-                    xy = plans.find_text_near(png, label, near)
-                    if xy:
-                        timing["found_near"] = timing.get("found_near", 0) + 1
-                        return xy, png
                 return plans.find_text(png, label, near), png
             finally:
                 timing["find_s"] = timing.get("find_s", 0.0) + time.monotonic() - t
         checked_screen = None
         n = len(plan.actions)
+        reqs, warned, undone = plan.reqs, list(plan.warnings), 0
         for i, st in enumerate(plan.actions, 1):
             checked_screen = None
             try:
-                if isinstance(st, ToolCall):
+                if isinstance(st, ToolCall) and st.name == "focus":
+                    out = env.focus_window(st.args["window"])
+                    results.append(f"focus result:\n{out}")
+                    if reqs is not None:
+                        reqs.observe(out)
+                    changed, check = True, None
+                    if not out.startswith("focused"):
+                        stop = f"step {i} (focus): {out[:300]}"
+                        break
+                elif isinstance(st, ToolCall):
                     t = time.monotonic()
                     out = self.call_tool(st)
                     timing["tool_s"] = timing.get("tool_s", 0.0) + time.monotonic() - t
                     results.append(f"{st.name} result:\n{out}")
+                    if reqs is not None:
+                        reqs.observe(out)
                     changed = True
                     check = not plans.tool_failed(out)
                     if check and self.strict_done and not plans.printed(out):
@@ -1007,11 +1034,7 @@ class Harness:
                         stop = f'step {i}: "{st.text}" did not appear within {st.timeout_s:g} s'
                         break
                 elif isinstance(st, plans.FindClick):
-                    if self.plan_trust_first_click and not changed and st.fallback is not None:
-                        xy = st.fallback                # nothing has acted yet: the screen is the one the model saw
-                        timing["label_trusted"] = timing.get("label_trusted", 0) + 1
-                    else:
-                        xy, _ = find(st.text, st.near or last_xy)
+                    xy, _ = find(st.text, st.near or last_xy)
                     if xy and st.fallback is not None:
                         timing["label_found"] = timing.get("label_found", 0) + 1
                     if not xy and st.fallback is not None:   # not there: the click the model aimed, if still safe
@@ -1032,6 +1055,10 @@ class Harness:
                         break
                     acted(env.act(st))
                     changed, check = True, None
+                    if reqs is not None and st.type == "type" and st.text:
+                        warned += reqs.near_misses(st.text)
+                    if st.type == "key":
+                        undone += undos(st.keys or "")
                     if st.x is not None:
                         last_xy = (st.x, st.y)
             except RuntimeError as e:          # no text reader here
@@ -1052,6 +1079,14 @@ class Harness:
                               "done was not taken: it counts only in a plan of its own, once you have seen the "
                               "screen your steps left.") + " Look at the screen, then call done if it is finished.")
             plan.done = False
+        if plan.done and reqs:
+            refusal = reqs.gate()
+            if refusal:
+                notes.append(refusal)
+                plan.done = False
+        if undone >= 3:
+            warned.append(UNDO_NOTE.format(n=undone))
+        notes += [f"Warning: {w}" for w in warned]
         if plan.failed and stop:                # fail was never reached: the model sees why the plan stopped first
             plan.failed = False
         timing["plan_steps"], timing["plan_ran"] = n, ran
@@ -1082,10 +1117,6 @@ class Harness:
         turn = {"role": "user", "pngs": encoded}
         if results:
             turn["results"] = list(results)
-        if self.change_log and pngs:
-            change = self._changes(ep, pngs[-1])
-            if change:
-                turn["change"] = change
         if plan.cut_off:            # a thinking model ran out of tokens mid-reasoning on 22% of turns (docs/benchmarks.md)
             turn["note"] = CUT_OFF_NOTE
         if note:
@@ -1094,16 +1125,27 @@ class Harness:
 
     # ------------------------------------------------------------ the loop
     def call_tool(self, call: ToolCall) -> str:
-        """Run one tool call. A handler that raises is reported to the model, not raised."""
+        """Run one tool call. A handler that raises is reported to the model, not raised. A command that timed out
+        twice in this run is not run again."""
+        from legato.tools import timed_out
+        cmd = call.args.get("command", call.args.get("script")) if isinstance(call.args, dict) else None
+        key = (call.name, cmd) if isinstance(cmd, str) else None
+        if key is not None and self._timeouts.get(key, 0) >= 2:
+            return REPEAT_TIMEOUT
         try:
-            return str(self.tools[call.name].handler(call.args))
+            out = str(self.tools[call.name].handler(call.args))
         except Exception as e:  # noqa: BLE001 - the model sees the error and can try something else
             return f"error: {type(e).__name__}: {str(e)[:500]}"
+        if key is not None and (timed_out(out) or out.startswith("compiled, then failed when it ran (timed out")):
+            self._timeouts[key] = self._timeouts.get(key, 0) + 1
+            if self._stats is not None:
+                self._stats["shell_timeouts"] = self._stats.get("shell_timeouts", 0) + 1
+        return out
 
     def run(self, task: str, env: Env, max_steps: int = 40, on_step: Callable | None = None, *,
             timeout_s: float | None = None, cancel: threading.Event | None = None,
             raise_desktop_errors: bool = True, max_cost_usd: float | None = None, max_requests: int | None = None,
-            record_dir: str | os.PathLike | None = None) -> RunResult:
+            record_dir: str | os.PathLike | None = None, requirements: list[dict] | None = None) -> RunResult:
         """Run `task` on an attached desktop. on_step(turn, actions, timing) is called after each model turn: actions
         are the Action and ToolCall objects it ran, and timing its seconds, with timing["usage"] the run's usage so
         far (legato.Usage: tokens and cost) and timing["screenshot"] the saved screen's path with record_dir.
@@ -1123,8 +1165,11 @@ class Harness:
         thread) the run ends before its next model call with status "cancelled". Both keep the steps, actions and
         usage so far. raise_desktop_errors: a desktop that fails (a screenshot or an action raises) raises out of
         run(), as it always has; False returns it as a result with status "error" (what legato.run and `legato run`
-        do). An exception raised by on_step is always raised."""
+        do). An exception raised by on_step is always raised. requirements: items ({id, text, values, status}) the
+        run starts with, kept and checked as the planner's own (legato.requirements); result.requirements has them at
+        the end."""
         res, t0 = RunResult(task), time.monotonic()
+        self._timeouts, self._stats = {}, res.stats
         lim = _Limits(timeout_s, cancel, max_cost_usd, os.fspath(record_dir) if record_dir else None,
                       max_requests=max_requests)
         clients = [self.client]
@@ -1149,14 +1194,12 @@ class Harness:
             with awake_for_run(env):
                 if lim.hit(res):                        # cancelled or out of time before it started
                     pass
-                elif self.planner is not None and self.planner.style == "point":
-                    from legato.point import run_pointed
-                    run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
                 elif self.planner is not None:
-                    from legato.delegate import run_delegated
-                    run_delegated(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim)
+                    from legato.point import run_pointed
+                    run_pointed(self, task, env, max_steps=max_steps, on_step=step, res=res, limits=lim,
+                                requirements=requirements)
                 else:
-                    self._loop(task, env, max_steps, step, res, lim)
+                    self._loop(task, env, max_steps, step, res, lim, requirements)
         except Exception as e:  # noqa: BLE001 - the desktop failed: returned with what was done so far, if asked
             if raise_desktop_errors or mine:
                 raise
@@ -1173,7 +1216,8 @@ class Harness:
                 res.error = f"max_steps ({max_steps}) ran out before the model called done"
         return res
 
-    def _loop(self, task: str, env: Env, max_steps: int, on_step, res: RunResult, lim: _Limits) -> None:
+    def _loop(self, task: str, env: Env, max_steps: int, on_step, res: RunResult, lim: _Limits,
+              requirements: list[dict] | None = None) -> None:
         """run() without a planner: one model turn, then its actions, until done, fail or a limit."""
         res.status = "max_steps"                    # unless a turn ends it first
         obs = env.observe()
@@ -1181,6 +1225,8 @@ class Harness:
         if ask and self.ask_answer is None and ANSWER_NOTE not in task:
             task += ANSWER_NOTE                     # a question: the answer is asked for in done's text
         ep = self.begin(task, obs.screenshot)
+        if requirements:
+            ep.requirements.merge(requirements)
         lim.shot(obs.screenshot, "start.png")
         seen = obs.screenshot                       # the screenshot the model plans on
         idle = 0                                    # replies in a row with no action (end_fix)
@@ -1188,6 +1234,8 @@ class Harness:
         if self.plan_mode:                          # the text reader loads its model once (~10 s): during the first call
             threading.Thread(target=plans.warm_up, args=(obs.screenshot,), daemon=True).start()
         asked = -1                                  # the turn that asks for the answer a done left out (ask_answer)
+        from legato.bounce import Bounce, batch_seconds
+        bounce = Bounce()
         for turn in range(max_steps):
             if lim.hit(res):
                 if turn == asked:                   # it had called done: it ends done, without the answer
@@ -1260,7 +1308,10 @@ class Harness:
                 silent = not plan.rec.get("tool_calls") and not plans._objects(str(plan.rec.get("content") or ""))
                 if silent and not plan.actions and not plan.done and not plan.failed and not plan.cut_off:
                     idle += 1
-                    if idle >= 2:                   # it has said it is finished, twice, without the done action
+                    refusal = ep.requirements.gate() if idle >= 2 and ep.requirements else None
+                    if refusal:                     # finished, it says, with requirements still open
+                        idle, results = 0, list(results or []) + [refusal]
+                    elif idle >= 2:                 # it has said it is finished, twice, without the done action
                         plan.done, timing["ended"] = True, "no action twice"
                     else:
                         results = list(results or []) + [END_NOTE]
@@ -1273,6 +1324,13 @@ class Harness:
             res.timings.append(timing)
             if pngs:
                 seen = pngs[-1]
+            seconds = batch_seconds(timing)
+            switching = bounce.batch(ran, pngs, seconds)
+            res.stats["switch_only_s"] = round(bounce.switch_only_s, 2)
+            res.stats["undo_bursts"] = bounce.undo_bursts
+            _count_app(res.stats, env, seconds)
+            if switching:
+                results = list(results or []) + [switching]
             lim.step(res, timing, seen)
             entry = {"turn": turn, "say": " | ".join(plan.reply)[:600],
                      "actions": [a.describe() if a else "screenshot" for a in ran] + ([denied] if denied else []),
@@ -1301,6 +1359,10 @@ class Harness:
                         break
                     asked, note = turn + 1, ANSWER_ASK       # one more turn to read the answer off the screen
             self.feed(ep, plan, pngs or [seen], results, note)
+        reqs = ep.requirements
+        res.requirements, res.refused_done = reqs.to_list(), reqs.refused
+        if res.done and reqs:
+            res.answer = f"{res.answer}\n\nRequirements:\n{reqs.summary()}".strip()
 
 
 def _answer(rec: dict, actions: list) -> str:
@@ -1327,7 +1389,7 @@ def _answer(rec: dict, actions: list) -> str:
             return match.group()
         steps = plans.plan_steps({"content": raw}) if isinstance(obj, dict) else None
         if steps and all(isinstance(step.get("action"), str)
-                     and (step["action"] in plans.STEP_ACTIONS or step["action"] in tools) for step in steps):
+                     and (step["action"] in plans.STEP_ACTIONS + plans.VALUE_ACTIONS or step["action"] in tools) for step in steps):
             return ""
         return match.group()
 

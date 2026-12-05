@@ -61,7 +61,7 @@ With fixed sleeps, 40–53% of rollout time was idle.
 ## Windows desktop apps
 
 Legato on one EC2 Windows Server 2022 machine (m7i.xlarge, 1024x768) with two models: GPT-6.1 Terra plans and
-UI-TARS-1.5-7B points (`legato.Planner(..., style="point")`, see [Terminal and Python](python.md)). Each task said to
+UI-TARS-1.5-7B points (`legato.Planner(...)`, see [Terminal and Python](python.md)). Each task said to
 work through the desktop with the mouse and keyboard, not with a shell or a script. Raw data:
 [benchmarks/results/windows-2026-11](../benchmarks/results/windows-2026-11).
 
@@ -75,8 +75,9 @@ work through the desktop with the mouse and keyboard, not with a shell or a scri
   three times. A fourth run began with the previous run's window and rows still on screen; it is left out as
   invalid, and its row is in the raw data.
 - One machine and a few runs: no interval is claimed.
-- **To run this setup:** `legato run --preset planner` (or `legato.run(task, preset="planner")`), with an OpenRouter
-  key. It also puts a shell beside the screen (PowerShell on Windows) and lets the planner keep notes, as Legato's
+- **To run this setup:** `legato run --preset planner --model openai/gpt-6.1-terra --provider openrouter` (or
+  `legato.run(task, preset="planner", model="openai/gpt-6.1-terra", provider="openrouter")`), with an OpenRouter
+  key. Without `--model` the preset plans with your saved model. It also puts a shell beside the screen (PowerShell on Windows) and lets the planner keep notes, as Legato's
   later Windows runs against Devin did; the runs in this table were told not to use a shell. It was measured on
   Windows: on other desktops, compare it with your usual model before relying on it.
 

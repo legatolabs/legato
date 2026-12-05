@@ -184,7 +184,8 @@ class Config:
     def missing(self) -> str | None:
         """What is missing before a model call can work, as one line with the fix, or None."""
         if not self.model or not self.base_url:
-            return "no model is set up yet. Run: legato setup"
+            return ("no model is set up yet. Run: legato setup, and choose a model (a key, or a model server on this "
+                    "machine). A coding agent needs none: it drives Legato with its own model")
         if not self.key and not is_local_url(self.base_url):
             env = self.api_key_env or "LEGATO_API_KEY"
             return f"no key for {self.base_url}: {set_env(env)}, or run legato setup"

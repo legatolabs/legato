@@ -9,8 +9,8 @@ license: Apache-2.0
 **Connect Claude Code.** `legato setup --mcp claude` registers the desktop tools. Claude can drive them with its
 own model. For an ordinary GUI task on a connected desktop, use the desktop skill.
 
-**Set up a model for Legato.** Follow https://legato.computer/setup.md. In short: `pip install legatolabs` (or
-`uv tool install legatolabs`), then `legato setup --json` to see what is missing. A model key already in the
+**Set up a model for Legato.** Follow https://legato.computer/setup.md. In short: `curl -LsSf https://legato.computer/install.sh | sh`
+(or `uv tool install legatolabs`), then `legato setup --json` to see what is missing. A model key already in the
 environment is used; otherwise ask the user for one and pass it on stdin
 (`printf '%s' "$KEY" | legato setup --yes --provider openrouter --api-key -`). Never invent a key.
 

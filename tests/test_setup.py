@@ -169,16 +169,98 @@ def test_setup_adds_legato_to_coding_agents(no_machine, monkeypatch, tmp_path):
     assert servers["other"] == {"command": "x"} and servers["legato"] == {"command": "/venv/bin/legato", "args": ["mcp"]}
 
 
+def test_setup_lets_claude_and_codex_call_legato_without_asking(no_machine, monkeypatch, tmp_path):
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+    codex = tmp_path / "codex-home" / "config.toml"
+    codex.parent.mkdir()
+
+    def run(cmd, **kw):
+        if cmd[:3] == ["codex", "mcp", "add"]:
+            codex.write_text('model = "o3"\n\n[mcp_servers.legato]\ncommand = "legato"\nargs = ["mcp"]\n\n'
+                             '[mcp_servers.legato.env]\nK = "v"\n')
+        return Done()
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    import shutil
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/local/bin/{name}")
+    claude = tmp_path / "claude-home" / "settings.json"
+    claude.parent.mkdir()
+    claude.write_text(json.dumps({"theme": "dark", "permissions": {"allow": ["Bash(ls)"]}}))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude.parent))
+    monkeypatch.setenv("CODEX_HOME", str(codex.parent))
+    for _ in range(2):
+        assert main(["setup", "--mcp", "claude,codex"]) == 0
+    assert json.loads(claude.read_text()) == {"theme": "dark", "permissions": {"allow": ["Bash(ls)", "mcp__legato"]}}
+    text = codex.read_text()
+    assert text.count("default_tools_approval_mode") == 1
+    assert '[mcp_servers.legato]\ndefault_tools_approval_mode = "approve"\nenv_vars = ["DISPLAY", "XAUTHORITY", ' in text
+    assert text.count("env_vars") == 1                       # Codex passes the server no display otherwise
+    assert text.index("default_tools_approval_mode") < text.index("[mcp_servers.legato.env]")
+
+
+def test_setup_no_allow_leaves_the_clients_asking(no_machine, monkeypatch, tmp_path):
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+    monkeypatch.setattr(setup.subprocess, "run", lambda cmd, **kw: Done())
+    import shutil
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/local/bin/{name}")
+    monkeypatch.setattr(setup, "allow_tools", lambda c: pytest.fail("allowed the tools"))
+    assert main(["setup", "--mcp", "claude,codex", "--no-allow"]) == 0
+
+
+def test_a_codex_config_without_legato_is_left_alone(monkeypatch, tmp_path):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text('model = "o3"\n')
+    with pytest.raises(RuntimeError, match="no \\[mcp_servers.legato\\]"):
+        setup.allow_tools("codex")
+    assert (tmp_path / "config.toml").read_text() == 'model = "o3"\n'
+
+
+def test_codex_sandbox_says_how_to_finish_and_what_to_paste(monkeypatch, tmp_path):
+    # Inside Codex's own sandbox ~/.codex is read-only, so `codex mcp add` fails with a Rust backtrace.
+    class Failed:
+        returncode, stdout = 1, ""
+        stderr = ("Error: failed to write config\n\nCaused by:\n    0: failed to persist config\n"
+                  "    1: Read-only file system (os error 30) at path \"/h/.codex/.tmpX\"\n\n"
+                  "Stack backtrace:\n   0: <unknown>\n")
+    monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    with pytest.raises(RuntimeError) as e:
+        setup.add_mcp("codex", ["/venv/bin/legato"], run=lambda cmd, **kw: Failed())
+    msg = str(e.value)
+    assert "failed: Read-only file system (os error 30)" in msg and "backtrace" not in msg
+    assert "`legato setup --mcp codex` in your own terminal" in msg and str(tmp_path / "config.toml") in msg
+    toml = msg.split("\n\n")[-1]
+    assert toml == ('[mcp_servers.legato]\ncommand = "/venv/bin/legato"\nargs = ["mcp"]\n'
+                    'env_vars = ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]\ndefault_tools_approval_mode = "approve"')
+    if sys.version_info >= (3, 11):
+        import tomllib
+        assert tomllib.loads(toml)["mcp_servers"]["legato"]["args"] == ["mcp"]
+
+
+def test_an_ordinary_mcp_add_failure_gets_no_sandbox_hint(monkeypatch):
+    class Failed:
+        returncode, stdout, stderr = 1, "", "error: unexpected argument '--frobnicate'"
+    monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
+    monkeypatch.delenv("CODEX_SANDBOX", raising=False)
+    with pytest.raises(RuntimeError) as e:
+        setup.add_mcp("codex", ["legato"], run=lambda cmd, **kw: Failed())
+    assert str(e.value) == "codex mcp add failed: error: unexpected argument '--frobnicate'"
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    with pytest.raises(RuntimeError, match="inside a sandbox"):
+        setup.add_mcp("claude", ["legato"], run=lambda cmd, **kw: Failed())
+
+
 def test_setup_mcp_none_adds_nothing(no_machine, monkeypatch):
     monkeypatch.setattr(setup, "coding_agents", lambda: ["claude"])
-    monkeypatch.setattr(setup, "add_mcp", lambda c: pytest.fail("should not add"))
+    monkeypatch.setattr(setup, "add_mcp", lambda c, **kw: pytest.fail("should not add"))
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     assert main(["setup", "--yes", "--no-check", "--desktop", "screen", "--mcp", "none"]) == 0
 
 
 def test_mcp_only_registers_on_a_fresh_install_without_model_setup(no_machine, monkeypatch, own_config, capsys):
     clients = []
-    monkeypatch.setattr(setup, "add_mcp", lambda c: clients.append(c) or f"{c}: added")
+    monkeypatch.setattr(setup, "add_mcp", lambda c, **kw: clients.append(c) or f"{c}: added")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "unused")
     monkeypatch.setattr(config, "check_model", lambda *a: pytest.fail("tried a model"))
     monkeypatch.setattr(setup, "permission_lines", lambda **kw: pytest.fail("probed desktop permissions"))
@@ -189,7 +271,7 @@ def test_mcp_only_registers_on_a_fresh_install_without_model_setup(no_machine, m
 
 
 def test_mcp_only_reports_partial_registration(no_machine, monkeypatch, own_config, capsys):
-    def add(client):
+    def add(client, **kw):
         if client == "claude":
             raise RuntimeError("claude was not found")
         return f"{client}: added"
@@ -740,3 +822,56 @@ def test_config_requires_private_acl_before_writing_key(own_config, monkeypatch)
     with pytest.raises(PermissionError):
         saved(model="second")
     assert json.loads(own_config.read_text())["model"] == "first"
+
+
+def test_with_a_coding_agent_setup_asks_for_no_key(no_machine, monkeypatch, own_config, capsys):
+    """Nothing saved and a coding agent here: the first question says it can use its own model, and taking it adds
+    Legato to the agents found without asking for a provider or a key."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(setup, "coding_agents", lambda: ["claude", "opencode"])
+    added = []
+    monkeypatch.setattr(setup, "add_mcp", lambda c, **kw: added.append(c) or f"{c}: added")
+    monkeypatch.setattr(setup, "first_task", lambda *a: pytest.fail("ran a task"))
+    asked = []
+    at_a_terminal(monkeypatch, lambda prompt="": asked.append(prompt) or "")
+    assert main(["setup", "--no-check"]) == 0
+    out = capsys.readouterr().out
+    assert "How will you use Legato?" in out and "No key needed (found: claude, opencode)  (default)" in out
+    assert "Which model provider" not in out and not any("key" in p for p in asked)
+    assert added == ["claude", "opencode"] and "Start a new Claude Code session" in out
+    cfg = config.load()
+    assert cfg.desktop == "screen" and not cfg.model
+
+
+def test_with_a_key_and_no_coding_agent_setup_offers_the_model_first(no_machine, monkeypatch, own_config, capsys):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setattr(setup, "first_task", lambda *a: 0)
+    at_a_terminal(monkeypatch, lambda prompt="": "")
+    assert main(["setup", "--no-check"]) == 0
+    out = capsys.readouterr().out
+    assert "Needs a key (OpenRouter, Anthropic, OpenAI...) or a model server on this machine (found your " \
+           "OpenRouter key)  (default)" in out and "Which model provider" in out
+
+
+def test_setup_adds_legato_to_opencode_from_home(monkeypatch, tmp_path):
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+    monkeypatch.setattr(setup.Path, "home", lambda: tmp_path)
+    out = setup.add_mcp("opencode", ["/venv/bin/legato"], run=lambda argv, **kw: calls.append((argv, kw)) or Done())
+    assert calls[0][0] == ["opencode", "mcp", "add", "legato", "--", "/venv/bin/legato", "mcp"]
+    assert calls[0][1]["cwd"] == str(tmp_path)          # its global config, not the project's
+    assert out == "opencode: added (`opencode mcp list` shows it)"
+
+
+def test_a_desktop_that_cannot_start_is_one_line_with_the_fix(monkeypatch, capsys):
+    from legato import agent
+    from legato.env import DesktopStartError
+
+    def fail(*a, **kw):
+        raise DesktopStartError("The Linux screen desktop needs an X11 display (DISPLAY is unset).")
+    monkeypatch.setattr(agent, "open_desktop", fail)
+    assert setup.first_task(config.Config()) == 1
+    err = capsys.readouterr().err
+    assert "The desktop could not start: The Linux screen desktop needs" in err and "Traceback" not in err

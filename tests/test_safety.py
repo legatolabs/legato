@@ -397,3 +397,13 @@ def test_described_actions_are_ascii():
     """The drag arrow printed as ? in a Windows console, and the ellipsis as byte 0x85 through a pipe."""
     assert Action("drag", x=208, y=252, x2=615, y2=558).describe() == "drag (208, 252) -> (615, 558)"
     assert Action("type", text="a" * 50).describe() == 'type "' + "a" * 40 + '..."'
+
+
+def test_throwing_output_away_is_not_an_overwrite():
+    """`google-chrome URL >/dev/null 2>&1 &` (how an agent starts a browser on Linux) was refused as "overwrites a
+    file", so a first request could not open a window."""
+    for cmd in ["google-chrome https://example.com >/dev/null 2>&1 &", "xdg-open https://example.com > /dev/null",
+                "Start-Process msedge > $null", "dir > NUL", 'cat a > "/dev/null"']:
+        assert safety.text_risk(cmd) is None, cmd
+    for cmd in ["echo x > /dev/sda", "echo hi > out.txt"]:
+        assert safety.text_risk(cmd) == "overwrites a file", cmd

@@ -27,6 +27,11 @@ def _has(module: str) -> bool:
     return importlib.util.find_spec(module) is not None
 
 
+def _native() -> bool:
+    from legato.env import native_available
+    return native_available()
+
+
 def _docker() -> dict:
     if not shutil.which("docker"):
         return {"ok": False, "fix": "install Docker to use --sandbox docker"}
@@ -144,7 +149,7 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
     most); a model server on this machine is always asked whether it answers (1.5 s at most). model: also try that
     model ("" for the saved one) with legato.config.check_model, at base_url or the saved server ("model_check")."""
     from legato import __version__
-    local_ok = _has("mss") and _has("pyautogui")
+    local_ok = _has("mss") and _has("Xlib" if sys.platform.startswith("linux") else "pyautogui")
     display = sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY"))
     from legato import safety
     perms = safety.permissions()                 # macOS: Accessibility and Screen Recording (read-only checks)
@@ -165,6 +170,10 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
                     ('pip install "legatolabs[e2b]"' if not _has("e2b_desktop") else "export E2B_API_KEY (e2b.dev)")},
         },
         "mcp": {"ok": _has("mcp"), "fix": None if _has("mcp") else 'pip install "legatolabs[mcp]"'},
+        # E2B and shell sandboxes act through an in-sandbox helper; a git checkout has no native one (release wheels
+        # carry it), and the Python fallback is about 0.1-0.6 s slower an action
+        "native_helper": {"ok": _native(), "fix": None if _native() else
+                          "no native helper in this install (a git checkout?): pip install legatolabs, or native/build.sh"},
         "model_keys": sorted(k for k in ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "TOGETHER_API_KEY",
                                          "FIREWORKS_API_KEY") if os.environ.get(k)),
     }
@@ -260,7 +269,7 @@ def main(argv=None) -> int:
         print("      the model was not tried: legato doctor --model tries it (one small call)")
     if not c["command"]["ok"]:
         print(f"  no  command: {c['command']['fix']}")
-    for name, s in [*c["sandboxes"].items(), ("mcp", c["mcp"])]:
+    for name, s in [*c["sandboxes"].items(), ("mcp", c["mcp"]), ("native helper", c["native_helper"])]:
         line = f"  {'ok ' if s['ok'] else 'no '} {name}"
         if s.get("fix"):
             line += f": {s['fix']}"
