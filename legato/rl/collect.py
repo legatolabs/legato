@@ -30,8 +30,17 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from legato.actions import Action
+from legato.delegate import Planner
+from legato.harness import Harness
 from legato.model import PolicyClient, PolicyConfig, PolicyError
-from legato.rl.trajectory import SCHEMA, generated_text, store_request
+from legato.point import Pointing
+from legato.rl.bench.office import grade
+from legato.rl.desktop import Desktop, SetupError  # noqa: F401 - Desktop: also legato.rl.collect's
+from legato.rl.fake import FakeDesktop, FakeHarness
+from legato.rl.local import LocalDesktop, check
+from legato.rl.profile import summarize, wall_clock
+from legato.rl.trajectory import SCHEMA, generated_text, read_rollouts, store_request
 
 PHASE_WAIT = {"after_reset": 60.0, "before_eval": 20.0}   # OSWorld's fixed waits; the ready signal ends them early
 
@@ -62,10 +71,6 @@ class HarnessConfig:
 HARNESS_TEMPERATURE = {"legato": 0.0, "reference": 0.0, "fake": 1.0}   # each harness's own (qwen: OSWorld's QwenAgent)
 
 
-class SetupError(RuntimeError):
-    """collect() cannot start: the harness or desktop does not load here. Raised before any worker starts."""
-
-
 class CollectError(RuntimeError):
     """collect() ran, but no rollout completed. `summary` is the batch's summary (also in summary.json)."""
 
@@ -77,45 +82,6 @@ class CollectError(RuntimeError):
 NEEDS_LINUX = ("OSWorld runs its desktops as VMs on a Linux host with KVM"
                + ("" if sys.platform.startswith("linux") else f", so it cannot run on this machine ({sys.platform})")
                + "; to try legato rl without VMs pass --backend fake (docs/rl.md, \"Try it in two minutes\")")
-
-
-class Desktop:
-    """The interface of a desktop backend, and a base class with the optional parts filled in. Subclass it (or write
-    any class with these methods) and pass it as `--backend path/to/file.py:Class` or
-    `DesktopConfig(backend="module:Class", options={...})`; each worker process builds its own with `Class(**options)`.
-
-    An action is what the harness produced: with `--harness legato` or `reference`, a `Code` (pyautogui code as a
-    string, with the parsed `legato.Action` in `.action`); with `qwen`, QwenAgent's pyautogui code. "DONE" and "FAIL"
-    end the episode: return done=True for them."""
-
-    instruction: str = ""                 # the task as the policy is told it; set it in reset()
-    reward_source: str = ""               # where evaluate()'s number comes from, written on every rollout
-
-    def reset(self, task: dict) -> dict | None:
-        """Put the environment in the task's start state and set self.instruction. `task` is the task's object from
-        tasks.json, plus "_attempt". May return timing ({"total_s": ...})."""
-        raise NotImplementedError
-
-    def observe(self) -> dict:
-        """{"screenshot": PNG bytes} of the screen now."""
-        raise NotImplementedError
-
-    def act(self, action: Any) -> tuple[dict, bool, dict | None]:
-        """Run one action; return (the observation after it, done, timing or None)."""
-        raise NotImplementedError
-
-    def evaluate(self) -> float:
-        """The reward of the attempt that just ended."""
-        raise NotImplementedError
-
-    def wait_after_reset(self) -> dict | None:
-        return None
-
-    def wait_before_eval(self) -> dict | None:
-        return None
-
-    def close(self) -> None:
-        return None
 
 
 class Code(str):
@@ -212,7 +178,6 @@ def preflight(desktop: DesktopConfig, harness: HarnessConfig) -> None:
         raise SetupError(f"the qwen harness is OSWorld's QwenAgent, and OSWorld's mm_agents is not importable here; "
                          f"pass {fix}" + (f". {NEEDS_LINUX}" if desktop.backend == "osworld" else ""))
     if desktop.backend == "local":
-        from legato.rl.local import check
         check(desktop, harness)
     elif desktop.backend not in BUILTIN_BACKENDS:
         load_backend(desktop.backend)
@@ -277,7 +242,6 @@ class OSWorldDesktop:
         if post:                                      # e.g. activate the app window and save
             self.env.setup_controller.setup(post, getattr(self.env, "enable_proxy", False))
         files = {name: self.env.controller.get_file(path) for name, path in g["files"].items()}
-        from legato.rl.bench.office import grade
         score, self.last_grade = grade(g, files)
         return float(score)
 
@@ -287,10 +251,8 @@ class OSWorldDesktop:
 
 def make_desktop(cfg: DesktopConfig):
     if cfg.backend == "fake":
-        from legato.rl.fake import FakeDesktop
         return FakeDesktop(cfg)
     if cfg.backend == "local":
-        from legato.rl.local import LocalDesktop
         return LocalDesktop(**cfg.options)
     if cfg.backend != "osworld":
         return load_backend(cfg.backend)(**cfg.options)
@@ -380,7 +342,6 @@ class ComputerToolHarness:
     loop runs it and hands each resulting observation back through observed()."""
 
     def __init__(self, policy: PolicyClient, cfg: HarnessConfig):
-        from legato.harness import Harness
         c = policy.cfg
         kw = dict(step_timeout_s=c.timeout_s, retries=c.retries, extra_body=c.extra_body, **cfg.options)
         make = Harness.reference if cfg.name == "reference" else Harness
@@ -406,7 +367,6 @@ class ComputerToolHarness:
         self.plan = p = self.h.decide(self.ep)
         actions = [to_pyautogui(a) for a in p.actions]
         if p.done or p.failed:
-            from legato.actions import Action
             actions.append(to_pyautogui(Action("done" if p.done else "fail")))
         payload = {"messages": p.messages, "max_tokens": self.h.max_tokens, "temperature": self.h.temperature,
                    "top_p": None}
@@ -426,8 +386,6 @@ class PlannedHarness:
     those, not model calls; set it well above max_calls. The policy (the rollout's model) is the pointer."""
 
     def __init__(self, policy: PolicyClient, cfg: HarnessConfig):
-        from legato.delegate import Planner
-        from legato.harness import Harness
         c, opts = policy.cfg, dict(cfg.options)
         spec = dict(opts.pop("planner"))
         self.max_calls = int(opts.pop("max_calls", 50))
@@ -450,7 +408,6 @@ class PlannedHarness:
             self.s.ran(obs["screenshot"])
 
     def predict(self, instruction: str, obs: dict):
-        from legato.point import Pointing
         if self.s is None:
             self.s = Pointing(self.h, instruction, obs["screenshot"], max_calls=self.max_calls, focus=False)
         acts = self.s.next(obs["screenshot"])
@@ -469,7 +426,6 @@ class PlannedHarness:
 
 def make_harness(policy: PolicyClient, cfg: HarnessConfig, osworld_path: str):
     if cfg.name == "fake":
-        from legato.rl.fake import FakeHarness
         return FakeHarness(policy, cfg)
     if cfg.name == "legato" and cfg.options.get("planner"):
         return PlannedHarness(policy, cfg)
@@ -653,7 +609,6 @@ def collect(tasks: list[dict], policy: PolicyConfig, out: str | Path, desktops: 
     start_stagger_s: seconds between starting one worker and the next, so VMs do not all boot at once (default 2 for
     the osworld backend, 0 otherwise). The workers start in child processes that import your script again on macOS
     and Windows: call collect() under `if __name__ == "__main__":`."""
-    from legato.rl.profile import summarize, wall_clock
     if getattr(mp.current_process(), "_inheriting", False):   # a worker importing the script that called us
         raise RuntimeError(f"collect() ran while a worker process was starting: {SPAWN_GUARD}")
     desktop, harness = desktop or DesktopConfig(), harness or HarnessConfig()
@@ -706,7 +661,6 @@ def collect(tasks: list[dict], policy: PolicyConfig, out: str | Path, desktops: 
     for p in procs:
         p.join()
     q.cancel_join_thread()                  # jobs left by workers that failed: do not wait to flush them at exit
-    from legato.rl.trajectory import read_rollouts
     rs = read_rollouts(out)
     summary = summarize(rs, wall_s=wall_clock(rs, t_start), group=group)
     (out / "summary.json").write_text(json.dumps(summary, indent=1))

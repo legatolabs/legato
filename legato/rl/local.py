@@ -21,7 +21,7 @@ from typing import Any
 
 from legato import safety
 from legato.background import local
-from legato.rl.collect import Desktop, SetupError
+from legato.rl.desktop import Desktop, SetupError
 
 USAGE = ('--backend local needs --backend-opts \'{"hooks": "my_hooks.py"}\' (or @file.json): a file with '
          "reset(task) and evaluate(task) -> float (legato/rl/local.py)")
