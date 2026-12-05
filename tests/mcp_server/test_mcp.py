@@ -466,7 +466,7 @@ def test_risky_actions_on_this_computer_are_refused_unless_the_server_was_starte
     monkeypatch.setattr(providers, "warm", lambda spec: None)
     monkeypatch.setattr(mcp_server, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
                         type("S", (), {"run": lambda self: None})())
-    monkeypatch.setattr(safety.sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr(safety.confirm.sys.stdin, "isatty", lambda: False)
     monkeypatch.delenv("LEGATO_CONFIRM", raising=False)
     mcp_server.main(["--sandbox", "local"])
     assert built["factory"]((64, 40))[1].confirm is safety.deny
@@ -1013,6 +1013,7 @@ def test_open_exposes_missing_screen_recording_to_an_mcp_client(monkeypatch):
         "accessibility": {"ok": True, "fix": None},
         "screen_recording": {"ok": False, "fix": "enable Screen Recording for the host app"},
     })
+    monkeypatch.setattr(safety.access, "permissions", safety.permissions)  # what permission_problems reads
     server = build_server(lambda res: (None, Mac()))
     async def go():
         opened = await server.call_tool("desktop_open", {})

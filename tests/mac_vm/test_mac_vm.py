@@ -81,6 +81,7 @@ def test_guest_requires_affirmative_permissions(monkeypatch, key, value):
     monkeypatch.setattr(mac_vm, "verify_console", lambda: None)
     perms = {"screen_recording": {"ok": True}, "accessibility": {"ok": True}}
     monkeypatch.setattr(mac_vm.safety, "permissions", lambda: perms)
+    monkeypatch.setattr(mac_vm.safety.access, "permissions", mac_vm.safety.permissions)  # what permission_problems reads
     assert mac_vm.verify_guest() is None
     perms[key]["ok"] = value
     with pytest.raises(RuntimeError, match="cannot verify"):

@@ -166,12 +166,12 @@ def test_no_confirm_asks_nothing_and_auto_is_off_without_a_terminal(monkeypatch)
 
 
 def test_ask_reads_a_yes_or_no(monkeypatch, capsys):
-    monkeypatch.setattr(safety, "_read_line", lambda timeout_s: "y\n")
+    monkeypatch.setattr(safety.confirm, "_read_line", lambda timeout_s: "y\n")
     assert safety.ask("press cmd+q (quits the app)") is True
     assert "press cmd+q" in capsys.readouterr().err
-    monkeypatch.setattr(safety, "_read_line", lambda timeout_s: "\n")
+    monkeypatch.setattr(safety.confirm, "_read_line", lambda timeout_s: "\n")
     assert safety.ask("x") is False
-    monkeypatch.setattr(safety, "_read_line", lambda timeout_s: "")          # end of input
+    monkeypatch.setattr(safety.confirm, "_read_line", lambda timeout_s: "")          # end of input
     assert safety.ask("x") is False
 
 
@@ -224,12 +224,14 @@ def test_doctor_reports_permissions(monkeypatch, capsys):
     monkeypatch.setattr(safety, "permissions", lambda: {
         "accessibility": {"ok": True, "fix": None},
         "screen_recording": {"ok": False, "fix": "open System Settings → Privacy & Security → Screen Recording"}})
+    monkeypatch.setattr(safety.access, "permissions", safety.permissions)  # what permission_problems reads
     c = doctor.checks()
     assert c["sandboxes"]["local"]["ok"] is False and "permissions are off" in c["sandboxes"]["local"]["fix"]
     doctor.main([])
     out = capsys.readouterr().out
     assert "ok  accessibility" in out and "no  screen recording" in out and "Privacy & Security" in out
     monkeypatch.setattr(safety, "permissions", lambda: {})
+    monkeypatch.setattr(safety.access, "permissions", safety.permissions)  # what permission_problems reads
     assert doctor.checks()["sandboxes"]["local"] == {"ok": True, "fix": None, "permissions": {}}
 
 
@@ -310,8 +312,8 @@ def test_select_all_then_delete_is_asked_about():
 
 def test_a_question_nobody_answers_is_a_no(monkeypatch, capsys):
     import time
-    monkeypatch.setattr(safety, "ASK_TIMEOUT_S", 0.2)
-    monkeypatch.setattr(safety, "_read_line", lambda t: None)
+    monkeypatch.setattr(safety.confirm, "ASK_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(safety.confirm, "_read_line", lambda t: None)
     assert safety.ask("delete everything") is False
     assert "no answer" in capsys.readouterr().err
 

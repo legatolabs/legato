@@ -453,6 +453,7 @@ def test_mac_permission_loss_prevents_input_and_regrant_recovers(monkeypatch):
     e._check_mac_input = True
     access = {"ok": False, "fix": "grant your MCP client access"}
     monkeypatch.setattr(safety, "permissions", lambda: {"accessibility": access})
+    monkeypatch.setattr(safety.access, "permissions", safety.permissions)  # what permission_problems reads
     e.observe()
     with pytest.raises(DesktopError, match="grant your MCP client access"):
         e.act(Action("click", x=1, y=2))

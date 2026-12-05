@@ -293,7 +293,7 @@ def permission_lines(request: bool = False) -> list[str]:
     (they add the terminal to the list in System Settings, switched off, so it only has to be switched on)."""
     if request and sys.platform == "darwin":
         for fn in ("CGRequestPostEventAccess", "CGRequestScreenCaptureAccess"):
-            safety._flag(fn)
+            safety.access._flag(fn)
     return safety.permission_problems()
 
 
@@ -456,7 +456,7 @@ def _desktop_step(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None]
             say(f"   needs: {p}")
         if problems and asking:
             if _yes("   Open System Settings there now?"):
-                subprocess.run(["open", safety.PANE + ("ScreenCapture" if "screen" in problems[0] else "Accessibility")])
+                subprocess.run(["open", safety.access.PANE + ("ScreenCapture" if "screen" in problems[0] else "Accessibility")])
     elif desktop == "docker":
         d = doctor._docker()
         if not d["ok"]:

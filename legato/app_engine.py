@@ -59,7 +59,7 @@ from legato.desktops.settle import LOCAL_RULES, Waiter
 from legato import tools
 # the shell's safety and the Mac's shell and AppleScript tools live in legato.safety and legato.tools; their old
 # names stay importable from here
-from legato.safety import (_ASK_PROGRAMS, _EXECUTABLE, _FETCH_RUN, _INLINE, _INLINE_RISK, _INNER,  # noqa: F401
+from legato.safety.rules import (_ASK_PROGRAMS, _EXECUTABLE, _FETCH_RUN, _INLINE, _INLINE_RISK, _INNER,  # noqa: F401
                            _PRIVATE_DATA as _PRIVATE, _RUNNERS, _RUNS_HIDDEN, _SCRIPT_ASK, _SCRIPT_DELETE, _SECRET_ENV,
                            _SEPARATORS, _SHELL_C, _TELLS, _git_words, _only_unstages, _overwrites, _paths,
                            _runs_a_download, _runs_one_of, _segments, _tokens, command_needs_ok, command_risk)

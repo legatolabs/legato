@@ -59,6 +59,7 @@ def test_doctor_prints_each_capture_state_and_a_failed_one_marks_local_not_ok(mo
     monkeypatch.setattr(doctor, "_docker", lambda: {"ok": False, "fix": "x"})
     monkeypatch.setattr(doctor, "_has", lambda m: True)
     monkeypatch.setattr(safety, "permissions", lambda: {})
+    monkeypatch.setattr(safety.access, "permissions", safety.permissions)  # what permission_problems reads
     for state, ok, shown in (("works", True, "ok  window capture: works"),
                              ("stalled", True, "!   window capture: stalled"),
                              ("failed", False, "no  window capture: failed")):
