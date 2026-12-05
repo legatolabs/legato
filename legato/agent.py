@@ -51,14 +51,11 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
     inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars, max_timeout_s=SHELL_MAX_S)
     from legato.local import LocalEnv
     sandbox = env is not None and not isinstance(env, LocalEnv)
-
-    def risk(cmd: str) -> str | None:
-        why = safety.shell_risk(cmd)
-        return None if sandbox and why == "installs software" else why      # a sandbox's installs are its own
+    skip = frozenset({"installs software"} if sandbox else ())     # a sandbox's installs are its own
 
     def handler(args: dict) -> str:
         cmd = args.get("command")
-        why = risk(cmd) if isinstance(cmd, str) and cmd.strip() else None
+        why = safety.shell_risk(cmd, skip) if isinstance(cmd, str) and cmd.strip() else None
         if why and ask is not None and not ask(f"run this command, which {why}: {cmd}"):
             return "not run: the person said no to this command. Respect that decision across tools."
         return inner.handler(args)

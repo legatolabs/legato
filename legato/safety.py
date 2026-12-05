@@ -318,17 +318,18 @@ def _sends_a_method(t: str, nxt: str) -> bool:
     return False
 
 
-def command_risk(cmd: str) -> str | None:
+def command_risk(cmd: str, skip: frozenset[str] = frozenset()) -> str | None:
     """Why `cmd` waits for the person's yes, or None to run it at once. It asks when the command may not be undone
     (deletes, overwrites, empties the Trash, quits apps), sends something off this Mac, changes system settings or
     installs software, reads private data (the output goes to the model's provider), or runs code it can't show.
+    `skip`: reasons from _ASK_PROGRAMS (such as "installs software") that don't count.
     A best-effort reading of the text that errs toward asking; the HUD shows every command either way."""
     cmd = cmd.strip()
     if not cmd:
         return "is empty"
     for m in list(_INNER.finditer(cmd)) + list(_SHELL_C.finditer(cmd)):    # bash -c "rm -rf ~/x", `rm -rf ~/x`
         inner = next((g for g in m.groups() if g), "")
-        if inner.strip() and inner.strip() != cmd and (why := command_risk(inner)):
+        if inner.strip() and inner.strip() != cmd and (why := command_risk(inner, skip)):
             return why
     if _SECRET_ENV.search(cmd):
         return "reads private data, which would go to the model's provider"
@@ -351,7 +352,7 @@ def command_risk(cmd: str) -> str | None:
     for seg in segs:
         words = [os.path.basename(t) for t in seg]
         for why, progs in _ASK_PROGRAMS.items():
-            if any(w in progs for w in words):
+            if why not in skip and any(w in progs for w in words):
                 return why
         prog = words[0]
         if "-delete" in seg or ("-exec" in seg and "rm" in words):
@@ -395,11 +396,11 @@ def command_needs_ok(cmd: str) -> bool:
     return command_risk(cmd) is not None
 
 
-def shell_risk(command: str) -> str | None:
+def shell_risk(command: str, skip: frozenset[str] = frozenset()) -> str | None:
     """Why a command for this computer's shell waits for a yes (rm, sudo, a command inside bash -c, an inline
     program that deletes or uses the network, printing a key; PowerShell's Remove-Item and the like), or None.
     command_risk, then the typed-command rules (text_risk) for what it does not read, such as PowerShell."""
-    return command_risk(command) or text_risk(command + "\n")
+    return command_risk(command, skip) or text_risk(command + "\n")
 
 
 # ------------------------------------------------------------ asking
