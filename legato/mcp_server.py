@@ -51,7 +51,7 @@ from legato.actions import ALIASES, KINDS, Action, norm_keys
 from legato.env import Env, Obs, PowerShellEnv
 from legato.harness import RunResult, _Limits
 from legato.requirements import check_strings
-from legato.safety import Denied, Stopped, Unavailable
+from legato.safety import Denied, Stopped, Unavailable, shell_risk
 from legato.settle import Waiter, digest
 from legato.tools import local_shell
 from legato.visual_wait import LAUNCH_RULE, VisualWaitArgumentError, wait_visual
@@ -125,14 +125,6 @@ def launch_command(platform: str, url: str | None = None, app: str | None = None
         return f"nohup {app}" + (f" {shlex.quote(url)}" if url else "") + " >/dev/null 2>&1 &"
     q = shlex.quote(url or "")
     return f"(xdg-open {q} || firefox-esr {q} || firefox {q}) >/dev/null 2>&1 &"
-
-
-def shell_risk(command: str) -> str | None:
-    """Why a command for this computer's shell waits for a yes (rm, sudo, a command inside bash -c, an inline
-    program that deletes or uses the network, printing a key; PowerShell's Remove-Item and the like), or None."""
-    from legato import safety
-    from legato.app_engine import command_risk
-    return command_risk(command) or safety.text_risk(command + "\n")
 
 
 def ask_first(env: Any, command: str) -> None:
@@ -835,7 +827,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         if allowed_apps is not None or not callable(run):
             raise ToolError("desktop_verify(file=...) needs the desktop's shell, which this desktop does not have; "
                             "verify the window's text instead")
-        from legato.app_engine import _PRIVATE
+        from legato.safety import _PRIVATE_DATA as _PRIVATE
         if _PRIVATE.search(path):               # a private file asks first, as desktop_shell would
             ask_first(env, f"cat {shlex.quote(path)}")
         if windows_screen(env) or isinstance(env, PowerShellEnv):     # the path goes in as Base64, so no quote in it can end the string

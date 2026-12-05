@@ -506,3 +506,23 @@ def target_moved(before_png: bytes, after_png: bytes, x: int, y: int) -> bool:
     d = ImageChops.difference(b0.crop(box), b1.crop(box)).point(lambda v: 255 if v > TOL_DELTA else 0)
     return d.histogram()[255] > TARGET_PIXELS
 
+
+def app_plan_system(quit_apps: bool = True) -> str:
+    """PLAN_SYSTEM with the Mac app's guards on AppleScript (see legato.tools.APPLESCRIPT_APP_HINT); quit_apps: the
+    app engine's quit_apps tool is offered."""
+    s = PLAN_SYSTEM
+    i, j = s.index("- applescript (script; check):"), s.index("- wait_for (text;")
+    return s[:i] + (
+        "- applescript (script; check): one script that creates or changes something the task names, in any app "
+        "with a scripting dictionary. Never to search or list the person's notes, chats or contacts to work out what "
+        "the task means: look at the screen. A script that sends, deletes or types for you waits for the "
+        "person's yes. The script is compiled against the app's dictionary first; an error comes back with the "
+        "app's real terms, and after two failed scripts for an app, use the screen for it. check is a read-only "
+        "script that reads back what you changed. Build dates from parts (set year, month, day, hours of (current "
+        "date)).\n" + ("- quit_apps (keep; apps): quits apps: keep is a list of apps to leave open, apps the apps to "
+        "quit (leave it out for every app but keep). The person is asked once; an app with unsaved changes asks "
+        "them too. Use it to quit or close apps, never applescript, cmd+q or killall.\n" if quit_apps else "")
+    ) + s[j:].replace(
+        "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen.",
+        "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen. Only words can be "
+        "read: an icon (play, pause, a heart) cannot be waited for; wait for a word that appears instead.", 1)

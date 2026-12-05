@@ -36,7 +36,6 @@ import io
 import json
 import os
 import re
-import shlex
 import sys
 import threading
 import time
@@ -54,7 +53,15 @@ from legato.harness import ANSWER_ASK, ANSWER_NOTE, DENIED_NOTE, END_NOTE, Harne
 from legato.power import awake_for_run
 from legato.rl.policy import PolicyClient, PolicyConfig, PolicyError
 from legato.settle import LOCAL_RULES, Waiter
-from legato.tools import Tool, ToolCall, applescript, clip, local_shell, timeout_note
+from legato import tools
+# the shell's safety and the Mac's shell and AppleScript tools live in legato.safety and legato.tools; their old
+# names stay importable from here
+from legato.safety import (_ASK_PROGRAMS, _EXECUTABLE, _FETCH_RUN, _INLINE, _INLINE_RISK, _INNER,  # noqa: F401
+                           _PRIVATE_DATA as _PRIVATE, _RUNNERS, _RUNS_HIDDEN, _SCRIPT_ASK, _SCRIPT_DELETE, _SECRET_ENV,
+                           _SEPARATORS, _SHELL_C, _TELLS, _git_words, _only_unstages, _overwrites, _paths,
+                           _runs_a_download, _runs_one_of, _segments, _tokens, command_needs_ok, command_risk)
+from legato.tools import (_OSASCRIPT, _SCHEME, _SCRIPT_QUIT, _STRING, _TROLL, APPLESCRIPT_APP_HINT, SCRIPT_APPS, SHELL_HINT,  # noqa: F401
+                          Tool, ToolCall, _script_apps, _unescape, applescript, local_shell, opened_app)
 
 REPLAN_NOTE = ("The run was paused and the person may have used the computer, so the actions left in your last "
                "reply were not run. {why} Look at this screenshot before you act.")
@@ -105,396 +112,19 @@ def known_routine(runs_dir: str | Path | None, task: str, limit: int = 300) -> d
             best = {"id": r.get("id") or d.name, "steps": steps, "wall_s": r.get("wall_s")}
     return best
 
-# ------------------------------------------------------------------ the shell: what can't be undone waits for a yes
-SHELL_HINT = ("Run a shell command on this Mac (bash) and get its output and exit code. It is often much faster than "
-              "the screen: open an app with `open -a \"Name\"`, a website with `open https://...`, an app's own link "
-              "(`open \"spotify:search:...\"`), read, make or move files. AppleScript goes through the applescript "
-              "tool, not osascript here. Commands that delete or "
-              "overwrite, send something off this Mac, quit apps, change system settings or read private data wait "
-              "for the person's yes; everything else runs at once. Never read passwords, keys or private files.")
-
-_ASK_PROGRAMS = {
-    "deletes files": {"rm", "srm", "shred", "unlink"},
-    "can't be undone": {"dd", "truncate", "diskutil", "newfs_apfs", "asr", "tmutil"},
-    "stops running apps, and their unsaved work": {"kill", "killall", "pkill"},
-    "changes system settings": {"sudo", "su", "launchctl", "systemsetup", "networksetup", "pmset", "scutil", "csrutil",
-                                "spctl", "tccutil", "dscl", "sysadminctl", "shutdown", "reboot", "halt", "crontab",
-                                "chown", "chflags", "nvram", "fdesetup", "security"},
-    "sends something off this Mac": {"scp", "sftp", "ftp", "ssh", "nc", "ncat", "telnet", "mail", "mailx", "sendmail",
-                                     "gh", "aws", "gcloud", "az", "kubectl", "terraform", "vercel", "heroku"},
-    "installs software": {"brew", "pip", "pip3", "npm", "npx", "gem", "cargo", "port", "softwareupdate", "installer"},
-    "runs code it can't show": {"eval"},
-}
-_PRIVATE = re.compile(r"\.ssh\b|\.aws\b|\.gnupg|\.netrc|keychains?\b|\.env\b|id_rsa|id_ed25519|credentials|cookies|"
-                      r"login data|\.kube\b|\.docker/config|passwords?\b|\.pem\b|\.p12\b", re.I)
-_RUNS_HIDDEN = re.compile(r"\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|python3?|perl|ruby|node)\b|base64\s+(?:-d|-D|--decode)"
-                          r"|xxd\s+-r")
-# commands inside a command: `...` and $(...), and what sh/bash/zsh -c runs (checked like the outer command)
-_INNER = re.compile(r"`([^`]*)`|\$\(([^()]*)\)")
-_SHELL_C = re.compile(r"(?:^|[\s;&|(`'\"])(?:/bin/|/usr/bin/)?(?:sh|bash|zsh|dash|ksh|fish)\s+(?:-\w+\s+)*-\w*c\w*\s+"
-                      r"(?:'([^']*)'|\"((?:[^\"\\]|\\.)*)\"|(\S+))")
-# a program written inline (python3 -c "...", node -e "...") that deletes, writes, runs programs or uses the network
-_INLINE = re.compile(r"(?:^|[\s;&|(`'\"])(?:python3?|perl|ruby|node|php)\s+(?:-\w+\s+)*-[ce]\b", re.I)
-_INLINE_RISK = re.compile(r"remove|unlink|rmtree|rmdir|truncate|subprocess|\bsystem\s*\(|popen|\bexec|\beval|spawn|"
-                          r"open\s*\([^)]*['\"][wax+]|write|urllib|requests|socket|http|fetch|child_process|\bfs\.|"
-                          r"\brm(?:Sync)?\s*\(|require\s*\(\s*['\"](?:node:)?fs\b", re.I)
-# a shell or interpreter reading a download straight in: sh <(curl ...)
-_FETCH_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:sh|bash|zsh|dash|ksh|source|\.|python3?|perl|ruby|node)\s+(?:-\w+\s+)*"
-                        r"<\(\s*(?:curl|wget)\b")
-_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "python", "python3", "perl", "ruby", "node", "php"}
-# the environment's secrets, which a command's output would carry to the model's provider
-# bare `set` prints the environment; `set x to ...` is AppleScript's everyday assignment (and `set -e` a shell option)
-_SECRET_ENV = re.compile(r"(?:^|[\s;&|(`'\"])(?:(?:printenv|export\s+-p)\s*(?:$|[;&|)`'\"]|\s\w)|set\s*(?:$|[;&|)`]))"
-                         r"|(?:^|[\s;&|(])env\s*(?:$|[;&|)])"
-                         r"|\$\{?\w*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\w*\}?", re.I)
-_EXECUTABLE = re.compile(r"\.(?:command|sh|tool|pkg|mpkg|workflow|terminal|scpt|scptd)$|\.app/?$", re.I)
-_SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")", "$(", "`"}
-# AppleScript (or JavaScript for Automation) the model wrote; matched case-insensitively on the script text
-_SCRIPT_ASK = [
-    (re.compile(r"\bdo shell script\b", re.I), "runs a shell command inside AppleScript"),
-    (re.compile(r"\bempty\b", re.I), "empties the Trash"),
-    (re.compile(r"\bsend\b", re.I), "sends a message"),
-    (re.compile(r"\b(?:quit|shut down|restart|log out)\b", re.I), "quits, and unsaved work may be lost"),
-    (re.compile(r"\bsaving\s+no\b", re.I), "closes without saving"),
-    (re.compile(r"\b(?:purchase|buy|pay)\b", re.I), "may spend money"),
-    (re.compile(r"system events\".*\b(?:keystroke|key code|click)\b", re.I | re.S), "types or clicks for you"),
-]
-_SCRIPT_DELETE = re.compile(r"\b(?:delete|erase|remove)\b", re.I)
-_TELLS = re.compile(r"(?:tell application|Application\()\s*\(?\s*[\"']([^\"']+)[\"']", re.I)
+def shell_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, max_chars: int = 4000,
+               focus: Callable[[dict], Any] | None = None) -> Tool:
+    """legato.tools.shell_tool, running commands with this module's local_shell."""
+    return tools.shell_tool(ask, timeout_s, max_chars, focus, run=local_shell)
 
 
-def _tokens(cmd: str) -> list[str]:
-    cmd = cmd.replace("\\\n", " ").replace("\n", "\n ; ")      # a line break ends a command (and a # comment), as ; does
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-    lex.whitespace_split = True
-    return list(lex)
-
-
-def _segments(toks: list[str]) -> list[list[str]]:
-    out, cur = [], []
-    for t in toks:
-        if t in _SEPARATORS:
-            out.append(cur)
-            cur = []
-        else:
-            cur.append(t)
-    out.append(cur)
-    return [c for c in out if c]
-
-
-def _paths(p: str, bases: list[str]) -> list[str]:
-    p = os.path.expandvars(os.path.expanduser(p))
-    return [p] if os.path.isabs(p) else [os.path.join(b, p) for b in bases]
-
-
-def _overwrites(segs: list[list[str]]) -> bool:
-    """Does a segment replace a file that is already there (a `>` redirect, `tee`, `cp` or `mv` onto it)? Paths are
-    read against any `cd` before them, the home folder and the engine's folder; best effort."""
-    bases = [os.path.expanduser("~"), os.getcwd()]
-    exists = lambda p: any(os.path.exists(x) for x in _paths(p, bases))  # noqa: E731
-    for seg in segs:
-        prog = os.path.basename(seg[0])
-        if prog == "cd" and len(seg) > 1:
-            bases = _paths(seg[1], bases)[:1] + bases
-            continue
-        for i, t in enumerate(seg[:-1]):
-            if t in (">", ">|", "&>") and seg[i + 1] != "/dev/null" and exists(seg[i + 1]):
-                return True
-        args = [x for x in seg[1:] if not x.startswith("-")]
-        flags = [x for x in seg[1:] if x.startswith("-")]
-        if prog == "tee" and not any("a" in f for f in flags) and any(exists(x) for x in args):
-            return True
-        if prog in ("cp", "mv", "ditto") and len(args) >= 2 and not any(f in ("-n", "-i") for f in flags):
-            dest = args[-1]
-            for d in _paths(dest, bases):
-                if os.path.isdir(d):
-                    if any(os.path.exists(os.path.join(d, os.path.basename(src.rstrip("/")))) for src in args[:-1]):
-                        return True
-                elif os.path.exists(d):
-                    return True
-    return False
-
-
-def _git_words(seg: list[str]) -> list[str]:
-    """`git` and what follows its global options (`git -C ~/proj -c x=y restore .` is `git restore .`)."""
-    i = 1
-    while i < len(seg) and seg[i].startswith("-"):
-        i += 2 if seg[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
-    return seg[:1] + seg[i:]
-
-
-def _only_unstages(seg: list[str]) -> bool:
-    """`git restore --staged` leaves the working files alone; plain `git restore` (or with --worktree) discards edits."""
-    return bool({"--staged", "-S"} & set(seg)) and not {"--worktree", "-W"} & set(seg)
-
-
-def _runs_one_of(seg: list[str], got: set[str]) -> bool:
-    """Does this shell or interpreter run one of `got`? Its options and their values can name code (`node -r a.js`,
-    `python3 -W ignore a.py`); its script, the first argument that looks like a file, ends them, and what follows
-    is the script's input (`node validate.js data.json`), as is all that follows `python3 -m module`."""
-    for t in seg[1:]:
-        if os.path.basename(t) in got:
-            return True
-        if t == "-m" and os.path.basename(seg[0]).startswith("python") or not t.startswith("-") and ("." in t or "/" in t):
-            return False
-    return False
-
-
-def _runs_a_download(segs: list[list[str]]) -> bool:
-    """Does a segment run a file an earlier `curl -o`/`wget -O` wrote (`sh a.sh`, `./a.sh`, `source a.sh`)?"""
-    got: set[str] = set()
-    for seg in segs:
-        prog = os.path.basename(seg[0])
-        if prog in ("curl", "wget"):
-            short, long = ("o", "--output") if prog == "curl" else ("O", "--output-document")
-            for i, t in enumerate(seg[1:], 1):
-                if t == long and i + 1 < len(seg):
-                    got.add(os.path.basename(seg[i + 1]))
-                elif t.startswith(long + "="):
-                    got.add(os.path.basename(t.split("=", 1)[1]))
-                elif t.startswith("-") and not t.startswith("--") and short in t:     # -o a.sh, -sSLo a.sh, -oa.sh
-                    rest = t[t.index(short) + 1:]
-                    if rest or i + 1 < len(seg):
-                        got.add(os.path.basename(rest or seg[i + 1]))
-        elif got and (prog in got or prog in _RUNNERS and _runs_one_of(seg, got)):
-            return True
-    return False
-
-
-def command_risk(cmd: str) -> str | None:
-    """Why `cmd` waits for the person's yes, or None to run it at once. It asks when the command may not be undone
-    (deletes, overwrites, empties the Trash, quits apps), sends something off this Mac, changes system settings or
-    installs software, reads private data (the output goes to the model's provider), or runs code it can't show.
-    A best-effort reading of the text that errs toward asking; the HUD shows every command either way."""
-    cmd = cmd.strip()
-    if not cmd:
-        return "is empty"
-    for m in list(_INNER.finditer(cmd)) + list(_SHELL_C.finditer(cmd)):    # bash -c "rm -rf ~/x", `rm -rf ~/x`
-        inner = next((g for g in m.groups() if g), "")
-        if inner.strip() and inner.strip() != cmd and (why := command_risk(inner)):
-            return why
-    if _SECRET_ENV.search(cmd):
-        return "reads private data, which would go to the model's provider"
-    if _INLINE.search(cmd) and _INLINE_RISK.search(cmd):
-        return "runs a program inline that deletes, writes, runs commands or uses the network"
-    if _PRIVATE.search(cmd):
-        return "reads private data, which would go to the model's provider"
-    if _RUNS_HIDDEN.search(cmd) or _FETCH_RUN.search(cmd):
-        return "runs code it can't show"
-    try:
-        toks = _tokens(cmd)
-    except ValueError:
-        return "can't be read"
-    segs = _segments(toks)
-    if _runs_a_download(segs):
-        return "runs code it can't show"
-    for seg in segs:
-        words = [os.path.basename(t) for t in seg]
-        for why, progs in _ASK_PROGRAMS.items():
-            if any(w in progs for w in words):
-                return why
-        prog = words[0]
-        if "-delete" in seg or ("-exec" in seg and "rm" in words):
-            return "deletes files"
-        if prog in ("sed", "perl") and any(t.startswith("-i") or t == "-pi" for t in seg[1:]):
-            return "edits a file in place"
-        if prog == "chmod" and any(t.startswith("-") and "R" in t for t in seg[1:]):
-            return "changes permissions on a whole folder"
-        if prog == "defaults" and len(seg) > 1 and seg[1] == "delete":
-            return "deletes settings"
-        if prog == "git" and len(g := _git_words(seg)) > 1 and (
-                g[1] in ("push", "clean") or "--hard" in g or "-D" in g or
-                (g[1] in ("checkout", "restore") and "--" in g) or (g[1] == "checkout" and "." in g) or
-                (g[1] == "restore" and not _only_unstages(g)) or g[1:3] in (["stash", "drop"], ["stash", "clear"])):
-            return "can't be undone in git"
-        if prog in ("curl", "wget") and any(t in ("-d", "--data", "--data-binary", "--data-raw", "-F", "--form", "-T",
-                                                  "--upload-file", "--post-data", "--post-file") or
-                                            t.startswith(("--data", "-X", "--request")) and not t.endswith("GET")
-                                            for t in seg[1:]):
-            return "sends something off this Mac"
-        if prog == "rsync" and ("--delete" in seg or any(":" in t and not t.startswith("-") for t in seg[1:])):
-            return "sends or deletes files"
-        if prog == "open":
-            for t in seg[1:]:
-                path = os.path.expanduser(t)
-                if _EXECUTABLE.search(t.rstrip("/")) and not path.startswith(("/Applications/", "/System/Applications/")):
-                    return "runs a program"
-        if prog == "osascript":
-            script = " ".join(seg[1:])
-            for pat, why in _SCRIPT_ASK:
-                if pat.search(script):
-                    return why
-            if _SCRIPT_DELETE.search(script) and {a.lower() for a in _TELLS.findall(script)} - {"finder"}:
-                return "deletes something"           # Finder's delete moves to the Trash; other apps' may not
-    if _overwrites(segs):
-        return "replaces a file that is already there"
-    return None
-
-
-def command_needs_ok(cmd: str) -> bool:
-    return command_risk(cmd) is not None
-
-
-_SCHEME = re.compile(r"^[A-Za-z][\w+.-]*:")
-
-
-def opened_app(cmd: str) -> dict | None:
-    """The app the last `open` in `cmd` brings up, as the app's focus request takes it: {"app": name} for -a,
-    {"bundle": id} for -b, {"url": link} for a link (its app). None for none, or for open -g / -j (kept in the
-    background on purpose)."""
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        words = list(lex)
-    except ValueError:
-        return None
-    found, i = None, 0
-    while i < len(words):
-        if words[i] == "open" and (i == 0 or words[i - 1] in {"&&", ";", "||", "|", "&", "(", "then", "do"}):
-            target, background, j = None, False, i + 1
-            while j < len(words) and words[j] not in {"&&", ";", "||", "|", "&", ")"}:
-                w = words[j]
-                if w == "--args":
-                    break
-                if w in ("-a", "-b") and j + 1 < len(words):
-                    target = {"app" if w == "-a" else "bundle": words[j + 1]}
-                    j += 2
-                    continue
-                if w.startswith("-") and not w.startswith("--"):
-                    background = background or any(f in w[1:] for f in "gj")
-                elif target is None and _SCHEME.match(w):
-                    target = {"url": w}
-                j += 1
-            found = None if background else (target or found)
-            i = j
-        else:
-            i += 1
-    return found
-
-
-_OSASCRIPT = re.compile(r"(?:^|[\s;&|(`$'\"])(?:/usr/bin/)?osascript\b")   # also inside sh -c "osascript ..."
-
-
-def shell_tool(ask, timeout_s: float = 30.0, max_chars: int = 4000, focus=None) -> Tool:
-    """The `bash` tool on this Mac. `ask(question) -> bool` gets the person's yes for what command_risk() flags; a no
-    goes back to the model as the tool's result. `focus(target)` brings an app the command opened to the front: macOS
-    leaves an app that was already running behind when a background process opens it (Messages on 17 Nov)."""
-    def handler(args: dict) -> str:
-        cmd = args.get("command")
-        if not isinstance(cmd, str) or not cmd.strip():
-            return "error: give a command"
-        if _OSASCRIPT.search(cmd):                # one way to AppleScript: the checked tool, with its limits
-            return ("not run: use the applescript tool for AppleScript (it is checked against the app's dictionary "
-                    "first), or do this on the screen.")
-        why = command_risk(cmd)
-        if why and not ask(f"run this command, which {why}: {cmd}"):
-            return "not run: the person said no to this command. Respect that decision across tools. Continue only with independent steps, or call fail."
-        out = local_shell(cmd, timeout_s)
-        target = opened_app(cmd) if focus is not None and out.rstrip().endswith("[exit 0]") else None
-        if target:
-            try:
-                focus(target)
-            except Exception:  # noqa: BLE001 - the command ran; the screenshot shows where things are
-                pass
-        return clip(timeout_note(out, timeout_s), max_chars)
-    return Tool("bash", SHELL_HINT, {"type": "object", "required": ["command"],
-                                     "properties": {"command": {"type": "string", "description": "The shell command"}}},
-                handler)
-
-
-# AppleScript is for any app with a scripting dictionary. Until 28 Nov it was limited to Calendar, Reminders, Notes,
-# Finder and System Events, where scripts had worked for Qwen3.8-27B (164 scripts; calendar-week 6 of 8 scripted
-# against 2 of 10 on the screen). The limit is replaced by guards that hold for any app: a script that sends,
-# deletes, quits, spends or types for you waits for a yes (command_risk), a script that reads through every item of
-# the person's data is refused (_TROLL: on a real Mac, runs read every Messages chat to work out "text my partner"),
-# and after two failed scripts for one app the tool refuses that app, so the model uses the screen (Contacts failed
-# first try in 13 of 16 episodes). SCRIPT_APPS is kept for callers that want the old limit: applescript_tool(apps=...).
-SCRIPT_APPS = ("Calendar", "Reminders", "Notes", "Finder", "System Events")
-# reading every item of the person's data, with no `whose` to name one: searching, not doing
-_TROLL = re.compile(r"\bevery\s+(?:notes?|chats?|messages?|persons?|people|accounts?|buddy|buddies|participants?)\b"
-                    r"(?![^\n]*\bwhose\b)", re.I)
-APPLESCRIPT_APP_HINT = (
-    "Run AppleScript, compiled against the app's dictionary before it runs, for one step that creates or changes "
-    "something the task names, in any app with a scripting dictionary (for example Calendar, Reminders, Notes, Finder, "
-    "System Events, Numbers, Keynote, Excel or PowerPoint). One script for the whole step, with `check`: a read-only "
-    "script that reads back what changed. Build dates from parts (set year, month, day and hours of (current date)). "
-    "Not to search or list the person's notes, chats, contacts or events to work out what the task means (look at the "
-    "screen), and not for what one or two clicks on the screen would do. A script that sends, deletes, quits an app, "
-    "spends money or types for you waits for the person's yes. On an error you get the app's real terms; after two "
-    "failed scripts for an app, use the screen for it.")
-
-
-def _app_plan_system(quit_apps: bool = True) -> str:
-    """The plans prompt (legato/plan.py) with the app's guards on AppleScript (see APPLESCRIPT_APP_HINT)."""
-    s = plans.PLAN_SYSTEM
-    i, j = s.index("- applescript (script; check):"), s.index("- wait_for (text;")
-    return s[:i] + (
-        "- applescript (script; check): one script that creates or changes something the task names, in any app "
-        "with a scripting dictionary. Never to search or list the person's notes, chats or contacts to work out what "
-        "the task means: look at the screen. A script that sends, deletes or types for you waits for the "
-        "person's yes. The script is compiled against the app's dictionary first; an error comes back with the "
-        "app's real terms, and after two failed scripts for an app, use the screen for it. check is a read-only "
-        "script that reads back what you changed. Build dates from parts (set year, month, day, hours of (current "
-        "date)).\n" + ("- quit_apps (keep; apps): quits apps: keep is a list of apps to leave open, apps the apps to "
-        "quit (leave it out for every app but keep). The person is asked once; an app with unsaved changes asks "
-        "them too. Use it to quit or close apps, never applescript, cmd+q or killall.\n" if quit_apps else "")
-    ) + s[j:].replace(
-        "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen.",
-        "- wait_for (text; optional timeout_s, at most 15): waits until that label is on the screen. Only words can be "
-        "read: an icon (play, pause, a heart) cannot be waited for; wait for a word that appears instead.", 1)
-
-
-def _script_apps(script: str) -> list[str]:
-    return list(dict.fromkeys(re.findall(r'\btell\s+(?:application|app)\s+(?:id\s+)?"([^"]+)"', script, re.I)))
-
-
-def _unescape(script: str) -> str:
-    """A script sent JSON-escaped twice (`tell application \\"Contacts\\"\\n...`, qwen4-max on 17 Nov) cannot
-    compile: undo the extra escaping once."""
-    if "\n" not in script and "\\n" in script and '\\"' in script:
-        try:
-            return json.loads('"' + script.replace('"', '\\"').replace('\\\\"', '\\"') + '"')
-        except ValueError:
-            pass
-    return script
-
-
-def applescript_tool(ask, timeout_s: float = 30.0, apps: tuple | None = None,
+def applescript_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, apps: tuple | None = None,
                      quits: bool = False) -> Tool:
-    """The checked `applescript` tool (legato.tools.applescript: compiled first, the app's dictionary with any error, a
-    read-back, two failures per app then the screen) behind the same guard as the shell: a script that deletes,
-    sends, quits an app or presses keys in other apps waits for the person's yes (command_risk reads it as osascript).
-    Any scriptable app, unless `apps` names the only ones allowed (SCRIPT_APPS was the old limit); never for reading
-    through the person's data. Measured with the old limit: app-data tasks 164 -> 89 s, passes held. quits: there
-    is a quit_apps tool, so a script that quits is sent there (a quit waits on a save panel until the timeout)."""
-    inner = applescript(timeout_s=timeout_s)
-    allowed = {a.lower() for a in apps} if apps is not None else None
+    """legato.tools.applescript_tool, running scripts with this module's applescript."""
+    return tools.applescript_tool(ask, timeout_s, apps, inner=applescript(timeout_s=timeout_s), quits=quits)
 
-    def handler(args: dict) -> str:
-        args = dict(args)
-        for field in ("script", "check"):
-            script = args.get(field)
-            if not isinstance(script, str) or not script.strip():
-                continue
-            script = _unescape(script)
-            args[field] = script
-            other = [a for a in _script_apps(script) if a.lower() not in allowed] if allowed is not None else []
-            if other:
-                return (f"not run: AppleScript here is only for {', '.join(apps or ())}. Do this in {other[0]} on the "
-                        "screen, or with the shell (open -a, an app's link).")
-            if quits and _SCRIPT_QUIT.search(_STRING.sub('""', script)):
-                return ("not run: quit apps with the quit_apps tool. It asks the person once and never waits on a "
-                        "save panel.")
-            if _TROLL.search(script):
-                return ("not run: this script reads through every item of the person's data. Scripts here only "
-                        "create or change an item the task names. To find something, look at the screen.")
-            why = command_risk(f"osascript -e {shlex.quote(script)}")
-            if why and field == "check":
-                return f"not run: the read-back check {why}. Use a read-only check."
-            if why and not ask(f"run this AppleScript, which {why}: {script}"):
-                return "not run: the person said no to this script. Respect that decision across tools. Continue only with independent steps, or call fail."
-        return inner.handler(args)
-    return Tool(inner.name, APPLESCRIPT_APP_HINT, inner.parameters, handler)
+
+_app_plan_system = plans.app_plan_system      # the old name; the prompt lives in legato.plan
 
 
 # ------------------------------------------------------------------ quitting apps: the app does it, not AppleScript
@@ -507,8 +137,6 @@ _QUIT_ARGS = {"type": "object", "properties": {
     "keep": {"type": "array", "items": {"type": "string"}, "description": "quit_apps: apps to leave open"},
     "apps": {"type": "array", "items": {"type": "string"}, "description": "quit_apps: apps to quit (default: all but keep)"}}}
 _ALWAYS_OPEN = {"finder", "legato", "legato test"}
-_SCRIPT_QUIT = re.compile(r"\bquit\b", re.I)
-_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 
 
 def _app_names(v: Any) -> list[str]:
@@ -1024,7 +652,7 @@ class Run:
             h = self.harness or Harness(model=m["model"], base_url=m["base_url"], api_key=m.get("api_key") or "",
                                         image_max=image_max, tools=tools, plan=use_plans,
                                         on_auth_handoff=self._auth_handoff if use_plans else None,
-                                        system=_app_plan_system() if use_plans else None,
+                                        system=plans.app_plan_system() if use_plans else None,
                                         end_fix=m.get("end_fix", True) is not False,
                                         image_format=m.get("image_format") or "jpeg")
             # a question (the person's own words; the notes added to them say "where"): the answer is asked for in

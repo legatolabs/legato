@@ -40,10 +40,11 @@ SHELL_MAX_S = 300.0
 
 def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s: float = 15.0,
                   max_chars: int = 6000) -> Any:
-    """legato.tools.bash in `env` (None: this computer; bash, or PowerShell on Windows), with the typed-command
-    guard: a command that deletes, erases a disk, shuts down, runs a downloaded script or overwrites a file
-    (legato.safety.text_risk, which reads bash and PowerShell) waits for `ask`'s yes. ask=None runs everything.
-    A call may ask for its own `timeout_s`, up to SHELL_MAX_S."""
+    """legato.tools.bash in `env` (None: this computer; bash, or PowerShell on Windows), with the MCP server's shell
+    guard (legato.safety.shell_risk): a command that deletes or overwrites, sends something off the computer, changes
+    system settings, installs software, reads private data, runs code it can't show or runs an inline program that
+    deletes or uses the network waits for `ask`'s yes. ask=None runs everything. A call may ask for its own
+    `timeout_s`, up to SHELL_MAX_S."""
     from legato import tools
     if env is not None and not callable(getattr(env, "shell", None)):
         raise ValueError("the planner preset needs a shell on the selected desktop")
@@ -51,7 +52,7 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
 
     def handler(args: dict) -> str:
         cmd = args.get("command")
-        why = safety.text_risk(cmd) if isinstance(cmd, str) else None
+        why = safety.shell_risk(cmd) if isinstance(cmd, str) and cmd.strip() else None
         if why and ask is not None and not ask(f"run this command, which {why}: {cmd}"):
             return "not run: the person said no to this command. Respect that decision across tools."
         return inner.handler(args)
@@ -138,10 +139,10 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
     setup: dict[str, Any] = {}
     kind = desktop_kind(env)
     if kind == "mac-screen":
-        from legato import app_engine
+        from legato import plan, tools
         ask = getattr(env, "confirm", None) or (lambda question: True)
-        setup = dict(plan=True, system=app_engine._app_plan_system(quit_apps=False), end_fix=True, image_max=4,
-                     tools=[app_engine.shell_tool(ask), app_engine.applescript_tool(ask)])
+        setup = dict(plan=True, system=plan.app_plan_system(quit_apps=False), end_fix=True, image_max=4,
+                     tools=[tools.shell_tool(ask), tools.applescript_tool(ask)])
     elif kind == "mac-background":
         # the loop background mode is tested with (tests/test_background_live.py), with the Mac's ending fix and 4
         # screenshots; plans in the background are unmeasured (two small runs on 24 Nov were inconclusive)
