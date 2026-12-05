@@ -6,7 +6,7 @@ Docker or a real Mac skip without them.
 | Folder | What it tests |
 | --- | --- |
 | `loop/` | The agent loop: `legato.Harness`, plan and point modes, requirements, tools, settling, visual waits, safety. |
-| `desktops/` | Each desktop: this computer (`legato.local`), background mode, focus, Windows and X11 input, the native helper, bring your own sandbox. |
+| `desktops/` | Each desktop: this computer (`legato.local`), background mode, focus, Windows and X11 input, the native helper, bring your own sandbox, Docker cleanup. |
 | `mcp_server/` | `legato mcp`: its tools, long tasks and shutdown. |
 | `mac_app/` | The Mac app's engine (`legato/app_engine.py`). |
 | `cli/` | `legato setup`, `legato doctor`, the first run and the install scripts. |
