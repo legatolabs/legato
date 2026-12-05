@@ -12,6 +12,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+from legato import config, doctor, safety, setup
+from legato._version import __version__
+from legato.background import other_browser
+from legato.config import BROWSERS_TESTED, set_env
+from legato.setup import _ask, _text
+
 PROVIDERS = {
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "qwen/qwen3.8-27b",
                    "one key for Qwen, Claude, DeepSeek and more (openrouter.ai/keys)"),
@@ -32,8 +38,6 @@ EXAMPLE_TASK = "Open example.com and tell me the page's heading"   # a real, har
 
 
 def welcome() -> str:
-    from legato import config
-    from legato._version import __version__
     cfg = config.load()
     desk = cfg.desktop or config.default_desktop()
     if cfg.ready and cfg.default_from:            # no setup yet: a key in the environment picked the default
@@ -112,11 +116,9 @@ if not result.done:
 
 def missing(desktop: str, key_env: str | None) -> list[str]:
     """What still has to happen before agent.py runs, each with its fix."""
-    from legato import doctor
     out = []
     if key_env and not os.environ.get(key_env):
         where = " (get one at https://openrouter.ai/keys)" if key_env == "OPENROUTER_API_KEY" else ""
-        from legato.config import set_env
         out.append(f"set your model key: {set_env(key_env)}{where}")
     c = doctor.checks()
     if desktop in ("local", "screen", "background"):
@@ -153,8 +155,6 @@ def _init(argv) -> int:
     ap.add_argument("--force", action="store_true", help="overwrite --out if it exists")
     ap.add_argument("--yes", action="store_true", help="ask nothing: use the flags and the defaults")
     a = ap.parse_args(argv)
-    from legato import safety, setup
-    from legato.setup import _ask, _text
     setup._nobody = False
     asking = not a.yes and safety.at_terminal()
     out = Path(a.out)
@@ -162,7 +162,6 @@ def _init(argv) -> int:
         print(f"legato: {out} exists; pass --force to overwrite it, or --out another.py", file=sys.stderr)
         return 2
 
-    from legato import config
     saved = config.load(use_env=False)
     if not saved.ready and config.load().default_from:     # no setup yet: the default a key in the environment picks,
         saved = config.load()                              # which is what `legato run` is already using
@@ -207,12 +206,10 @@ def _init(argv) -> int:
         return 2
     app = None
     if desktop == "background":
-        from legato.config import BROWSERS_TESTED
         browser = default_browser()
         app = a.app or saved.app or (browser if browser in BROWSERS_TESTED else "Safari")
         if asking and not a.app and not (kept and saved.app):
             app = _text("Which app should it work in? (any app, by name)", app)
-        from legato.background import other_browser
         if other_browser(app):
             print(f"legato: background mode works in Safari, not {app} yet (its keys and screenshots can reach your "
                   f"own {app} windows): use --app Safari, or --desktop local for the whole screen", file=sys.stderr)

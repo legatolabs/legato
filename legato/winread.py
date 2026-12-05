@@ -13,6 +13,8 @@ import re
 from itertools import chain, pairwise
 from typing import Callable
 
+from legato.focus import ps_quote
+
 # The walk, in PowerShell (written without double quotes: it travels as one command-line argument). It prints one
 # line per element, `depth<TAB>type<TAB>flags<TAB>name<TAB>value`, after a first line naming the window or page, and
 # a last `#stopped` line if it ran into a bound. Each element's properties arrive with its parent's children in one
@@ -135,7 +137,6 @@ def script(max_chars: int = 8000, max_nodes: int = 4000, max_depth: int = 60, ma
            window: str | None = None) -> str:
     """The PowerShell that prints the foreground window's elements (or those of the top-level window titled
     `window`, else whose title contains it); `outline` turns its output into the text."""
-    from legato.focus import ps_quote
     text = min(max(int(max_chars), 1), 200_000)
     out = SCRIPT.replace("__WINDOW__", ps_quote(window or ""))
     for k, v in (("__NODES__", max_nodes), ("__TEXT__", text), ("__OUT__", 4 * text + 4000), ("__DEPTH__", max_depth),

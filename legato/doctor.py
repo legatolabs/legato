@@ -22,13 +22,19 @@ import sys
 import time
 from typing import Any, Callable
 
+from legato import background as bgmod
+from legato import config, safety
+from legato._version import __version__
+from legato.config import check_lines, dot
+from legato.env import native_available
+from legato.providers import DOCKER_IMAGE
+
 
 def _has(module: str) -> bool:
     return importlib.util.find_spec(module) is not None
 
 
 def _native() -> bool:
-    from legato.env import native_available
     return native_available()
 
 
@@ -38,7 +44,6 @@ def _docker() -> dict:
     up = subprocess.run(["docker", "info"], capture_output=True).returncode == 0
     if not up:
         return {"ok": False, "fix": "start the Docker daemon (Docker Desktop on macOS and Windows)"}
-    from legato.providers import DOCKER_IMAGE
     have = subprocess.run(["docker", "image", "inspect", DOCKER_IMAGE], capture_output=True).returncode == 0
     return {"ok": True, "image": DOCKER_IMAGE, "image_present": have,
             "note": None if have else "the first --sandbox docker pulls or builds the image, which takes a few minutes"}
@@ -95,9 +100,8 @@ def _api_capture(win: dict) -> Any:
 def capture_state(api: Callable[[], Any], fallback: Callable[[], bytes | None], wait_s: float) -> dict:
     """"works" (the API answered within `wait_s`), "stalled" (it did not, and `screencapture` works: Legato uses
     that, more slowly) or "failed" (neither), with the fix."""
-    from legato.background import _within
     t = time.monotonic()
-    img = _within(wait_s, api)
+    img = bgmod._within(wait_s, api)
     s = time.monotonic() - t
     if img is not None:
         return {"ok": True, "state": "works", "seconds": round(s, 2), "fix": None}
@@ -124,7 +128,6 @@ def window_capture(app: str = "", perms: dict | None = None) -> dict:
         return {"ok": False, "state": "failed", "why": "Screen Recording is off", "fix": rec.get("fix")}
     try:
         wins = _windows()
-        from legato.background import MacApp, _screencapture
     except ImportError:
         return {"ok": None, "state": "not checked", "fix": 'pip install "legatolabs[local]"'}
     system = {"Window Server", "Dock", "Control Center", "Notification Center", "SystemUIServer", "Wallpaper"}
@@ -135,8 +138,8 @@ def window_capture(app: str = "", perms: dict | None = None) -> dict:
     out: dict = {}
     for win in tries:            # a window `screencapture` can't take (a panel, an overlay) is no verdict on the Mac
         size = (int(win["rect"][2]), int(win["rect"][3]))
-        wait = MacApp.API_WAIT_S if not out else 0.5    # the API has had its chance on the first window
-        out = {**capture_state(lambda: _api_capture(win), lambda: _screencapture(win["id"], size), wait),
+        wait = bgmod.MacApp.API_WAIT_S if not out else 0.5    # the API has had its chance on the first window
+        out = {**capture_state(lambda: _api_capture(win), lambda: bgmod._screencapture(win["id"], size), wait),
                "window": f"{win['app']}'s window"}
         if out["ok"]:
             break
@@ -148,10 +151,8 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
     """What is installed and set up. capture=True also takes one real window capture on a Mac (a few seconds at
     most); a model server on this machine is always asked whether it answers (1.5 s at most). model: also try that
     model ("" for the saved one) with legato.config.check_model, at base_url or the saved server ("model_check")."""
-    from legato._version import __version__
     local_ok = _has("mss") and _has("Xlib" if sys.platform.startswith("linux") else "pyautogui")
     display = sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY"))
-    from legato import safety
     perms = safety.permissions()                 # macOS: Accessibility and Screen Recording (read-only checks)
     denied = safety.permission_problems(perms)
     out = {
@@ -193,7 +194,6 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
                                               f"or add {where} to PATH"}
     out["model_note"] = ("a local model server (--base-url http://localhost:8000/v1) needs no key"
                          if not out["model_keys"] else None)
-    from legato import config
     cfg = config.load()
     ok, fix, server = cfg.ready, cfg.missing(), None
     if cfg.base_url and config.is_local_url(cfg.base_url):
@@ -245,7 +245,6 @@ def main(argv=None) -> int:
     if a.json:
         print(json.dumps(c))
         return 0 if mc is None or mc["ok"] else 1
-    from legato.config import check_lines, dot
     print(f"legato {c['legato']}, Python {c['python']} on {c['platform']}")
     st = c["setup"]
     if st["ok"] and st["default_from"]:        # nothing saved: a key in the environment picked the default model

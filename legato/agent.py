@@ -19,8 +19,8 @@ from typing import Any, Callable
 
 from legato import background as bgmod
 from legato import config as cfgmod
-
-from legato import safety
+from legato import plan, providers, safety, tools
+from legato.delegate import Planner
 from legato.env import DesktopStartError, Env
 from legato.local import LocalEnv
 # ANSWER_NOTE is added to a task run through legato.run, `legato run` and desktop_run_task, so a question gets its
@@ -47,7 +47,6 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
     system settings, installs software, reads private data, runs code it can't show or runs an inline program that
     deletes or uses the network waits for `ask`'s yes. ask=None runs everything. A call may ask for its own
     `timeout_s`, up to SHELL_MAX_S."""
-    from legato import tools
     if env is not None and not callable(getattr(env, "shell", None)):
         raise ValueError("the planner preset needs a shell on the selected desktop")
     inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars, max_timeout_s=SHELL_MAX_S)
@@ -74,7 +73,6 @@ def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config, *, model: s
     if desktop_kind(env) == "mac-background":
         raise ValueError('the "planner" preset needs the whole screen or a sandbox, not background mode '
                          "(it was measured on a whole screen)")
-    from legato.delegate import Planner
     plan = planner_choice(cfg, model=model, provider=provider, base_url=base_url, api_key_env=api_key_env)
     plan_key = plan.key if api_key is None else api_key
     if not plan_key and api_key is None and plan.missing():
@@ -141,7 +139,6 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
     setup: dict[str, Any] = {}
     kind = desktop_kind(env)
     if kind == "mac-screen":
-        from legato import plan, tools
         ask = getattr(env, "confirm", None) or (lambda question: True)
         setup = dict(plan=True, system=plan.app_plan_system(quit_apps=False), end_fix=True, image_max=4,
                      tools=[tools.shell_tool(ask), tools.applescript_tool(ask)])
@@ -201,7 +198,6 @@ def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None 
         wait = {"wait": "cells"} if sys.platform == "darwin" else {}
         env = bgmod.local(confirm=confirm, **wait)
         return env, getattr(env, "close", lambda: None), "this screen"
-    from legato import providers
     make = providers.e2b if desktop == "e2b" else providers.load(desktop)
     handle, env = providers.start(make, width, height, timeout_s)
     return env, (lambda: providers.close(handle)), providers.about(desktop) or desktop
@@ -251,7 +247,6 @@ def run(task: str, desktop: str | Env | None = None, *, model: str | None = None
     if isinstance(desktop, Env):
         env, close = desktop, (lambda: None)
     else:
-        from legato import providers
         try:
             env, close, _ = open_desktop(desktop, task=task, app=app, confirm=confirm, timeout_s=limits.remaining())
         except providers.SpecError as e:

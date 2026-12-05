@@ -20,6 +20,9 @@ import random
 import re
 from pathlib import Path
 
+from legato.rl.bench.replay import pick, render, timeline
+from legato.rl.trajectory import read_rollouts
+
 REGIONS = ["North", "South", "East", "West", "Central", "Pacific", "Mountain", "Atlantic", "Midwest", "Coastal"]
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
 COMPANIES = ["Northwind", "Contoso", "Fabrikam", "Tailspin", "Wingtip", "Litware"]
@@ -243,7 +246,6 @@ def grade(spec: dict, files: dict) -> tuple[float, dict]:
 def compare(base_dir: str | Path, legato_dir: str | Path, tasks: list[dict]) -> dict:
     """Per task and overall: success and time for a baseline run and a Legato run of the same tasks."""
     import statistics as st
-    from legato.rl.trajectory import read_rollouts
     diff = {t["task_id"]: t.get("difficulty", "") for t in tasks}
     runs = {"baseline": read_rollouts(base_dir), "legato": read_rollouts(legato_dir)}
     done = {k: [r for r in v if r.get("status") in ("ok", "truncated")] for k, v in runs.items()}
@@ -292,7 +294,6 @@ def demo(base_dir: str | Path, legato_dir: str | Path, tasks: list[dict], out: s
          task_id: str | None = None) -> dict:
     """Render the side-by-side replay for one task: by default the one where both harnesses passed with the largest
     time gap (else where Legato passed, else any task both ran)."""
-    from legato.rl.bench.replay import pick, render, timeline
     base_dir, legato_dir = Path(base_dir), Path(legato_dir)
     by_id = {t["task_id"]: t for t in tasks}
     cands = []

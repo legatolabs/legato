@@ -22,7 +22,9 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from legato import agent, doctor, providers, safety
 from legato import config as C
+from legato._version import __version__
 
 DOCS = "https://legato.computer/docs"
 FIRST_TASK = "On Wikipedia, look up the Eiffel Tower and tell me how tall it is"
@@ -288,7 +290,6 @@ def _register_clients(selection: str | None, cfg: C.Config, say: Callable[[str],
 def permission_lines(request: bool = False) -> list[str]:
     """macOS: one line per permission that is off, with the fix. request=True first shows the system's own prompts
     (they add the terminal to the list in System Settings, switched off, so it only has to be switched on)."""
-    from legato import safety
     if request and sys.platform == "darwin":
         for fn in ("CGRequestPostEventAccess", "CGRequestScreenCaptureAccess"):
             safety._flag(fn)
@@ -350,10 +351,9 @@ def add_key(a, cfg: C.Config, say, asking: bool) -> int:
 # ------------------------------------------------------------ the first task
 def first_task(cfg: C.Config, task: str = FIRST_TASK) -> int:
     """Run `task` with the saved choice, printing each turn with a timer."""
-    from legato.agent import open_desktop, run
     t0 = time.monotonic()
     try:
-        env, close, what = open_desktop(cfg.desktop or None, task=task, cfg=cfg)
+        env, close, what = agent.open_desktop(cfg.desktop or None, task=task, cfg=cfg)
     except (ImportError, OSError, RuntimeError, ValueError) as e:     # DesktopStartError is a RuntimeError
         print(f"\nThe desktop could not start: {e}\n`legato doctor` checks what this computer needs.", file=sys.stderr)
         return 1
@@ -364,7 +364,7 @@ def first_task(cfg: C.Config, task: str = FIRST_TASK) -> int:
         done = ", ".join(a.describe() for a in actions if a) or "looking"
         print(f"  {time.monotonic() - t0:5.1f} s  {done}")
     try:
-        res = run(task, env, on_step=show)
+        res = agent.run(task, env, on_step=show)
     finally:
         close()
     if res.answer:
@@ -436,7 +436,6 @@ def _desktop_step(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None]
     try:
         desktop = C.desktop_spec(desktop)
         if C.is_own(desktop):
-            from legato import providers
             providers.load(desktop)                        # imports it and finds the function; does not start it
     except Exception as e:  # noqa: BLE001 - any error in the user's file is the answer
         print(f"legato setup: cannot use that desktop: {e}", file=sys.stderr)
@@ -455,11 +454,9 @@ def _desktop_step(a: argparse.Namespace, cfg: C.Config, say: Callable[..., None]
         for p in problems:
             say(f"   needs: {p}")
         if problems and asking:
-            from legato import safety
             if _yes("   Open System Settings there now?"):
                 subprocess.run(["open", safety.PANE + ("ScreenCapture" if "screen" in problems[0] else "Accessibility")])
     elif desktop == "docker":
-        from legato import doctor
         d = doctor._docker()
         if not d["ok"]:
             say(f"   needs: {d['fix']}")
@@ -506,7 +503,6 @@ def _main(argv) -> int:
     a = ap.parse_args(argv)
     global _nobody
     _nobody = False
-    from legato import safety
     cfg = C.load(use_env=False)
     # one thing changed by its flag, with a model already saved: that change only, no questions
     one = bool(cfg.model) and (a.mcp is not None or bool(a.coords) or a.api_key_env is not None) and not any(
@@ -530,7 +526,6 @@ def _main(argv) -> int:
         if a.json:
             print(json.dumps({**state(), "mcp_added": added, "mcp_errors": errors}))
         return int(bool(errors))
-    from legato._version import __version__
     say(f"Legato {__version__} setup (kept in {C.path()}).\n")
     if asking and not cfg.model and not any([a.provider, a.model, a.base_url, a.api_key, a.api_key_env]):
         agents = coding_agents()

@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from legato import focus
 from legato.actions import Action
 from legato.safety import Stopped
 from legato.settle import LOCAL_RULES, Waiter, _ScreenSample, digest, rule_kind
@@ -403,7 +404,6 @@ class E2BEnv(Env):
         return (r.stdout or "") + (r.stderr or "")
 
     def focus_window(self, title: str) -> str:
-        from legato import focus
         return focus.x11(lambda c: self.sb.commands.run(c, timeout=focus.FOCUS_TIMEOUT_S).stdout or "", title)
 
     def _screenshot(self) -> bytes:
@@ -470,7 +470,6 @@ class PowerShellEnv(Env):
         self.shell = powershell
 
     def focus_window(self, title: str) -> str:
-        from legato import focus
         return focus.powershell(self.shell, title)
 
 
@@ -507,7 +506,6 @@ class ShellEnv(Env):
         return _stdout(self.run(self.PRE + wrap_command(cmd, timeout_s)))
 
     def focus_window(self, title: str) -> str:
-        from legato import focus
         return focus.x11(lambda c: _stdout(self.run(self.PRE + c)), title)
 
     def _screenshot(self) -> bytes:
