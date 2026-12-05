@@ -36,7 +36,7 @@ from typing import Any, Callable
 from legato.actions import Action
 from legato.safety import Stopped
 from legato.settle import LOCAL_RULES, Waiter, _ScreenSample, digest, rule_kind
-from legato.tools import wrap_command
+from legato.tools import _stdout, wrap_command
 
 class DesktopError(RuntimeError):
     """A desktop failed: it could not take a screenshot or run an action (a window that can't be captured, a sandbox
@@ -162,11 +162,6 @@ def note_slow_helper() -> None:
 
 def native_path(b: bytes) -> str:
     return f"/tmp/legato-step-{hashlib.sha256(b).hexdigest()[:12]}"
-
-
-def _stdout(out: Any) -> str:
-    out = getattr(out, "stdout", out)
-    return out.decode(errors="replace") if isinstance(out, (bytes, bytearray)) else str(out or "")
 
 
 def install_native(run: Callable[[str], Any], put: Callable[[str, bytes], Any] | None = None) -> str | None:
