@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["legato/local.py", "legato/focus.py", "legato/winread.py", "tests/desktop/**", ".github/workflows/local-desktop.yml"]
+    paths: ["legato/local.py", "legato/focus.py", "legato/winread.py", "tests/manual/desktop/**", ".github/workflows/local-desktop.yml"]
   pull_request:
-    paths: ["legato/local.py", "legato/focus.py", "legato/winread.py", "tests/desktop/**", ".github/workflows/local-desktop.yml"]
+    paths: ["legato/local.py", "legato/focus.py", "legato/winread.py", "tests/manual/desktop/**", ".github/workflows/local-desktop.yml"]
 jobs:
   smoke:
     strategy:
@@ -20,9 +20,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[local]"
-      - run: python tests/desktop/local_smoke.py
+      - run: python tests/manual/desktop/local_smoke.py
       - if: runner.os == 'Windows'
-        run: python tests/desktop/focus_smoke.py
+        run: python tests/manual/desktop/focus_smoke.py
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -46,7 +46,7 @@ jobs:
           Xvfb :99 -screen 0 1280x800x24 -nolisten tcp &
           sleep 1
           if [ "${{ matrix.wm }}" = fluxbox ]; then fluxbox >/dev/null 2>&1 & sleep 1; fi
-          python tests/desktop/focus_smoke.py
+          python tests/manual/desktop/focus_smoke.py
         env:
           DISPLAY: ":99"
       - uses: actions/upload-artifact@v7

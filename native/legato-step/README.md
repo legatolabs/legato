@@ -10,7 +10,7 @@ Legato's in-sandbox helper, as a static Linux binary. It takes the same JSON as 
 
 Build both CPUs into `legato/bin` (release wheels carry them): `../build.sh`, after
 `rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl`. Tests: `cargo test --release` here, and
-`pytest tests/test_native.py` at the repo root.
+`pytest tests/desktops/test_native.py` at the repo root.
 
 `LEGATO_HELPER_BIN=/path/to/legato-step` makes Legato use a build of your own; `LEGATO_HELPER=python` keeps the Python
 helper. `LEGATO_NO_SHM=1` and `LEGATO_NO_SPECULATE=1`, set inside the sandbox, turn off the two fast paths.

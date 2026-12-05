@@ -271,18 +271,24 @@ def main(argv=None) -> int:
     for name, s in [*c["sandboxes"].items(), ("mcp", c["mcp"]), ("native helper", c["native_helper"])]:
         line = f"  {'ok ' if s['ok'] else 'no '} {name}"
         if s.get("fix"):
-            line += f": {s['fix']}"
+            line += f": {_plain(s['fix'])}"
         elif s.get("note"):
             line += f" ({s['note']})"
         print(line)
         for perm, p in (s.get("permissions") or {}).items():
             state = {True: "ok ", False: "no "}.get(p["ok"], "?  ")
-            print(f"      {state} {perm.replace('_', ' ')}" + (f": {p['fix']}" if p["fix"] else ""))
+            print(f"      {state} {perm.replace('_', ' ')}" + (f": {_plain(p['fix'])}" if p["fix"] else ""))
         if name == "local" and c.get("window_capture"):
-            print("      " + _capture_line(c["window_capture"]))
+            print("      " + _plain(_capture_line(c["window_capture"])))
     keys = ", ".join(c["model_keys"]) or "none set"
     print(f"  model keys: {keys}" + (f" ({c['model_note']})" if c["model_note"] else ""))
     return 0 if mc is None or mc["ok"] else 1
+
+
+def _plain(fix: str) -> str:
+    """A fix as stdout can print it: "System Settings → Privacy" reads "->" where stdout is not UTF-8."""
+    from legato.config import dot
+    return fix if dot() == " \u00b7 " else fix.replace("\u2192", "->")
 
 
 def _capture_line(cap: dict) -> str:
