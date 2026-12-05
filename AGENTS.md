@@ -20,7 +20,7 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
     `legato/desktops/background.py`: one Mac app's window in the background, and `legato.local()`.
   - `legato/providers.py`: `--sandbox` choices (e2b, local, docker, your own function).
   - `legato/desktops/settle.py`: waiting for the screen; `legato/safety.py`: what waits for the person's yes.
-  - `legato/mcp_server.py`: the MCP server; `legato/cli/doctor.py`: `legato doctor`.
+  - `legato/mcp_server/`: the MCP server; `legato/cli/doctor.py`: `legato doctor`.
   - `app/macos/`: Legato for Mac (Swift, menu bar) and `legato/app_engine.py`, its engine; `build.sh` for this Mac,
     `release.sh` for a notarized `.dmg` (the `mac-app` workflow runs it on each `v*` tag).
   - `legato/rl/`: rollouts and benchmarks.

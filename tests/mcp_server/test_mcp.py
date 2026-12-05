@@ -80,7 +80,7 @@ def test_act_can_return_the_window_outline_after_input(tmp_path, monkeypatch):
     srv = build_server(lambda res: (None, env), record=str(tmp_path))
     async def go():
         did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
-        monkeypatch.setattr(m, "to_image", lambda *args: pytest.fail("encoded an image for a text reply"))
+        monkeypatch.setattr(m.screen, "to_image", lambda *args: pytest.fail("encoded an image for a text reply"))
         args = {"desktop_id": did, "observation": "text", "action": "key", "keys": "Tab"}
         reply = await srv.call_tool("desktop_act", args)
         assert kinds(reply) == ["text"] and '- textbox "Total": "42"' in reply.content[0].text
@@ -123,7 +123,7 @@ def test_slow_windows_action_reader_falls_back_without_repeating_input(monkeypat
         timeouts.append(timeout_s)
         return f"[exit timeout after {timeout_s:g} s]"
     env.shell = slow
-    monkeypatch.setattr(m, "windows_screen", lambda env: True)
+    monkeypatch.setattr(m.state, "windows_screen", lambda env: True)
     srv = build_server(lambda res: (None, env))
     async def go():
         did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
@@ -270,7 +270,7 @@ def test_fixed_wait_flag(monkeypatch):
     env = legato.attach(screenshot=lambda: png(), execute=lambda a: None)
     monkeypatch.setattr(providers, "load", lambda spec: lambda w, h: (None, env))
     monkeypatch.setattr(providers, "warm", lambda spec: None)
-    monkeypatch.setattr(mcp_server, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
+    monkeypatch.setattr(mcp_server.cli, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
                         type("S", (), {"run": lambda self: None})())
     mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png", "--max-requests-per-task", "5"])
     assert built["max_requests_per_task"] == 5
@@ -464,7 +464,7 @@ def test_risky_actions_on_this_computer_are_refused_unless_the_server_was_starte
             self.confirm, self.mac, self.mac_cmd = "unset", False, False
     monkeypatch.setattr(providers, "load", lambda spec: lambda w, h: (None, Screen()))
     monkeypatch.setattr(providers, "warm", lambda spec: None)
-    monkeypatch.setattr(mcp_server, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
+    monkeypatch.setattr(mcp_server.cli, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
                         type("S", (), {"run": lambda self: None})())
     monkeypatch.setattr(safety.confirm.sys.stdin, "isatty", lambda: False)
     monkeypatch.delenv("LEGATO_CONFIRM", raising=False)
@@ -538,7 +538,7 @@ def test_read_and_wait_on_a_windows_screen(monkeypatch):
         did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
         with pytest.raises(Exception, match="background mode on a Mac.*Windows screen"):
             await srv.call_tool("desktop_read", {"desktop_id": did})
-        monkeypatch.setattr(m, "windows_screen", lambda env: True)
+        monkeypatch.setattr(m.state, "windows_screen", lambda env: True)
         r = await srv.call_tool("desktop_read", {"desktop_id": did})
         assert r.content[0].text == 'window "Untitled - Notepad"\n- textbox "Text Editor": "" [focused]'
         assert "UIAutomationClient" in sent[0]
@@ -783,7 +783,7 @@ def test_saved_mac_background_never_opens_the_foreground_on_another_os(monkeypat
     from legato import config, mcp_server
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(config, "load", lambda: config.Config(desktop="background"))
-    monkeypatch.setattr(mcp_server, "build_server", lambda *a, **kw: pytest.fail("opened a foreground server"))
+    monkeypatch.setattr(mcp_server.cli, "build_server", lambda *a, **kw: pytest.fail("opened a foreground server"))
     with pytest.raises(SystemExit) as exit_info:
         mcp_server.main([])
     assert exit_info.value.code == 2
@@ -803,7 +803,7 @@ def test_allow_app_requires_background_and_resolvable_names(monkeypatch, capsys)
             build_server(background=lambda app: pytest.fail("opened an app"), allowed_apps=ids)
     built = {}
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(mcp_server, "build_server", lambda factory, **kw: built.update(kw) or
+    monkeypatch.setattr(mcp_server.cli, "build_server", lambda factory, **kw: built.update(kw) or
                         type("Server", (), {"run": lambda self: None})())
     assert mcp_server.main(["--background", "--allow-app", "TextEdit",
                             "--allow-app", "com.apple.Safari", "--yes"]) == 0
@@ -905,7 +905,7 @@ def test_windows_text_wait_passes_its_remaining_budget_to_uia(monkeypatch):
         return WINDOW.format("Ready" if len(calls) == 2 else "Pending")
 
     env.shell = shell
-    monkeypatch.setattr(mcp_server, "windows_screen", lambda _: True)
+    monkeypatch.setattr(mcp_server.state, "windows_screen", lambda _: True)
     srv = build_server(lambda res: (None, env))
 
     async def go():
@@ -983,7 +983,7 @@ def test_screen_designates_the_same_mcp_desktop(monkeypatch, args):
         return lambda w, h: (None, None)
     monkeypatch.setattr(providers, "load", load)
     monkeypatch.setattr(providers, "warm", lambda spec: None)
-    monkeypatch.setattr(mcp_server, "build_server", lambda *args, **kw: SimpleNamespace(run=lambda: None))
+    monkeypatch.setattr(mcp_server.cli, "build_server", lambda *args, **kw: SimpleNamespace(run=lambda: None))
     mcp_server.main(args)
     assert selected == ["local"]
 

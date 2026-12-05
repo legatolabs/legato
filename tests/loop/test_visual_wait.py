@@ -167,7 +167,7 @@ def test_mcp_chained_region_waits_publish_and_record_the_frame_that_woke_the_cli
     capture = Capture(frames.__getitem__)
     server = mcp_server.build_server(lambda res: (None, capture), image_format="png", record=str(tmp_path))
     clock = Clock()
-    monkeypatch.setattr(mcp_server, "time", SimpleNamespace(
+    monkeypatch.setattr(mcp_server.screen, "time", SimpleNamespace(
         monotonic=clock.monotonic, time=clock.monotonic, sleep=clock.sleep,
     ))
 
@@ -231,7 +231,7 @@ def test_concurrent_close_or_replacement_prevents_stale_mcp_wait_publication(tmp
         waiting.set()
         assert resume.wait(3), "the concurrent desktop operation did not complete"
 
-    monkeypatch.setattr(mcp_server, "time", SimpleNamespace(monotonic=lambda: 0.0, time=lambda: 0.0, sleep=sleep))
+    monkeypatch.setattr(mcp_server.screen, "time", SimpleNamespace(monotonic=lambda: 0.0, time=lambda: 0.0, sleep=sleep))
 
     async def run():
         desktop_id = tool_content(await server.call_tool("desktop_open", {}))[0].text.split()[1]
@@ -272,7 +272,7 @@ def test_plain_wait_survives_concurrent_preview_and_returns_fresh_frame(tmp_path
         kwargs["check_cancel"]()
         return VisualWaitResult(Obs(previous, *png_size(previous)), "settled", 1.0)
 
-    monkeypatch.setattr(mcp_server, "wait_visual", wait)
+    monkeypatch.setattr(mcp_server.screen, "wait_visual", wait)
 
     async def run():
         opened = tool_content(await server.call_tool("desktop_open", {}))
