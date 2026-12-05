@@ -16,6 +16,22 @@ PACKAGE = Path(legato.__file__).resolve().parent
 # Imports that point up a layer, each with why it is still there. Keep this list short: move the code instead.
 ALLOWED_UP: set[tuple[str, str]] = set()
 
+# The layers, lowest first (AGENTS.md). A module imports from its own layer or a lower one, never a higher one. Each
+# entry is a module or a package (and everything in it); the longest that matches places a module.
+LAYERS = [
+    ("base", ["legato._version", "legato.actions", "legato.model", "legato.safety", "legato.config", "legato.tools"]),
+    ("desktops", ["legato.desktops", "legato.providers", "legato.env", "legato.winread"]),
+    ("loop", ["legato.loop", "legato.requirements"]),
+    ("agent", ["legato.agent", "legato.app_engine"]),
+    ("front ends", ["legato.mcp_server", "legato.cli", "legato.mac_vm", "legato.__main__", "legato.rl", "legato"]),
+]
+
+
+def _layer(module: str) -> int | None:
+    found = [(len(p), i) for i, (_, prefixes) in enumerate(LAYERS) for p in prefixes
+             if module == p or module.startswith(p + ".")]
+    return max(found)[1] if found else None
+
 
 def _modules() -> dict[str, Path]:
     out = {}
@@ -143,3 +159,16 @@ def test_the_graph_sees_imports_inside_functions():
     assert set(graph) == set(modules) and "legato.loop.harness" in graph["legato"]
     assert "legato.loop.harness" in graph["legato.loop.check"]
     assert _cycles({"a": {"b"}, "b": {"c"}, "c": {"a"}, "d": {"a"}}) == [["a", "b", "c"]]
+
+
+def test_every_module_has_a_layer():
+    assert [m for m in _modules() if _layer(m) is None] == []
+
+
+def test_modules_import_only_their_own_layer_or_lower():
+    graph = _graph()
+    up = [f"{m} ({LAYERS[_layer(m)][0]}) imports {d} ({LAYERS[_layer(d)][0]})"
+          for m, deps in sorted(graph.items()) for d in sorted(deps)
+          if (m, d) not in ALLOWED_UP and _layer(d) > _layer(m)]
+    assert not up, "an import points up a layer; move the code down instead:\n" + "\n".join(up)
+
