@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from typing import Any
 
 from legato import config, providers
-from legato.desktops import background as bgmod
+from legato.desktops.background import mac as bgmac
 from legato.desktops.background import BUNDLE_ID
 from legato.desktops.env import PowerShellEnv
 from legato.desktops.settle import Waiter, digest
@@ -128,7 +128,7 @@ def register(srv: Any, st: Desktops, *, delegate: bool, first_call: str) -> None
             # Use the identity approved at startup even if the name resolves differently later.
             bid = configured.get(target.casefold(), target)
             if not BUNDLE_ID.fullmatch(bid):
-                bid = bgmod.bundle_id_for_name(target)
+                bid = bgmac.bundle_id_for_name(target)
             if not bid or bid.casefold() not in allowed:
                 raise ToolError(f"Background app {target!r} is not allowed. Allowed apps: {', '.join(allowed.values())}")
             app = allowed[bid.casefold()]

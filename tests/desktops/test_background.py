@@ -593,7 +593,7 @@ def test_mcp_background_allowlist_guards_each_open_and_delegated_run(server, mon
     def resolve(name):
         looked_up.append(name)
         return {"TextEdit": allowed[0], "Safari": allowed[1], "Mail": "com.apple.mail"}.get(name)
-    monkeypatch.setattr(bg, "bundle_id_for_name", resolve)          # the MCP server resolves names
+    monkeypatch.setattr(bg.mac, "bundle_id_for_name", resolve)      # the MCP server resolves names
     monkeypatch.setattr(config, "pick_app", lambda task: pytest.fail("used the unrestricted app default"))
     srv = build_server(lambda res: pytest.fail("opened the foreground"), background=open_window,
                        allowed_apps=("TextEdit", allowed[1]))

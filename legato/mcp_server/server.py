@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 from legato import config, providers
 from legato._version import __version__
-from legato.desktops import background as bgmod
+from legato.desktops.background import mac as bgmac
 from legato.desktops.background import BUNDLE_ID
 from legato.desktops.env import Env
 from legato.mcp_server import open_close, run_task, screen, shell
@@ -57,7 +57,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
             name = app.strip()
             bid = name
             if name and not BUNDLE_ID.fullmatch(name):
-                bid = bgmod.bundle_id_for_name(name)
+                bid = bgmac.bundle_id_for_name(name)
             if not bid or not BUNDLE_ID.fullmatch(bid):
                 raise ValueError(f"--allow-app could not resolve {app!r}. Use an installed app name or bundle identifier.")
             configured[name.casefold()] = bid
