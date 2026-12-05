@@ -1,6 +1,7 @@
-"""Every place that names the release version agrees with pyproject.toml."""
-import json
+"""Every place that names the release version agrees with pyproject.toml, and scripts/bump_version.py moves them all."""
+import importlib.util
 import re
+import shutil
 from pathlib import Path
 
 import legato
@@ -8,23 +9,29 @@ import legato
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "legato"
 
+_spec = importlib.util.spec_from_file_location("bump_version", ROOT / "scripts" / "bump_version.py")
+bump_version = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bump_version)
+
 
 def test_versions_agree():
-    v = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(), re.M).group(1)
-    server = json.loads((ROOT / "server.json").read_text())
+    v = bump_version.current()
     assert legato.__version__ == v
-    assert server["version"] == server["packages"][0]["version"] == v
-    assert json.loads((ROOT / "gemini-extension.json").read_text())["version"] == v
-    assert json.loads((ROOT / "mcpb/manifest.json").read_text())["version"] == v
-    extension = (ROOT / "mcpb/pyproject.toml").read_text()
-    assert f'version = "{v}"' in extension
-    assert f'"legatolabs[mcp,local,e2b]=={v}"' in extension
-    assert json.loads((ROOT / ".cursor-plugin/plugin.json").read_text())["version"] == v
-    # The Claude Code plugin pins the package it runs (the plugin directory refuses an unpinned uvx), so a new
-    # release raises the plugin's version and its pin together.
-    assert json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["version"] == v
-    args = json.loads((PLUGIN / ".mcp.json").read_text())["mcpServers"]["legato"]["args"]
-    assert args[:2] == ["--from", f"legatolabs[mcp]=={v}"]
+    assert [(path, found) for path, found in bump_version.found() if found != v] == []
+    # The release workflow takes the GitHub release notes from this section.
+    assert re.search(rf"(?m)^## {re.escape(v)}$", (ROOT / "CHANGELOG.md").read_text())
+
+
+def test_bump_version_moves_every_place(tmp_path):
+    for path in {p for p, *_ in bump_version.PLACES} | {"CHANGELOG.md"}:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / path, tmp_path / path)
+    changed = bump_version.bump("9.8.7", tmp_path)
+    assert set(changed) == {p for p, *_ in bump_version.PLACES} | {"CHANGELOG.md"}
+    assert {v for _, v in bump_version.found(tmp_path)} == {"9.8.7"}
+    log = (tmp_path / "CHANGELOG.md").read_text()
+    assert log.index("## Unreleased\n\n## 9.8.7\n") < log.index(f"## {bump_version.current()}\n")
+    assert bump_version.bump("9.8.7", tmp_path) == []        # running it twice changes nothing
 
 
 def test_plugin_copies_match_the_root():
