@@ -217,13 +217,31 @@ def png_size(b: bytes) -> tuple[int, int]:
         return (1024, 768)
 
 
+_decoded: tuple = (None, None)      # (the capture, its pixels): the latest one decoded
+
+
+def decoded(png: bytes) -> Any:
+    """A capture's pixels as a loaded PIL image, decoded once: the Mac app's turn thumbnail and the screenshot the
+    harness sends are made from the same capture, one after the other. Treat it as read-only (convert and resize
+    return new images)."""
+    global _decoded
+    from PIL import Image
+    last, im = _decoded
+    if last is png:
+        return im
+    im = Image.open(io.BytesIO(png))
+    im.load()
+    _decoded = (png, im) if type(png) is bytes else (None, None)        # bytes can't change under it
+    return im
+
+
 def resize_png(png: bytes, size: tuple[int, int]) -> bytes:
     from PIL import Image
-    im = Image.open(io.BytesIO(png))
-    if im.size == tuple(size):
+    if png_size(png) == tuple(size):
         return png
+    im = decoded(png)
     buf = io.BytesIO()
-    im.convert("RGB").resize(size, Image.LANCZOS).save(buf, format="PNG")
+    (im if im.mode == "RGB" else im.convert("RGB")).resize(size, Image.LANCZOS).save(buf, format="PNG")
     return buf.getvalue()
 
 
