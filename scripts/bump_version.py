@@ -17,7 +17,7 @@ VERSION = r'([0-9][0-9A-Za-z.+-]*)'
 # (file, regex before the version, text after it, how many times it appears)
 PLACES: list[tuple[str, str, str, int]] = [
     ("pyproject.toml", r'(?m)^version = "', '"', 1),
-    ("legato/__init__.py", r'(?m)^__version__ = "', '"', 1),
+    ("legato/_version.py", r'(?m)^__version__ = "', '"', 1),
     ("server.json", r'"version": "', '"', 2),                  # the server and its PyPI package
     ("gemini-extension.json", r'"version": "', '"', 1),
     (".cursor-plugin/plugin.json", r'"version": "', '"', 1),
