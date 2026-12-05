@@ -18,8 +18,8 @@ from test_harness import server  # noqa: E402,F401 - the stub model server, for 
 from legato import safety
 from legato.actions import Action
 from legato.app_engine import Engine, Link, Replan, Run, app_env
-from legato.env import Env
-from legato.harness import ANSWER_ASK, ANSWER_NOTE, Harness, Plan
+from legato.desktops.env import Env
+from legato.loop.harness import ANSWER_ASK, ANSWER_NOTE, Harness, Plan
 
 
 def png(color=(0, 0, 0), size=(40, 30)) -> bytes:
@@ -163,7 +163,7 @@ def test_the_app_chooses_how_many_screenshots_the_model_keeps(tmp_path, monkeypa
         def __init__(self, **kw):
             made.update(kw)
             super().__init__(["done"])
-    monkeypatch.setattr(eng, "Harness", Spy)
+    monkeypatch.setattr(eng.run, "Harness", Spy)
     link = FakeLink()
     rec = Run(link, {"id": "r3", "task": "t", "model": "m", "base_url": "http://x/v1", "image_max": 4,
                      "runs_dir": str(tmp_path)}, env_factory=lambda run: ScriptEnv())()
@@ -368,7 +368,7 @@ def test_stop_records_only_delivered_input_and_discards_late_captures(tmp_path, 
     keys = ["Tab", "Right", "Left"]
     harness = Turn([[Action("key", keys=k) for k in keys]])
     harness.plan_mode = plan_mode
-    monkeypatch.setattr("legato.app_engine.plans.warm_up", lambda frame: None)
+    monkeypatch.setattr("legato.loop.plan.warm_up", lambda frame: None)
     gui, link, requests = FakeGui(), Link(out=io.StringIO()), Queue()
     monkeypatch.setattr(link, "send", lambda msg: requests.put(msg) if msg["type"] == "request" else None)
 
@@ -574,7 +574,7 @@ def test_the_shell_is_offered_only_when_the_app_allows_it_and_asks_before_other_
     import legato.app_engine as eng
     from legato.tools import ToolCall
     made, ran, asked, harnesses = {}, [], [], []
-    monkeypatch.setattr(eng, "local_shell", lambda cmd, t: ran.append(cmd) or "ok\n[exit 0]")
+    monkeypatch.setattr(eng.mac_tools, "local_shell", lambda cmd, t: ran.append(cmd) or "ok\n[exit 0]")
 
     class ToolHarness(FakeHarness):
         def __init__(self, **kw):
@@ -596,7 +596,7 @@ def test_the_shell_is_offered_only_when_the_app_allows_it_and_asks_before_other_
             asked.append(question)
             return False
 
-    monkeypatch.setattr(eng, "Harness", ToolHarness)
+    monkeypatch.setattr(eng.run, "Harness", ToolHarness)
     msg = {"task": "t", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path)}
     rec = Run(FakeLink(), {"id": "s1", "shell": True, **msg}, env_factory=lambda run: AskingEnv())()
     assert [t.name for t in made["tools"]] == ["bash", "applescript"] and rec["status"] == "done"
@@ -620,7 +620,7 @@ def test_the_applescript_tool_asks_before_a_script_that_cannot_be_undone_and_run
         def handler(self, args):
             ran.append(args["script"])
             return "ran (exit 0). Result:\nok"
-    monkeypatch.setattr(ae, "applescript", lambda timeout_s=30.0: Inner())
+    monkeypatch.setattr(ae.mac_tools, "applescript", lambda timeout_s=30.0: Inner())
     asked = []
     t = ae.applescript_tool(lambda q: asked.append(q) or False)
     assert t.handler({"script": 'tell application "Reminders" to make new list with properties {name:"L"}'}).startswith("ran")
@@ -641,7 +641,7 @@ def test_applescript_is_kept_to_the_apps_and_steps_where_it_has_worked(monkeypat
         def handler(self, args):
             ran.append(args["script"])
             return "ran (exit 0). Result:\nok"
-    monkeypatch.setattr(ae, "applescript", lambda timeout_s=30.0: Inner())
+    monkeypatch.setattr(ae.mac_tools, "applescript", lambda timeout_s=30.0: Inner())
     asked = []
     t = ae.applescript_tool(lambda q: asked.append(q) or False)
     assert "any app with a scripting dictionary" in t.description
@@ -678,7 +678,7 @@ def test_applescript_is_kept_to_the_apps_and_steps_where_it_has_worked(monkeypat
 def test_the_shell_sends_applescript_to_the_checked_tool(monkeypatch):
     from legato import app_engine as ae
     ran = []
-    monkeypatch.setattr(ae, "local_shell", lambda cmd, t: ran.append(cmd) or "ok\n[exit 0]")
+    monkeypatch.setattr(ae.mac_tools, "local_shell", lambda cmd, t: ran.append(cmd) or "ok\n[exit 0]")
     sh = ae.shell_tool(lambda q: True)
     for cmd in ["osascript -e 'tell application \"Notes\" to get name of every note'",
                 "sleep 15; /usr/bin/osascript -e 'x'", "cd ~ && osascript x.scpt"]:
@@ -697,7 +697,7 @@ def test_an_app_the_shell_opens_is_brought_to_the_front(monkeypatch):
     for cmd in ("open -g -a Messages", "ls ~", "echo open -a X", "open ~/a.txt"):
         assert ae.opened_app(cmd) is None
     focused, out = [], {"open -a Messages": "[exit 0]", "open -a Nope": "Unable to find application\n[exit 1]"}
-    monkeypatch.setattr(ae, "local_shell", lambda cmd, t: out.get(cmd, "[exit 0]"))
+    monkeypatch.setattr(ae.mac_tools, "local_shell", lambda cmd, t: out.get(cmd, "[exit 0]"))
     sh = ae.shell_tool(lambda q: True, focus=focused.append)
     sh.handler({"command": "open -a Messages"})
     sh.handler({"command": "open -a Nope"})
@@ -710,8 +710,8 @@ def test_an_app_the_shell_opens_is_brought_to_the_front(monkeypatch):
 def test_the_app_runs_plans_one_call_carries_the_steps(tmp_path, monkeypatch, server):
     # "text Sam goodnight" in one call: open Messages, click the chat by its label, type, check, done
     import legato.app_engine as eng
-    from legato import plan as plans
-    from legato.harness import Harness
+    from legato.loop import plan as plans
+    from legato.loop.harness import Harness
     made = {}
 
     class Spy(Harness):
@@ -727,8 +727,8 @@ def test_the_app_runs_plans_one_call_carries_the_steps(tmp_path, monkeypatch, se
         {"action": "type", "text": "goodnight"},
         {"action": "wait_for", "text": "goodnight"},
         {"action": "done"}]})]}]
-    monkeypatch.setattr(eng, "Harness", Spy)
-    monkeypatch.setattr(eng, "local_shell", lambda cmd, t: "[exit 0]")
+    monkeypatch.setattr(eng.run, "Harness", Spy)
+    monkeypatch.setattr(eng.mac_tools, "local_shell", lambda cmd, t: "[exit 0]")
     monkeypatch.setattr(plans, "find_text", lambda png, text, near=None: (40, 60))
     monkeypatch.setattr(plans, "warm_up", lambda png: None)
     class OkEnv(ScriptEnv):
@@ -749,8 +749,8 @@ def test_the_app_runs_plans_one_call_carries_the_steps(tmp_path, monkeypatch, se
 def test_the_app_ends_a_task_the_model_twice_calls_complete_without_an_action(tmp_path, monkeypatch, server):
     # the ending fix: "It's done." with no action gets a note; said again, it is done
     import legato.app_engine as eng
-    from legato import plan as plans
-    from legato.harness import END_NOTE, Harness
+    from legato.loop import plan as plans
+    from legato.loop.harness import END_NOTE, Harness
     made = {}
 
     class Spy(Harness):
@@ -759,7 +759,7 @@ def test_the_app_ends_a_task_the_model_twice_calls_complete_without_an_action(tm
             super().__init__(**{**kw, "base_url": server["url"]})
     server["script"] = [{"content": "The message has been sent. The task is complete."},
                         {"content": "The task is complete."}]
-    monkeypatch.setattr(eng, "Harness", Spy)
+    monkeypatch.setattr(eng.run, "Harness", Spy)
     monkeypatch.setattr(plans, "warm_up", lambda png: None)
     rec = Run(FakeLink(), {"id": "e1", "task": "t", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
               env_factory=lambda run: ScriptEnv([].append))()
@@ -800,11 +800,11 @@ def test_the_task_carries_the_follow_up_and_a_repeat_only_when_there_is_no_follo
 
 
 def test_a_refused_command_or_script_stops_the_plan(monkeypatch):
-    # a "no" must read as a failed step (legato.plan.tool_failed), so a plan cannot call done right after it.
+    # a "no" must read as a failed step (legato.loop.plan.tool_failed), so a plan cannot call done right after it.
     # Nothing runs here: the shell is never reached after a no, and the AppleScript runner is a fake.
     from legato import app_engine as ae
-    from legato import plan as plans
-    monkeypatch.setattr(ae, "local_shell", lambda cmd, t: (_ for _ in ()).throw(AssertionError("must not run")))
+    from legato.loop import plan as plans
+    monkeypatch.setattr(ae.mac_tools, "local_shell", lambda cmd, t: (_ for _ in ()).throw(AssertionError("must not run")))
     out = ae.shell_tool(lambda q: False).handler({"command": "rm -rf ~/x"})
     assert out.startswith("not run:") and plans.tool_failed(out)
 
@@ -813,7 +813,7 @@ def test_a_refused_command_or_script_stops_the_plan(monkeypatch):
 
         def handler(self, args):
             raise AssertionError("a refused script must not run")
-    monkeypatch.setattr(ae, "applescript", lambda timeout_s=30.0: Inner())
+    monkeypatch.setattr(ae.mac_tools, "applescript", lambda timeout_s=30.0: Inner())
     out = ae.applescript_tool(lambda q: False).handler({"script": 'tell application "Notes" to delete note "Groceries"'})
     assert out.startswith("not run:") and plans.tool_failed(out)
 
@@ -873,7 +873,7 @@ def test_quit_apps_asks_once_with_the_list_and_quits_all_but_keep_finder_and_leg
 
 def test_quit_apps_says_no_and_nothing_to_quit_without_quitting():
     from legato import app_engine as ae
-    from legato import plan as plans
+    from legato.loop import plan as plans
     app = QuitApp(["Safari", "Notes"], allow=False)
     out = ae.quit_apps_tool(app.request, app.ask).handler({"keep": ["Notes"]})
     assert out.startswith("not run:") and plans.tool_failed(out) and [c[0] for c in app.calls] == ["apps"]
@@ -918,7 +918,7 @@ def test_applescript_that_quits_goes_to_quit_apps_when_the_app_has_it(monkeypatc
 
         def handler(self, args):
             return "ran (exit 0). Result:\nok"
-    monkeypatch.setattr(ae, "applescript", lambda timeout_s=30.0: Inner())
+    monkeypatch.setattr(ae.mac_tools, "applescript", lambda timeout_s=30.0: Inner())
     script = 'tell application "System Events" to quit (every process whose name is "TextEdit")'
     asked = []
     out = ae.applescript_tool(lambda q: asked.append(q) or True, quits=True).handler({"script": script})
@@ -946,7 +946,7 @@ def test_the_app_offers_quit_apps_and_its_step_in_plans(tmp_path, monkeypatch):
         def __init__(self, **kw):
             made.update(kw)
             super().__init__(["done"])
-    monkeypatch.setattr(eng, "Harness", H)
+    monkeypatch.setattr(eng.run, "Harness", H)
     link = FakeLink()
     Run(link, {"id": "q2", "task": "t", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path),
                "shell": True}, env_factory=lambda run: app_env(link, run, gui=FakeGui()))()
@@ -1072,7 +1072,7 @@ def test_model_connection_requires_a_visible_color_answer(monkeypatch):
 
         def chat(self, *args, **kwargs):
             return {"content": content}
-    monkeypatch.setattr(app_engine, "PolicyClient", Client)
+    monkeypatch.setattr(app_engine.engine, "PolicyClient", Client)
     for content, expected in [("Red.", True), ("", False), ("infrared", False), ("not red", False)]:
         result = app_engine.test_connection({"model": "m", "base_url": "http://localhost/v1"})
         assert result["ok"] and result["sees_images"] == expected
@@ -1111,8 +1111,8 @@ def _check_tool(outputs):
 
 def test_an_applescript_check_is_the_evidence_and_its_values_must_be_in_it(tmp_path, monkeypatch, server):
     import legato.app_engine as eng
-    from legato import plan as plans
-    from legato.harness import Harness
+    from legato.loop import plan as plans
+    from legato.loop.harness import Harness
 
     class Stub(Harness):
         def __init__(self, **kw):
@@ -1126,8 +1126,8 @@ def test_an_applescript_check_is_the_evidence_and_its_values_must_be_in_it(tmp_p
     server["script"] = [call({"requirements": [{**r1, "status": "verified"}], "steps": [script, {"action": "done"}]}),
                         call({"requirements": [{**r1, "status": "verified"}], "steps": [script]}),
                         call({"steps": [{"action": "done"}]})]
-    monkeypatch.setattr(eng, "Harness", Stub)
-    monkeypatch.setattr(eng, "applescript_tool", _check_tool(["KSTR", "KSTL"]))
+    monkeypatch.setattr(eng.run, "Harness", Stub)
+    monkeypatch.setattr(eng.run, "applescript_tool", _check_tool(["KSTR", "KSTL"]))
     monkeypatch.setattr(plans, "warm_up", lambda png: None)
 
     class OkEnv(ScriptEnv):
@@ -1193,15 +1193,15 @@ def test_a_focus_held_through_a_pause_replans_instead_of_switching(tmp_path):
 
 def test_the_ending_fix_does_not_end_a_task_with_open_requirements(tmp_path, monkeypatch, server):
     import legato.app_engine as eng
-    from legato import plan as plans
-    from legato.harness import Harness
+    from legato.loop import plan as plans
+    from legato.loop.harness import Harness
 
     class Spy(Harness):
         def __init__(self, **kw):
             super().__init__(**{**kw, "base_url": server["url"]})
     first = {"steps": [{"action": "wait", "seconds": 0}], "requirements": [{"id": "R1", "text": "send the reply"}]}
     server["script"] = [{"content": json.dumps(first)}] + [{"content": "The task is complete."}] * 8
-    monkeypatch.setattr(eng, "Harness", Spy)
+    monkeypatch.setattr(eng.run, "Harness", Spy)
     monkeypatch.setattr(plans, "warm_up", lambda png: None)
     rec = Run(FakeLink(), {"id": "e1", "task": "t", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
               env_factory=lambda run: ScriptEnv([].append))()
@@ -1213,7 +1213,7 @@ def test_the_ending_fix_does_not_end_a_task_with_open_requirements(tmp_path, mon
 def test_a_failed_check_does_not_let_a_later_unrelated_check_verify_its_items(tmp_path):
     """The deck's read-back fails; the next plan's check reads the same ticker from the sheet. The deck's item must
     stay unverified: a held item settles only against its own plan's check."""
-    from legato.requirements import Requirements
+    from legato.loop.requirements import Requirements
     from legato.tools import ToolCall
     r = Run(FakeLink(), {"id": "h1", "task": "t", "model": "m", "base_url": "http://x/v1", "runs_dir": str(tmp_path)},
             env_factory=lambda run: ScriptEnv())

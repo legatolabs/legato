@@ -6,7 +6,7 @@ Opt-in, because it opens apps on the screen it runs on:
     LEGATO_TEST_BACKGROUND=1 pytest -q tests/desktops/test_background_live.py
 
 Run it from a terminal that has Accessibility and Screen Recording permission, leave that terminal in front, and don't
-touch the mouse or keyboard until it ends. Other browsers are refused in the background (legato.background.other_browser).
+touch the mouse or keyboard until it ends. Other browsers are refused in the background (legato.desktops.background.other_browser).
 """
 import json
 import os
@@ -97,7 +97,7 @@ def in_window(env, x, y):
 # ------------------------------------------------------------ TextEdit
 @pytest.fixture()
 def textedit():
-    from legato.background import BackgroundEnv
+    from legato.desktops.background import BackgroundEnv
     osa('tell application "TextEdit" to make new document with properties {text:"alpha beta"}')
     time.sleep(1.0)
     env = BackgroundEnv("TextEdit", confirm=None)
@@ -195,12 +195,12 @@ def wait_for(log, pred, s=8.0):
     return False
 
 
-BROWSERS = ["Safari"]          # the only background browser: others are refused (legato.background.other_browser)
+BROWSERS = ["Safari"]          # the only background browser: others are refused (legato.desktops.background.other_browser)
 
 
 @pytest.fixture(params=BROWSERS)
 def browser(request, site):
-    from legato.background import BackgroundEnv
+    from legato.desktops.background import BackgroundEnv
     url, log = site
     log.clear()
     tag = f"?{request.param.replace(' ', '')}{time.time():.0f}"

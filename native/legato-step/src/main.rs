@@ -1,4 +1,4 @@
-//! legato-step: Legato's in-sandbox helper, native. It does what the Python HELPER in `legato/env.py` does, with
+//! legato-step: Legato's in-sandbox helper, native. It does what the Python HELPER in `legato/desktops/env.py` does, with
 //! the same JSON in and out:
 //!
 //!   legato-step '{"cmds": [[argv...], ...], "sleep": 0.0, "rule": {...}, "shot": true}'

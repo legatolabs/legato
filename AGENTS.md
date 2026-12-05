@@ -11,18 +11,23 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
 - Test: `pytest -q`. No network, model or sandbox is needed. Tests that need Xvfb or Docker skip without them
   (`LEGATO_TEST_DOCKER_IMAGE=<image>` runs the Docker one).
 - Site: `cd site && npm ci && node build.mjs`. It renders `docs/*.md` into `site/dist`.
-- Layout:
-  - `legato/harness.py`: the loop; `legato/result.py`: what a run returns; `legato/model.py`: the model client
-    (timeouts, retries, a busy server; `legato.rl.policy` is the same module).
-  - `legato/config.py`: the saved model and desktop; `legato/setup.py`: `legato setup`; `legato/agent.py`: the agent
-    each desktop gets (`agent_for`) and `legato.run`, which `legato run` and `desktop_run_task` use too.
-  - `legato/env.py`: desktops (`attach`: E2B, `shell=`, screenshot/execute); `legato/local.py`: this computer;
-    `legato/background.py`: one Mac app's window in the background, and `legato.local()`.
-  - `legato/providers.py`: `--sandbox` choices (e2b, local, docker, your own function).
-  - `legato/settle.py`: waiting for the screen; `legato/safety.py`: what waits for the person's yes.
-  - `legato/mcp_server.py`: the MCP server; `legato/doctor.py`: `legato doctor`.
-  - `app/macos/`: Legato for Mac (Swift, menu bar) and `legato/app_engine.py`, its engine; `build.sh` for this Mac,
-    `release.sh` for a notarized `.dmg` (the `mac-app` workflow runs it on each `v*` tag).
+- Layout (`legato/`, by layer, lowest first):
+  - Base: `actions.py`, `model.py` (the model client: timeouts, retries, a busy server; `legato.rl.policy` is the
+    same module), `safety/` (`rules.py`: what needs the person's yes; `confirm.py`: asking for it), `config.py` (the
+    saved model and desktop), `tools.py` (`bash`, `applescript`).
+  - `desktops/`: `env.py` (`attach`: E2B, `shell=`, screenshot/execute), `local.py` (this computer; `oses/` holds what
+    differs by OS), `background/` (one Mac app's window in the background, and `legato.local()`), `settle.py` and
+    `visual_wait.py` (waiting for the screen); `providers.py`: `--sandbox` choices (e2b, local, docker, yours).
+  - `loop/`: `harness.py` (the loop) over `history.py` (what the model is sent), `decide.py` (the model call),
+    `dispatch.py` (running a plan's steps and tools) and `limits.py`; `result.py`, `plan.py`, `point.py` (planner
+    and pointer), `requirements.py`, `check.py` (`legato.config.check_model`).
+  - `agent.py`: the agent each desktop gets (`agent_for`) and `legato.run`, which `legato run` and `desktop_run_task`
+    use too. `app_engine/`: the Mac app's engine (`engine.py`, a task in `run.py`).
+  - Front ends: `mcp_server/` (`server.py` registers the tool groups, which share `state.py`'s `Desktops`),
+    `cli/` (`setup.py`, `start.py`, `doctor.py`), `__main__.py` (`legato`), `mac_vm.py`, `rl/`.
+  - `env.py`, `winread.py` and `requirements.py` at the top only re-export the names the docs and examples use.
+  - `app/macos/`: Legato for Mac (Swift, menu bar), with `legato/app_engine/` as its engine; `build.sh` for this
+    Mac, `release.sh` for a notarized `.dmg` (the `mac-app` workflow runs it on each `v*` tag).
   - `legato/rl/`: rollouts and benchmarks.
   - `docker/desktop/`: the desktop image for `--sandbox docker`.
   - `plugins/legato/` (the Claude Code plugin, listed by `.claude-plugin/marketplace.json`; its skills and LICENSE
@@ -36,9 +41,7 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
   - `site/`: legato.computer.
 - Rules:
   - Keep public APIs typed.
-  - Modules import in layers, never in a circle (`tests/repo/test_layers.py`): leaves (`actions`, `safety`, `settle`,
-    `config`, `model`), `tools`, desktops (`env`, `local`, `background`), the loop (`plan`, `point`, `harness`),
-    `agent` and `app_engine`, then the front ends (`mcp_server`, `setup`, `doctor`, `__main__`, `rl`). To break a
+  - Modules import in the layers above, never up and never in a circle (`tests/repo/test_layers.py`). To break a
     cycle, move the code down; import inside a function only for an optional or heavy package. Nothing inside
     imports `legato` itself.
   - Keep docs short.

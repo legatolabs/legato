@@ -12,7 +12,7 @@ from legato import agent, providers
 from legato.mcp_server import build_server
 from test_local import Gui, Screen
 
-L = importlib.import_module("legato.local")
+L = importlib.import_module("legato.desktops.local")
 
 
 class Capture(Screen):
@@ -75,7 +75,7 @@ def test_owned_screen_closed_on_sdk_error_supplied_env_kept(monkeypatch):
     monkeypatch.setattr(L, "_need", lambda name: SimpleNamespace(mss=lambda: capture))
     capture = Capture()
     env = L.LocalEnv(gui=Gui())
-    monkeypatch.setattr(importlib.import_module("legato.background"), "local", lambda **kw: env)
+    monkeypatch.setattr(importlib.import_module("legato.desktops.background"), "local", lambda **kw: env)
 
     def fail(*args, **kwargs):
         raise ValueError("model setup failed")
@@ -103,7 +103,7 @@ def test_mcp_releases_open_failed_closed_and_abandoned_screens(monkeypatch):
             env._shot = fail
         return env
 
-    monkeypatch.setattr(importlib.import_module("legato.background"), "local", local)
+    monkeypatch.setattr(importlib.import_module("legato.desktops.background"), "local", local)
     srv = build_server(lambda res: providers.local(*res))
 
     async def go():
@@ -128,7 +128,7 @@ def test_cli_closes_its_screen_on_model_setup_error(monkeypatch):
 
     capture = Capture()
     monkeypatch.setattr(L, "_need", lambda name: SimpleNamespace(mss=lambda: capture))
-    monkeypatch.setattr(importlib.import_module("legato.background"), "local", lambda **kw: L.LocalEnv(gui=Gui(), **kw))
+    monkeypatch.setattr(importlib.import_module("legato.desktops.background"), "local", lambda **kw: L.LocalEnv(gui=Gui(), **kw))
 
     def fail(*args, **kwargs):
         raise ValueError("model setup failed")

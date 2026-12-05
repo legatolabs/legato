@@ -119,7 +119,7 @@ def test_verify_on_windows_passes_the_path_as_base64(monkeypatch):
     sent = []
     env = legato.attach(screenshot=lambda: png(), execute=lambda a: None, fixed_wait_s=0.0)
     env.shell = lambda cmd, timeout_s=30.0: sent.append(cmd) or base64.b64encode(b"KSTL").decode() + "\r\n[exit 0]\n"
-    monkeypatch.setattr(mcp_server, "windows_screen", lambda e: True)
+    monkeypatch.setattr(mcp_server.state, "windows_screen", lambda e: True)
     srv = server(env)
 
     async def go():
@@ -150,7 +150,7 @@ def test_run_task_seeds_requirements_and_reports_each_ones_status(monkeypatch):
     reply gives each one's status and evidence, refused_done and what is left unverified."""
     a_model(monkeypatch)
     import legato.agent
-    from legato.delegate import Planner
+    from legato.loop.delegate import Planner
     planner = Scripted([
         act("continue", {"click": "the ticker cell"}, {"type_value": "R1.ticker"}),
         act("done"),
@@ -192,7 +192,7 @@ def rec_with_requirements(status: str, items: list) -> dict:
 def test_run_task_without_a_planner_lists_requirements_in_the_task(monkeypatch):
     a_model(monkeypatch)
     import legato.agent
-    from legato.harness import RunResult
+    from legato.loop.harness import RunResult
     got = []
 
     class Agent:
@@ -245,7 +245,7 @@ def test_verify_of_a_private_file_on_this_computer_asks_first_like_desktop_shell
     env.confirm = safety.deny
     srv = server(env)
     did = asyncio.run(opened(srv))
-    monkeypatch.setattr(mcp_server, "LocalEnv", type(env))    # from here this desktop counts as this computer
+    monkeypatch.setattr(mcp_server.state, "LocalEnv", type(env))    # from here this desktop counts as this computer
 
     def go(path):
         return asyncio.run(srv.call_tool("desktop_verify", {"desktop_id": did, "expect": ["KSTL"], "file": path}))

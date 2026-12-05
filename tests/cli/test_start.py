@@ -4,10 +4,10 @@ import sys
 import pytest
 
 import legato
-from legato import start
-import legato.local  # noqa: F401  (loads the module)
+from legato.cli import start
+import legato.desktops.local  # noqa: F401  (loads the module)
 from legato.__main__ import main
-from legato.harness import RunResult
+from legato.loop.harness import RunResult
 
 
 @pytest.fixture()
@@ -148,9 +148,9 @@ def test_run_background_works_in_one_app(monkeypatch, capsys):
     def fake_background(app, **kw):
         seen["app"] = app
         raise RuntimeError("stop here")
-    import legato.background
+    import legato.desktops.background
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(legato.background, "background", fake_background)
+    monkeypatch.setattr(legato.desktops.background, "background", fake_background)
     assert main(["run", "a task", "--model", "m", "--base-url", "http://localhost:8000/v1", "--background", "Safari"]) == 2
     assert seen["app"] == "Safari"
     assert "stop here" in capsys.readouterr().err
@@ -181,7 +181,7 @@ def test_a_sandbox_that_cannot_start(tmp_path, capsys):
 
 
 def test_background_without_the_mac_extras(monkeypatch):
-    from legato.background import MacApp
+    from legato.desktops.background import MacApp
     monkeypatch.setitem(sys.modules, "ApplicationServices", None)
     with pytest.raises(ImportError, match=r'pip install "legatolabs\[local\]"'):
         MacApp("Safari")

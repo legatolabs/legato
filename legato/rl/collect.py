@@ -31,10 +31,10 @@ from pathlib import Path
 from typing import Any
 
 from legato.actions import Action
-from legato.delegate import Planner
-from legato.harness import Harness
+from legato.loop.delegate import Planner
+from legato.loop.harness import Harness
 from legato.model import PolicyClient, PolicyConfig, PolicyError
-from legato.point import Pointing
+from legato.loop.point import Pointing
 from legato.rl.bench.office import grade
 from legato.rl.desktop import Desktop, SetupError  # noqa: F401 - Desktop: also legato.rl.collect's
 from legato.rl.fake import FakeDesktop, FakeHarness
@@ -374,7 +374,7 @@ class ComputerToolHarness:
 
 
 class PlannedHarness:
-    """legato.Harness with a planner, in the planner-and-pointer style (legato.point), on an OSWorld desktop.
+    """legato.Harness with a planner, in the planner-and-pointer style (legato.loop.point), on an OSWorld desktop.
 
     HarnessConfig.options carries, beside Harness keyword arguments:
       "planner":   Planner fields: model, base_url, style ("point"), extra_body, max_steps, ..., and "api_key_env",

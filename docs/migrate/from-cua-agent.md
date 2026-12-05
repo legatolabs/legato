@@ -89,5 +89,5 @@ whole adapter is `legato.attach(e2b_desktop.Sandbox.create())`.
   [`interfaces/keyboard.py`](https://github.com/trycua/cua/blob/ee1f7f5faabe9ae0629e894640d0619d5bbcd849/libs/python/cua-sandbox/cua_sandbox/interfaces/keyboard.py),
   [`computers/sandbox.py#L52-L97`](https://github.com/trycua/cua/blob/ee1f7f5faabe9ae0629e894640d0619d5bbcd849/libs/python/agent/cua_agent/computers/sandbox.py#L52-L97)
 - [`LICENSE.md`](https://github.com/trycua/cua/blob/ee1f7f5faabe9ae0629e894640d0619d5bbcd849/LICENSE.md)
-- Legato: [`harness.py`](../../legato/harness.py), [`env.py`](../../legato/env.py),
-  [`settle.py`](../../legato/settle.py), [`model.py`](../../legato/model.py), [Sandboxes](../sandboxes.md)
+- Legato: [`harness.py`](../../legato/loop/harness.py), [`env.py`](../../legato/desktops/env.py),
+  [`settle.py`](../../legato/desktops/settle.py), [`model.py`](../../legato/model.py), [Sandboxes](../sandboxes.md)

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["legato/local.py", "legato/focus.py", "legato/winread.py", "tests/manual/desktop/**", ".github/workflows/local-desktop.yml"]
+    paths: ["legato/desktops/local.py", "legato/desktops/focus.py", "legato/desktops/winread.py", "tests/manual/desktop/**", ".github/workflows/local-desktop.yml"]
   pull_request:
-    paths: ["legato/local.py", "legato/focus.py", "legato/winread.py", "tests/manual/desktop/**", ".github/workflows/local-desktop.yml"]
+    paths: ["legato/desktops/local.py", "legato/desktops/focus.py", "legato/desktops/winread.py", "tests/manual/desktop/**", ".github/workflows/local-desktop.yml"]
 jobs:
   smoke:
     strategy:

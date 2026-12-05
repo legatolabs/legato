@@ -31,7 +31,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import legato  # noqa: E402
-from legato.env import Env, Obs, png_size  # noqa: E402
+from legato.desktops.env import Env, Obs, png_size  # noqa: E402
 
 WORDS = ("the quarterly report revenue total invoice customer region north south east west draft final review "
          "budget forecast meeting notes project status update shipped pending approved q1 q2 q3 q4 sales cost "
@@ -208,18 +208,19 @@ def main() -> None:
                 profiles[(name, size)] = top(p)
     say()
     say("Per screenshot, median ms")
-    from legato import app_engine, mcp_server
+    from legato import mcp_server
+    from legato.app_engine.run import _jpeg
     tmp = Path(tempfile.mkdtemp())
     for size in SIZES:
         f = frames[size]
         mcp = per_image(lambda png: mcp_server.to_image(png, "jpeg", desktop={}).to_image_content(), f, 12)
-        thumb = per_image(lambda png: app_engine._jpeg(png, tmp / "t.jpg"), f, 12)
+        thumb = per_image(lambda png: _jpeg(png, tmp / "t.jpg"), f, 12)
         h = harness(CASES["open model"], FakeModel())
         ep = h.begin("t", f[-1])
         shot = getattr(h, "_shot", h._png)
 
         def turn(png: bytes) -> None:          # what Run does with each turn's screen: its thumbnail, then feed()
-            app_engine._jpeg(png, tmp / "t.jpg")
+            _jpeg(png, tmp / "t.jpg")
             h._image_url(shot(ep, png))
         both = per_image(turn, f, 12)
         say(f"{size[0]}x{size[1]:<5} MCP to_image + ImageContent {mcp:6.1f}   app engine: turn thumbnail {thumb:6.1f}, "

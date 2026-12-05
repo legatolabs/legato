@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import legato  # noqa: E402
 from legato import actions as A  # noqa: E402
-from legato import env as E  # noqa: E402
+from legato.desktops import env as E  # noqa: E402
 
 
 def png(w=1024, h=768, color=(255, 255, 255)) -> bytes:
@@ -87,7 +87,7 @@ def test_triple_click_everywhere():
     assert sb.log[-1] == "xdotool mousemove 5 6 click --repeat 3 --delay 60 1"
     from legato.rl.collect import to_pyautogui
     assert to_pyautogui(A.Action("triple_click", x=5, y=6)) == "pyautogui.tripleClick(5, 6)"
-    assert "triple_click" in legato.harness.CLAUDE_STYLE_ACTIONS
+    assert "triple_click" in legato.loop.replies.CLAUDE_STYLE_ACTIONS
 
 
 def test_e2b_adapter_uses_one_call_per_action():
@@ -133,7 +133,7 @@ def test_client_side_wait_returns_its_last_full_frame(adapter, changing):
 def test_digest_only_wait_still_captures_the_observation():
     frame = png(64, 48)
     env = legato.attach(screenshot=lambda: frame, execute=lambda action: None)
-    env.waiter = legato.settle.Waiter(lambda: b"comparison key", replaced_sleep_s=0)
+    env.waiter = legato.desktops.settle.Waiter(lambda: b"comparison key", replaced_sleep_s=0)
     assert env.act(legato.Action("key", keys="Return")).screenshot == frame
 
 
@@ -155,7 +155,7 @@ def test_helper_script_on_a_real_display(tmp_path):
         time.sleep(1.0)
         p = tmp_path / "h.py"
         p.write_text(E.HELPER)
-        spec = {"cmds": [["xdotool", "mousemove", "10", "10"]], "rule": legato.settle.LOCAL_RULES["click"]}
+        spec = {"cmds": [["xdotool", "mousemove", "10", "10"]], "rule": legato.desktops.settle.LOCAL_RULES["click"]}
         if not shutil.which("xwd") and not shutil.which("scrot"):
             pytest.skip("no xwd or scrot to grab the framebuffer")
         out = subprocess.run([sys.executable, str(p), json.dumps(spec)], capture_output=True, text=True,

@@ -34,11 +34,11 @@ def own_coding_agent_settings(tmp_path, monkeypatch):
 def no_shared_stall_note(tmp_path, monkeypatch):
     """Background mode notes a window-capture stall in ~/.cache for the next process: tests keep theirs private."""
     try:
-        import legato.background as bg
+        import legato.desktops.background as bg
     except ImportError:
         return
-    monkeypatch.setattr(bg, "_stall_file", lambda: tmp_path / "capture-stalled")
-    monkeypatch.setattr(bg, "_windows_dir", lambda: tmp_path / "windows")       # and its windows, for other processes
+    monkeypatch.setattr(bg.stall, "_stall_file", lambda: tmp_path / "capture-stalled")
+    monkeypatch.setattr(bg.stall, "_windows_dir", lambda: tmp_path / "windows")       # and its windows, for other processes
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +47,7 @@ def a_text_reader(monkeypatch):
     macOS Vision or rapidocr). Tests fake the reader (plan.read_lines), so they get that plan everywhere, Linux CI
     included; a test about a computer with no reader sets can_read to False itself."""
     try:
-        from legato import plan as plans
+        from legato.loop import plan as plans
     except ImportError:
         return
     monkeypatch.setattr(plans, "can_read", lambda: True)

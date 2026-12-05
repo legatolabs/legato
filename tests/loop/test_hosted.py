@@ -7,8 +7,8 @@ import httpx
 import pytest
 from PIL import Image
 
-from legato import hosted
-from legato.env import Obs
+from legato.desktops import hosted
+from legato.desktops.env import Obs
 
 
 @pytest.mark.parametrize("kind,text", [("done", "Réf. 71\nSaved"), ("fail", "The file is read-only."), ("done", None)])

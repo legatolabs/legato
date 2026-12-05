@@ -13,12 +13,15 @@ from legato import config, providers, tools
 from legato._version import __version__
 from legato.actions import Action, parse
 from legato.agent import agent_for, run
-from legato.env import DesktopError, DesktopStartError, Env, Obs, attach
-from legato.delegate import Planner
-from legato.harness import Harness, RunResult, RunStatus, Usage, computer_tool
-from legato.background import local
-from legato.settle import Waiter, wrap
+from legato.desktops.env import DesktopError, DesktopStartError, Env, Obs, attach
+from legato.loop.delegate import Planner
+from legato.loop.harness import Harness, RunResult, RunStatus, Usage, computer_tool
+from legato.desktops.background import local
+from legato.desktops.settle import Waiter, wrap
 from legato.tools import Tool
+from legato.loop.check import check_model
+
+config.check_model = check_model     # legato.config.check_model, where callers have it; config can't import the loop
 
 __all__ = ["Action", "DesktopError", "DesktopStartError", "Env", "Harness", "Obs", "Planner", "RunResult", "RunStatus",
            "Tool", "Usage", "Waiter", "agent_for", "attach", "computer_tool", "config", "local", "parse", "providers",

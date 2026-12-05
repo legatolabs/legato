@@ -74,7 +74,7 @@ def _handlers(monkeypatch, close):
     installed, exits, exited = {}, [], threading.Event()
     monkeypatch.setattr(signal, "signal", lambda sig, handler: installed.setdefault(sig, handler))
     monkeypatch.setattr(os, "_exit", lambda code: (exits.append(code), exited.set()))
-    mcp_server._exit_on_hangup(close)
+    mcp_server.cli._exit_on_hangup(close)
     assert set(installed) == {signal.SIGTERM, signal.SIGHUP}
     return installed, exits, exited
 

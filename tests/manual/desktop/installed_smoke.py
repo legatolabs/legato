@@ -80,7 +80,7 @@ async def mac_background_policy():
     """Check the installed resolver and the server's refusal without opening a window or requesting AX permission."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    from legato.background import bundle_id_for_name
+    from legato.desktops.background import bundle_id_for_name
 
     assert bundle_id_for_name("TextEdit") == "com.apple.TextEdit"
     args = ["-m", "legato", "mcp", "--background", "--allow-app", "TextEdit"]
@@ -96,7 +96,7 @@ def main():
     from legato import config
     if sys.platform in ("darwin", "win32"):
         # Use the native API directly so an unavailable power service fails this smoke test.
-        from legato import power
+        from legato.desktops import power
         acquire = power._mac_activity if sys.platform == "darwin" else power._windows_activity
         release = acquire()
         try:

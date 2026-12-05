@@ -15,8 +15,8 @@ from typing import Callable, Iterator
 
 from legato import safety
 from legato.actions import Action
-from legato.env import Obs
-from legato.local import LocalEnv
+from legato.desktops.env import Obs
+from legato.desktops.local import LocalEnv
 from legato import mcp_server
 from legato.mcp_server import connect, ssh_command  # noqa: F401 - the host side, also legato.mac_vm's
 

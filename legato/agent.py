@@ -17,15 +17,16 @@ import threading
 import time
 from typing import Any, Callable
 
-from legato import background as bgmod
+from legato.desktops import background as bgmod
 from legato import config as cfgmod
-from legato import plan, providers, safety, tools
-from legato.delegate import Planner
-from legato.env import DesktopStartError, Env
-from legato.local import LocalEnv
+from legato import providers, safety, tools
+from legato.loop import plan
+from legato.loop.delegate import Planner
+from legato.desktops.env import DesktopStartError, Env
+from legato.desktops.local import LocalEnv
 # ANSWER_NOTE is added to a task run through legato.run, `legato run` and desktop_run_task, so a question gets its
 # answer back; a done without one then gets one more turn when the task's words ask (asks_for_information)
-from legato.harness import ANSWER_NOTE, Harness, RunResult, _Limits, asks_for_information  # noqa: F401
+from legato.loop.harness import ANSWER_NOTE, Harness, RunResult, _Limits, asks_for_information  # noqa: F401
 
 # Named setups. "planner": your model plans and keeps notes, UI-TARS-1.5-7B (on OpenRouter) points, with a shell
 # beside the screen (PowerShell on Windows). The planner is the model you name, else the saved one, else GPT-6.1
@@ -50,7 +51,7 @@ def guarded_shell(env: Env | None, ask: Callable[[str], bool] | None, timeout_s:
     if env is not None and not callable(getattr(env, "shell", None)):
         raise ValueError("the planner preset needs a shell on the selected desktop")
     inner = tools.bash(env, timeout_s=timeout_s, max_chars=max_chars, max_timeout_s=SHELL_MAX_S)
-    from legato.local import LocalEnv
+    from legato.desktops.local import LocalEnv
     sandbox = env is not None and not isinstance(env, LocalEnv)
     skip = frozenset({"installs software"} if sandbox else ())     # a sandbox's installs are its own
 

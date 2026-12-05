@@ -1,7 +1,7 @@
 # legato-step
 
 Legato's in-sandbox helper, as a static Linux binary. It takes the same JSON as the Python `HELPER` in
-`legato/env.py` and answers the same way: run the action's commands, wait until the screen is quiet by
+`legato/desktops/env.py` and answers the same way: run the action's commands, wait until the screen is quiet by
 `legato.settle`'s stop rule, return the settled frame as PNG.
 
 - Each check of the screen reads the framebuffer through MIT-SHM (GetImage over the socket where the X server can't

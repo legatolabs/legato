@@ -2,7 +2,7 @@
 a new instruction that arrives mid-run as a file, verify the saved files, then done.
 
 `steps(...)` is the script a fake planner follows, as plain dicts; `point_call` and `plan_call` turn one step into a
-reply for the `act` tool (legato.point) or the `plan` tool (plan mode). tests/loop/test_long_task_e2e.py runs it on a fake
+reply for the `act` tool (legato.loop.point) or the `plan` tool (plan mode). tests/loop/test_long_task_e2e.py runs it on a fake
 desktop, tests/manual/desktop/long_task_smoke.py on real windows.
 """
 from __future__ import annotations

@@ -8,9 +8,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import legato  # noqa: E402
-from legato import plan as plans  # noqa: E402
-from legato.env import Env  # noqa: E402
-from legato.requirements import MAX_REFUSALS, WATCH_ID, Requirements, check_strings, undos, watches  # noqa: E402
+from legato.loop import plan as plans  # noqa: E402
+from legato.desktops.env import Env  # noqa: E402
+from legato.loop.requirements import MAX_REFUSALS, WATCH_ID, Requirements, check_strings, undos, watches  # noqa: E402
 from legato.tools import Tool  # noqa: E402
 from test_point import Scripted, act, call, desktop, harness, rec  # noqa: E402
 
@@ -112,7 +112,7 @@ def files(out: dict, ran: list) -> Tool:
 
 
 def test_point_mode_keeps_requirements_types_values_gates_done_and_takes_a_new_instruction():
-    from legato.delegate import Planner
+    from legato.loop.delegate import Planner
     ran, log = [], []
     sh = files({"cat inbox/1.txt": "Ticker is KSTL\n[exit 0]", "cat inbox/2.txt": "Also add the Gull row\n[exit 0]"}, ran)
     script = [
@@ -210,7 +210,7 @@ def test_the_plan_tool_offers_type_value_and_focus_before_done_and_the_mac_promp
 
 
 def test_a_failed_focus_stops_the_batch_and_a_rollout_is_not_offered_focus():
-    from legato.point import FOCUS_LINE, Pointing
+    from legato.loop.point import FOCUS_LINE, Pointing
     h, p = harness([acting("continue", [{"focus": "Sheet"}, {"type": "KSTL"}]), act("done")], [])
     log = []
     res = h.run("x", desktop(log))                # the base desktop cannot focus: KSTL is not typed elsewhere
@@ -234,7 +234,7 @@ def test_plain_text_endings_do_not_pass_the_done_gate():
 
 
 def test_requirements_of_a_plan_written_as_a_wrapped_call_in_text():
-    from legato.plan import plan_requirements
+    from legato.loop.plan import plan_requirements
     text = '{"name": "plan", "arguments": {"steps": [], "requirements": [{"id": "R1", "text": "x"}]}}'
     assert plan_requirements({"content": text}) == [{"id": "R1", "text": "x"}]
     flat = '{"steps": [{"action": "done"}], "requirements": [{"id": "R2", "text": "y"}], "arguments": {"z": 1}}'

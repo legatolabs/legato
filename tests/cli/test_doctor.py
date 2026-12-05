@@ -10,7 +10,9 @@ import time
 
 import pytest
 
-from legato import config, doctor
+from legato import config
+from legato.cli import doctor
+from legato.loop import check
 
 
 def test_a_capture_that_answers_works():
@@ -34,12 +36,12 @@ def test_a_capture_that_fails_both_ways_says_how_to_fix_it():
 
 
 def test_the_capture_takes_the_saved_apps_window_and_nothing_while_screen_recording_is_off(monkeypatch):
-    import legato.background as bg
+    import legato.desktops.background as bg
     wins = [{"id": 1, "app": "Mail", "rect": (0, 0, 800, 600)}, {"id": 2, "app": "Chess", "rect": (5, 5, 300, 200)}]
     took = []
     monkeypatch.setattr(doctor, "_windows", lambda: wins)
     monkeypatch.setattr(doctor, "_api_capture", lambda w: took.append(w["id"]) or object())
-    monkeypatch.setattr(bg, "_screencapture", lambda wid, size: pytest.fail("no fallback needed"))
+    monkeypatch.setattr(bg.mac, "_screencapture", lambda wid, size: pytest.fail("no fallback needed"))
     c = doctor.window_capture("Chess", {})
     assert took == [2] and c["state"] == "works" and c["window"] == "Chess's window"
     doctor.window_capture("", {})
@@ -58,6 +60,7 @@ def test_doctor_prints_each_capture_state_and_a_failed_one_marks_local_not_ok(mo
     monkeypatch.setattr(doctor, "_docker", lambda: {"ok": False, "fix": "x"})
     monkeypatch.setattr(doctor, "_has", lambda m: True)
     monkeypatch.setattr(safety, "permissions", lambda: {})
+    monkeypatch.setattr(safety.access, "permissions", safety.permissions)  # what permission_problems reads
     for state, ok, shown in (("works", True, "ok  window capture: works"),
                              ("stalled", True, "!   window capture: stalled"),
                              ("failed", False, "no  window capture: failed")):
@@ -126,7 +129,7 @@ def test_a_dead_local_model_server_is_not_reported_ready(models_server, monkeypa
 
 
 def test_doctor_help_prints_help_and_checks_nothing(monkeypatch, capsys):
-    from legato import doctor
+    from legato.cli import doctor
     monkeypatch.setattr(doctor, "checks", lambda **k: pytest.fail("--help must not run the checks"))
     assert doctor.main(["--help"]) == 0 and "legato doctor" in capsys.readouterr().out
 
@@ -153,7 +156,7 @@ def test_doctor_says_when_nothing_is_saved_and_a_key_picks_the_default(plain, mo
 
 def test_doctor_model_tries_the_saved_or_a_named_model(plain, monkeypatch, capsys):
     seen = []
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: seen.append((m, u, k)) or {
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: seen.append((m, u, k)) or {
         "ok": False, "model": m, "answers": True, "images": False, "seconds": 0.4, "error": "HTTP 404: no image input",
         "fix": "this model does not accept images; Legato needs a vision model"})
     assert doctor.main(["--model"]) == 1                    # nothing set up: says so, and makes no call
@@ -180,7 +183,7 @@ def test_doctor_prints_ascii_where_stdout_is_not_utf8(plain, monkeypatch):
 
 
 def test_doctor_reports_whether_this_install_has_the_native_helper(monkeypatch):
-    import legato.env as E
+    import legato.desktops.env as E
     monkeypatch.delenv("LEGATO_HELPER", raising=False)
     monkeypatch.delenv("LEGATO_HELPER_BIN", raising=False)
     monkeypatch.setattr(E, "NATIVE_DIR", E.Path("/nonexistent"))

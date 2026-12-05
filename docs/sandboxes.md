@@ -53,7 +53,7 @@ with a model on your own GPU ([models](models.md#on-your-own-gpu)) and nothing l
   administrator policies still apply. Set `LEGATO_KEEP_AWAKE=off` to use the usual idle timers during runs.
 - **Stop it** by moving the mouse into a corner of the screen, or on macOS by holding Escape. It is checked before
   each action (not during a model call), and the run ends with `result.stopped` set.
-- **It asks first** before an action on a short list (`legato/safety.py`), in the terminal, and a no is reported to
+- **It asks first** before an action on a short list (`legato/safety/rules.py`), in the terminal, and a no is reported to
   the model as "not run":
   - keys: Cmd+Delete with any other modifier (Trash, Empty Trash), Cmd+Q or Ctrl+Q with any other modifier (quit,
     log out), Alt+F4, Shift+Delete, Ctrl+Alt+Delete;
@@ -80,7 +80,7 @@ with a model on your own GPU ([models](models.md#on-your-own-gpu)) and nothing l
 - **Windows:** works as is.
 - **Linux:** an X11 session (not Wayland) and `python3-tk`, which `pyautogui` needs.
 - Only the primary screen is used.
-- **Tested** on every change to `legato/local.py`, on GitHub's macOS (Apple Silicon) and Windows Server runners:
+- **Tested** on every change to `legato/desktops/local.py`, on GitHub's macOS (Apple Silicon) and Windows Server runners:
   screenshots, clicks, typing, and Ctrl shortcuts sent as Cmd on macOS
   ([workflow](https://github.com/legatolabs/legato/blob/main/.github/workflows/local-desktop.yml)). Those screens are
   not Retina, so the Retina scaling is covered only by unit tests.

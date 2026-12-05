@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 from legato.actions import Action
-from legato.env import DesktopError, Env
+from legato.desktops.env import DesktopError, Env
 from legato.mac_vm import GuestScreen
 from legato.safety import Stopped
 from test_mcp import png
@@ -20,7 +20,7 @@ def test_immediate_calls_custom_observer_and_leaves_default_wait_in_place(monkey
             return super().observe()
 
     env = Window(png, lambda a: events.append(a.type), fixed_wait_s=0.3)
-    monkeypatch.setattr("legato.env.time.sleep", lambda seconds: events.append(seconds))
+    monkeypatch.setattr("legato.desktops.env.time.sleep", lambda seconds: events.append(seconds))
     obs = env.act(Action("key", keys="Down"), settle=False)
     assert obs.screenshot == png() and env.last["settle_s"] == 0
     assert events == ["key", "observe window"]

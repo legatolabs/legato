@@ -1,4 +1,4 @@
-"""legato.point: the planner names actions, the harness's model only points; scripted fake models, a fake desktop."""
+"""legato.loop.point: the planner names actions, the harness's model only points; scripted fake models, a fake desktop."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import legato  # noqa: E402
-from legato.delegate import Planner  # noqa: E402
+from legato.loop.delegate import Planner  # noqa: E402
 from legato.rl.fake import tiny_png  # noqa: E402
 
 
@@ -95,7 +95,7 @@ def test_drag_scroll_hold_and_the_call_limit():
 
 
 def test_text_and_caret_keys_before_more_keys_do_not_wait_for_the_screen():
-    from legato import point
+    from legato.loop import point
     assert point.inert({"type": "Total"}) and point.inert({"key": "Ctrl+A"}) and not point.inert({"type": "x\n"})
     assert not point.inert({"key": "ctrl+s"}) and not point.inert({"key": "Return"}) and not point.inert({"click": "x"})
     h, p = harness([act("continue", {"click": "the title"}, {"key": "ctrl+a"}, {"type": "Hello"}, {"key": "Return"},
@@ -152,11 +152,11 @@ def test_a_coordinate_from_the_planner_is_dropped_when_the_screen_changed_there(
     assert clicks == [(208, 120), (380, 10), (396, 10)]     # the pointer's, the planner's (untouched), the pointer's
     assert {"aimed": "the Name field", "at": None, "why": "the screen changed there"} in res.trace
     assert {"aimed": "the clock", "at": None, "why": "off the screen"} in res.trace
-    assert legato.point.moved(before, after, 380, 10) is None and legato.point.moved(before, after, 200, 100)
+    assert legato.loop.point.moved(before, after, 380, 10) is None and legato.loop.point.moved(before, after, 200, 100)
 
 
 def test_the_planner_is_shown_screens_from_during_the_batch():
-    from legato.point import pick_frames
+    from legato.loop.point import pick_frames
     shots, log = [real_png(400, 200)], []
 
     def execute(a):
@@ -194,7 +194,7 @@ def test_progress_lines_are_kept_in_the_list_the_planner_reads_next():
 
 
 def test_a_step_at_a_time_gives_the_actions_up_to_the_next_thing_to_find():
-    from legato.point import Pointing
+    from legato.loop.point import Pointing
     h, p = harness([act("continue", {"click": "the Name field", "at": [200, 100]}, {"key": "ctrl+a"}, {"type": "Ada"},
                         {"click": "the OK button in the dialog"}, {"key": "Return"}), act("done")], [at(500, 500)])
     png = desktop([]).observe().screenshot
@@ -214,7 +214,7 @@ def test_a_step_at_a_time_gives_the_actions_up_to_the_next_thing_to_find():
 
 
 def test_a_pointer_without_tool_calls_answers_in_text():
-    from legato.point import _point_args
+    from legato.loop.point import _point_args
     p = Planner("big", "http://x/v1", client=Scripted([act("continue", {"click": "the Save button"}), act("done")]),
                 style="point")
     h = legato.Harness("tiny", "http://x/v1", planner=p, native_tools=False)
@@ -413,7 +413,7 @@ def test_loosely_written_actions_are_still_read():
         h, _ = harness([rec([call("act", args)]), act("done")], [])
         res = h.run("t", desktop([]))
         assert (res.status, res.actions) == ("done", ["key ctrl+s", "done"]), args
-    from legato.point import ACT_TOOL, act_tool
+    from legato.loop.point import ACT_TOOL, act_tool
     par = ACT_TOOL["function"]["parameters"]
     assert list(par["properties"])[:2] == ["status", "actions"] and par["required"] == ["status", "actions"]
     assert act_tool(progress=True)["function"]["parameters"]["required"] == ["status", "actions", "progress"]

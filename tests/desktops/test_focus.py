@@ -12,8 +12,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import legato  # noqa: E402
-from legato import focus, winread  # noqa: E402
-from legato.requirements import check_strings  # noqa: E402
+from legato.desktops import focus  # noqa: E402
+from legato.desktops import winread
+from legato.loop.requirements import check_strings  # noqa: E402
 
 WINDOWS = [(1, "report.txt - Notepad", "notepad"), (2, "notes.txt - Notepad", "notepad"),
            (3, "Book1 - Excel", "excel"), (4, "", "explorer")]
@@ -166,7 +167,7 @@ def test_shell_env_focus_runs_xdotool_on_the_desktop():
 
 def test_e2b_focus_uses_its_command_runner():
     run = Xdo()
-    env = legato.env.E2BEnv.__new__(legato.env.E2BEnv)
+    env = legato.desktops.env.E2BEnv.__new__(legato.desktops.env.E2BEnv)
     env.sb = SimpleNamespace(commands=SimpleNamespace(run=lambda c, timeout: SimpleNamespace(stdout=run(c))))
     assert env.focus_window("firefox") == "focused Mozilla Firefox"
 
@@ -189,9 +190,10 @@ def test_winread_text_is_plain_names_and_values_for_check_strings():
 
 
 def test_local_focus_on_linux_uses_xdotool(monkeypatch):
-    local = sys.modules["legato.local"]
+    local = sys.modules["legato.desktops.local"]
+    from legato.desktops.oses import x11 as oses_x11
     run = Xdo()
-    monkeypatch.setattr(local, "_sh", run)
+    monkeypatch.setattr(oses_x11, "_sh", run)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("DISPLAY", ":9")
     env = local.LocalEnv.__new__(local.LocalEnv)

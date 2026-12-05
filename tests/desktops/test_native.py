@@ -14,9 +14,9 @@ from pathlib import Path
 import pytest
 
 import legato
-from legato import env as E
+from legato.desktops import env as E
 from legato.actions import Action
-from legato.settle import LOCAL_RULES
+from legato.desktops.settle import LOCAL_RULES
 
 ROOT = Path(__file__).resolve().parents[2]
 ARCH = platform.machine()

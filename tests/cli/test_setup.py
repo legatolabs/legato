@@ -8,9 +8,11 @@ import sys
 import pytest
 
 import legato
-from legato import config, setup
+from legato import config
+from legato.loop import check
+from legato.cli import setup
 from legato.__main__ import main
-from legato.harness import Harness, _answer
+from legato.loop.harness import Harness, _answer
 
 
 def saved(**kw):
@@ -81,7 +83,7 @@ def test_harness_with_no_model_uses_the_saved_one():
 def test_agent_for_each_desktop(monkeypatch):
     saved()
     from legato import agent
-    from legato.env import attach
+    from legato.desktops.env import attach
     other = attach(screenshot=lambda: b"", execute=lambda a: None)
     h = agent.agent_for(other)                                                  # a sandbox: Harness's defaults
     assert not h.plan_mode and not h.end_fix and h.image_max == 8 and h.tools == {}
@@ -141,7 +143,7 @@ def test_setup_json_reports_what_is_missing(no_machine, capsys):
 
 def test_setup_checks_the_model(no_machine, monkeypatch, capsys):
     seen = {}
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: seen.update(m=m, k=k) or
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: seen.update(m=m, k=k) or
                         {"ok": True, "seconds": 1.2, "sees_images": True})
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     assert main(["setup", "--yes", "--desktop", "screen"]) == 0
@@ -262,7 +264,7 @@ def test_mcp_only_registers_on_a_fresh_install_without_model_setup(no_machine, m
     clients = []
     monkeypatch.setattr(setup, "add_mcp", lambda c, **kw: clients.append(c) or f"{c}: added")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "unused")
-    monkeypatch.setattr(config, "check_model", lambda *a: pytest.fail("tried a model"))
+    monkeypatch.setattr(check, "check_model", lambda *a: pytest.fail("tried a model"))
     monkeypatch.setattr(setup, "permission_lines", lambda **kw: pytest.fail("probed desktop permissions"))
     at_a_terminal(monkeypatch, lambda *a: pytest.fail("asked a question"))
     assert main(["setup", "--mcp", "claude"]) == 0
@@ -293,7 +295,7 @@ def test_legato_run_is_legato_dot_run():
 
 
 def test_setup_does_not_save_a_model_that_does_not_answer(no_machine, monkeypatch, own_config, capsys):
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: {"ok": False, "error": "HTTP 401: invalid key"})
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: {"ok": False, "error": "HTTP 401: invalid key"})
     monkeypatch.setenv("OPENROUTER_API_KEY", "bad")
     assert main(["setup", "--yes", "--desktop", "screen"]) == 1
     assert not own_config.exists() and "nothing was saved" in capsys.readouterr().err
@@ -301,7 +303,7 @@ def test_setup_does_not_save_a_model_that_does_not_answer(no_machine, monkeypatc
 
 
 def test_a_thinking_model_that_answers_nothing_is_not_called_blind(no_machine, monkeypatch, capsys):
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: {"ok": True, "seconds": 0.5, "sees_images": None})
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: {"ok": True, "seconds": 0.5, "sees_images": None})
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     assert main(["setup", "--yes", "--desktop", "screen"]) == 0
     assert "vision model" not in capsys.readouterr().out
@@ -479,7 +481,7 @@ def test_cli_budget_expired_before_and_during_open(monkeypatch, own_config, caps
 def test_a_coding_agent_that_is_not_installed_is_said_plainly(monkeypatch):
     import shutil
 
-    from legato import setup
+    from legato.cli import setup
     monkeypatch.setattr(shutil, "which", lambda name: None)
     try:
         setup.add_mcp("claude")
@@ -492,7 +494,7 @@ def test_a_coding_agent_that_is_not_installed_is_said_plainly(monkeypatch):
 def test_doctor_says_when_the_legato_command_is_not_on_path(monkeypatch, capsys):
     import shutil
 
-    from legato import doctor
+    from legato.cli import doctor
     monkeypatch.setattr(shutil, "which", lambda name: None)
     c = doctor.checks()
     assert c["command"]["ok"] is False and "-m legato" in c["command"]["fix"] and "PATH" in c["command"]["fix"]
@@ -529,7 +531,7 @@ def test_a_saved_key_is_not_sent_to_a_server_named_by_the_environment(monkeypatc
 
 # ------------------------------------------------------------ what the model check finds, saved for every run
 def test_setup_saves_what_the_model_needs_and_every_run_uses_it(no_machine, monkeypatch, own_config, capsys):
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: {
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: {
         "ok": True, "seconds": 1.8, "sees_images": True, "tool_calls": "json", "coords": "pixels",
         "coords_default": "norm1000", "fix": None})
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
@@ -545,7 +547,7 @@ def test_setup_saves_what_the_model_needs_and_every_run_uses_it(no_machine, monk
     other = legato.agent.agent_for(None, model="qwen/qwen3.8-27b")                     # another model: its own defaults
     assert other.native_tools is True and other.coords == "norm1000"
     # a model that needs nothing unusual clears what the last one needed
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: {
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: {
         "ok": True, "seconds": 0.8, "sees_images": True, "tool_calls": "native", "coords": "norm1000",
         "coords_default": "norm1000", "fix": None})
     assert main(["setup", "--yes", "--mcp", "none", "--model", "qwen/qwen3.8-27b"]) == 0
@@ -555,7 +557,7 @@ def test_setup_saves_what_the_model_needs_and_every_run_uses_it(no_machine, monk
 
 
 def test_setup_refuses_a_text_only_model_in_plain_words(no_machine, monkeypatch, own_config, capsys):
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: {
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: {
         "ok": False, "answers": True, "images": False, "error": "HTTP 404: No endpoints found that support image input",
         "fix": "this model does not accept images; Legato needs a vision model, for example a/one or b/two"})
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
@@ -595,11 +597,11 @@ def test_a_saved_key_is_not_sent_to_a_new_base_url(monkeypatch):
     """The security review: `legato setup --base-url <another server>` reused the key saved for the provider's own
     server and sent it there in the model check. A saved key now goes only to the server it was saved for."""
     from legato import config
-    from legato.setup import main
+    from legato.cli.setup import main
     config.save(config.Config(provider="openrouter", model="qwen/qwen3.8-27b",
                               base_url="https://openrouter.ai/api/v1", api_key="sk-or-saved"))
     seen = {}
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: seen.update(u=u, k=k) or
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: seen.update(u=u, k=k) or
                         {"ok": True, "seconds": 0.5, "sees_images": True})
     main(["--yes", "--mcp", "none", "--provider", "openrouter", "--base-url", "https://elsewhere.example/v1"])
     assert seen.get("k") != "sk-or-saved"                  # not sent to the new server (with no key, not checked)
@@ -675,7 +677,7 @@ def test_setup_add_key_saves_a_key_for_one_more_provider_and_keeps_the_default(n
                                                                                capsys):
     saved(api_key="sk-or-saved", desktop="background")
     tried = []
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: tried.append((m, u, k)) or
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: tried.append((m, u, k)) or
                         {"ok": True, "seconds": 0.9, "sees_images": True})
     monkeypatch.setattr(sys, "stdin", io.StringIO("sk-ant-new\n"))
     assert main(["setup", "--add-key", "anthropic", "--api-key", "-"]) == 0
@@ -689,7 +691,7 @@ def test_setup_add_key_saves_a_key_for_one_more_provider_and_keeps_the_default(n
     assert stat.S_IMODE(os.stat(own_config).st_mode) == 0o600
     assert config.resolve("claude-sonnet-5-5").key == "sk-ant-new" and cfg.keys_found() == ["openrouter", "anthropic"]
     # a key the check refuses is not saved
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: {"ok": False, "error": "HTTP 401: invalid x-api-key",
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: {"ok": False, "error": "HTTP 401: invalid x-api-key",
                                                                "fix": "check the key"})
     monkeypatch.setattr(sys, "stdin", io.StringIO("sk-oai-bad\n"))
     assert main(["setup", "--add-key", "openai", "--model", "gpt-6.2-sol", "--api-key", "-"]) == 1
@@ -713,13 +715,13 @@ def test_changing_the_default_provider_keeps_the_old_key(no_machine, monkeypatch
 
 
 def test_legato_run_and_doctor_use_the_models_own_provider(monkeypatch, capsys):
-    from legato import doctor
+    from legato.cli import doctor
     saved(api_key="sk-or-saved")
     assert main(["run", "a task", "--model", "claude-sonnet-5-5", "--json"]) == 2
     err = json.loads(capsys.readouterr().out)["error"]
     assert "no key for Claude (Anthropic)" in err and "ANTHROPIC_API_KEY" in err
     tried = []
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: tried.append((m, u, k)) or {"ok": True})
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: tried.append((m, u, k)) or {"ok": True})
     monkeypatch.setenv("OPENAI_API_KEY", "sk-oai")
     c = doctor.checks(model="gpt-6.2-sol")
     assert tried == [("gpt-6.2-sol", OAI, "sk-oai")] and c["setup"]["keys"] == ["openrouter", "openai"]
@@ -765,7 +767,7 @@ def test_setup_flags_that_change_one_thing_ask_nothing(no_machine, monkeypatch, 
     saved(api_key="", api_key_env="OPENROUTER_API_KEY", desktop="docker")
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     monkeypatch.setattr(setup, "_cursor_file", lambda: tmp_path / ".cursor" / "mcp.json")
-    monkeypatch.setattr(config, "check_model", lambda *a: pytest.fail("--mcp alone does not try the model again"))
+    monkeypatch.setattr(check, "check_model", lambda *a: pytest.fail("--mcp alone does not try the model again"))
     at_a_terminal(monkeypatch, lambda *a: pytest.fail("asked a question"))
     assert main(["setup", "--mcp", "cursor"]) == 0
     out = capsys.readouterr().out
@@ -783,7 +785,7 @@ def test_the_whole_screen_on_a_mac_waits_as_the_mac_app_does(monkeypatch):
     import importlib
     from legato.agent import open_desktop
     made = {}
-    monkeypatch.setattr(importlib.import_module("legato.background"), "local", lambda **k: made.update(k) or object())
+    monkeypatch.setattr(importlib.import_module("legato.desktops.background"), "local", lambda **k: made.update(k) or object())
     monkeypatch.setattr(sys, "platform", "darwin")
     assert open_desktop("screen", confirm=None)[2] == "this screen" and made == {"confirm": None, "wait": "cells"}
     made.clear()
@@ -867,7 +869,7 @@ def test_setup_adds_legato_to_opencode_from_home(monkeypatch, tmp_path):
 
 def test_a_desktop_that_cannot_start_is_one_line_with_the_fix(monkeypatch, capsys):
     from legato import agent
-    from legato.env import DesktopStartError
+    from legato.desktops.env import DesktopStartError
 
     def fail(*a, **kw):
         raise DesktopStartError("The Linux screen desktop needs an X11 display (DISPLAY is unset).")
