@@ -42,7 +42,7 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, NoReturn
 
 from pydantic import StrictInt
 from typing_extensions import NotRequired, TypedDict
@@ -1042,6 +1042,33 @@ def add_screen_options(ap: argparse.ArgumentParser) -> None:
                          "say yes, and a client's approval of a tool call is not approval of each action in it")
 
 
+# ------------------------------------------------------------ --mac-vm: this server's tools on a macOS VM's screen, over SSH
+def ssh_command(alias: str, remote_command: str) -> list[str]:
+    """Use an SSH config host alias with a previously verified host key. Keep stdout for the protocol."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", alias):
+        raise ValueError("--mac-vm needs an SSH host alias, such as legato-guest (set User in ~/.ssh/config)")
+    return ["ssh", "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+            "-o", "ClearAllForwardings=yes", "-o", "ControlPath=none", "-o", "PermitLocalCommand=no",
+            "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "--", alias, remote_command]
+
+
+def connect(options: argparse.Namespace) -> NoReturn:
+    """Replace the host process with SSH, preserving the MCP client's stdio and shutdown semantics."""
+    guest_args = ["--serve", "--image-format", options.image_format, "--wait-scope", options.wait_scope]
+    if options.record is not None:
+        guest_args.append(f"--record={options.record}")
+    if options.fixed_wait is not None:
+        guest_args.extend(["--fixed-wait", str(options.fixed_wait)])
+    if options.max_requests_per_task is not None:
+        guest_args.extend(["--max-requests-per-task", str(options.max_requests_per_task)])
+    if options.yes:
+        guest_args.append("--yes")
+    command = 'exec "$HOME/.legato-vm/bin/python" -I -m legato.mac_vm ' + shlex.join(guest_args)
+    args = ssh_command(options.mac_vm, command)
+    os.execvp(args[0], args)
+
+
 def main(argv=None) -> int:
     from legato import config, providers
     ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
@@ -1067,7 +1094,6 @@ def main(argv=None) -> int:
     if a.mac_vm is not None:
         if a.allow_app:
             ap.error("--allow-app requires a macOS background desktop")
-        from legato.mac_vm import connect
         try:
             connect(a)
         except (ValueError, OSError) as e:
