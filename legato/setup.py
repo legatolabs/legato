@@ -530,7 +530,7 @@ def _main(argv) -> int:
         if a.json:
             print(json.dumps({**state(), "mcp_added": added, "mcp_errors": errors}))
         return int(bool(errors))
-    from legato import __version__
+    from legato._version import __version__
     say(f"Legato {__version__} setup (kept in {C.path()}).\n")
     if asking and not cfg.model and not any([a.provider, a.model, a.base_url, a.api_key, a.api_key_env]):
         agents = coding_agents()

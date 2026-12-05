@@ -32,7 +32,8 @@ EXAMPLE_TASK = "Open example.com and tell me the page's heading"   # a real, har
 
 
 def welcome() -> str:
-    from legato import __version__, config
+    from legato import config
+    from legato._version import __version__
     cfg = config.load()
     desk = cfg.desktop or config.default_desktop()
     if cfg.ready and cfg.default_from:            # no setup yet: a key in the environment picked the default

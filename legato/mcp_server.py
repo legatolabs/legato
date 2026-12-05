@@ -399,7 +399,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
         f"{shell_hint} desktop_read gives a "
         "window's text without a screenshot (a Mac background window, a Windows screen, or a desktop with a reader)."
         + (" " + about if about else "")))
-    from legato import __version__
+    from legato._version import __version__
     for low in (getattr(srv, "_lowlevel_server", None), getattr(srv, "_mcp_server", None)):
         if low is not None:
             low.version = __version__             # serverInfo.version, which the library leaves empty

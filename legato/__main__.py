@@ -85,7 +85,7 @@ def main(argv=None) -> int:
         print(__doc__.strip())
         return 0
     if argv[:1] in (["-V"], ["--version"]):
-        from legato import __version__
+        from legato._version import __version__
         print(f"legato {__version__}")
         return 0
     if argv[:1] == ["run"]:

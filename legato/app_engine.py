@@ -892,7 +892,7 @@ class Engine:
             size = list(pyautogui.size())
         except Exception:  # noqa: BLE001
             pass
-        from legato import __version__
+        from legato._version import __version__
         self.link.send({"type": "ready", "version": __version__, "pid": os.getpid(), "screen": size})
         for line in self.link.inp:
             line = line.strip()

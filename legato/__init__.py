@@ -10,6 +10,7 @@
     agent = legato.Harness(model, base_url, api_key, tools=[legato.tools.bash(env)])   # a shell beside the screen
 """
 from legato import config, providers, tools
+from legato._version import __version__
 from legato.actions import Action, parse
 from legato.agent import agent_for, run
 from legato.env import DesktopError, DesktopStartError, Env, Obs, attach
@@ -22,4 +23,3 @@ from legato.tools import Tool
 __all__ = ["Action", "DesktopError", "DesktopStartError", "Env", "Harness", "Obs", "Planner", "RunResult", "RunStatus",
            "Tool", "Usage", "Waiter", "agent_for", "attach", "computer_tool", "config", "local", "parse", "providers",
            "run", "tools", "wrap"]
-__version__ = "0.3.10"

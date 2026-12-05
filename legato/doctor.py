@@ -148,7 +148,7 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
     """What is installed and set up. capture=True also takes one real window capture on a Mac (a few seconds at
     most); a model server on this machine is always asked whether it answers (1.5 s at most). model: also try that
     model ("" for the saved one) with legato.config.check_model, at base_url or the saved server ("model_check")."""
-    from legato import __version__
+    from legato._version import __version__
     local_ok = _has("mss") and _has("Xlib" if sys.platform.startswith("linux") else "pyautogui")
     display = sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY"))
     from legato import safety
