@@ -35,7 +35,9 @@ def test_bump_version_moves_every_place(tmp_path):
 
 
 def test_plugin_copies_match_the_root():
-    """The plugin folder is installed on its own, so it carries copies of the root skills and LICENSE."""
+    """The plugin folder is installed on its own, so it carries copies of the root skills and LICENSE.
+
+    After editing skills/ or LICENSE, run `python scripts/sync_plugin.py`."""
     root_skills = sorted(p.relative_to(ROOT / "skills") for p in (ROOT / "skills").rglob("*") if p.is_file())
     plugin_skills = sorted(p.relative_to(PLUGIN / "skills") for p in (PLUGIN / "skills").rglob("*") if p.is_file())
     assert plugin_skills == root_skills
