@@ -228,6 +228,9 @@ def _paths(p: str, bases: list[str]) -> list[str]:
     return [p] if os.path.isabs(p) else [os.path.join(b, p) for b in bases]
 
 
+_STREAMS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")
+
+
 def _overwrites(segs: list[list[str]]) -> bool:
     """Does a segment replace a file that is already there (a `>` redirect, `tee`, `cp` or `mv` onto it)? Paths are
     read against any `cd` before them, the home folder and the engine's folder; best effort."""
@@ -239,7 +242,7 @@ def _overwrites(segs: list[list[str]]) -> bool:
             bases = _paths(seg[1], bases)[:1] + bases
             continue
         for i, t in enumerate(seg[:-1]):
-            if t in (">", ">|", "&>") and not seg[i + 1].startswith("/dev/") and exists(seg[i + 1]):
+            if t in (">", ">|", "&>") and seg[i + 1] not in _STREAMS and exists(seg[i + 1]):
                 return True
         args = [x for x in seg[1:] if not x.startswith("-")]
         flags = [x for x in seg[1:] if x.startswith("-")]
@@ -366,7 +369,7 @@ def command_risk(cmd: str) -> str | None:
             return "can't be undone in git"
         if prog in ("curl", "wget") and any(t in ("-d", "--data", "--data-binary", "--data-raw", "-F", "--form", "-T",
                                                   "--upload-file", "--post-data", "--post-file") or
-                                            t.startswith("--data") or _sends_a_method(t, nxt)
+                                            t.startswith(("--data", "--json")) or _sends_a_method(t, nxt)
                                             for t, nxt in zip(seg[1:], seg[2:] + [""])):
             return "sends something off this Mac"
         if prog == "rsync" and ("--delete" in seg or any(":" in t and not t.startswith("-") for t in seg[1:])):

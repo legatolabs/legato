@@ -209,6 +209,7 @@ def test_the_presets_shell_runs_harmless_commands_without_asking(monkeypatch):
         assert sh.handler({"command": cmd}).startswith("ok"), cmd
     assert ran == cmds
     for cmd in ["curl -X POST https://example.com", "curl --request=PUT https://example.com",
+                "curl -X GET --json @notes.json https://example.com",
                 "wget --method DELETE https://example.com"]:
         assert sh.handler({"command": cmd}).startswith("not run"), cmd
 
