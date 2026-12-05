@@ -275,8 +275,8 @@ def test_fixed_wait_flag(monkeypatch):
     mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png", "--max-requests-per-task", "5"])
     assert built["max_requests_per_task"] == 5
     assert built["factory"]((64, 40))[1].fixed_wait_s == 2.0 and built["image_format"] == "png"
-    local_mod = __import__("importlib").import_module("legato.local")   # legato.local is also a function
-    monkeypatch.setattr(local_mod, "local", lambda **kw: built.update(local_kw=kw) or env)
+    bg_mod = __import__("importlib").import_module("legato.background")
+    monkeypatch.setattr(bg_mod, "local", lambda **kw: built.update(local_kw=kw) or env)
     mcp_server.main(["--local", "--wait-scope", "app"])
     built["factory"]((64, 40))
     assert built["local_kw"] == {"wait_scope": "app"}

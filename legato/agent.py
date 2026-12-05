@@ -17,10 +17,12 @@ import threading
 import time
 from typing import Any, Callable
 
+from legato import background as bgmod
 from legato import config as cfgmod
 
 from legato import safety
 from legato.env import DesktopStartError, Env
+from legato.local import LocalEnv
 # ANSWER_NOTE is added to a task run through legato.run, `legato run` and desktop_run_task, so a question gets its
 # answer back; a done without one then gets one more turn when the task's words ask (asks_for_information)
 from legato.harness import ANSWER_NOTE, Harness, RunResult, _Limits, asks_for_information  # noqa: F401
@@ -164,11 +166,9 @@ def desktop_kind(env: Env | None) -> str:
     """"mac-background", "mac-screen" (this Mac's own screen), or "other" (a sandbox, Linux, Windows)."""
     if env is None:
         return "other"
-    from legato.local import LocalEnv
     if not isinstance(env, LocalEnv):
         return "other"
-    from legato.background import BackgroundEnv
-    if isinstance(env, BackgroundEnv):
+    if isinstance(env, bgmod.BackgroundEnv):
         return "mac-background"
     if sys.platform == "darwin":
         return "mac-screen"
@@ -191,17 +191,15 @@ def open_desktop(desktop: str | None = None, *, task: str = "", app: str | None 
     if desktop == "background":
         if sys.platform != "darwin":
             raise DesktopStartError('background mode is macOS only: use "screen" (this screen) or "docker"')
-        from legato.background import background
         name = app or cfgmod.pick_app(task, cfg)
         launch = 30.0 if timeout_s is None else max(0.0, min(30.0, timeout_s))
-        env = background(name, confirm=confirm, launch_s=launch)    # a window of its own: the person's stay as they are
+        env = bgmod.background(name, confirm=confirm, launch_s=launch)    # a window of its own: the person's stay as they are
         what = env.describe() if hasattr(env, "describe") else f"{name}'s window"
         return env, getattr(env, "close", lambda: None), f"{what}, in the background"
     if desktop == "screen":
-        from legato.local import local
         # Match the Mac app: ignore independently moving cells (for example, a clock) when waiting for the screen.
         wait = {"wait": "cells"} if sys.platform == "darwin" else {}
-        env = local(confirm=confirm, **wait)
+        env = bgmod.local(confirm=confirm, **wait)
         return env, getattr(env, "close", lambda: None), "this screen"
     from legato import providers
     make = providers.e2b if desktop == "e2b" else providers.load(desktop)

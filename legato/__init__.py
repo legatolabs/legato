@@ -15,7 +15,7 @@ from legato.agent import agent_for, run
 from legato.env import DesktopError, DesktopStartError, Env, Obs, attach
 from legato.delegate import Planner
 from legato.harness import Harness, RunResult, RunStatus, Usage, computer_tool
-from legato.local import local
+from legato.background import local
 from legato.settle import Waiter, wrap
 from legato.tools import Tool
 

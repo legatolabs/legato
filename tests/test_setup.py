@@ -783,7 +783,7 @@ def test_the_whole_screen_on_a_mac_waits_as_the_mac_app_does(monkeypatch):
     import importlib
     from legato.agent import open_desktop
     made = {}
-    monkeypatch.setattr(importlib.import_module("legato.local"), "local", lambda **k: made.update(k) or object())
+    monkeypatch.setattr(importlib.import_module("legato.background"), "local", lambda **k: made.update(k) or object())
     monkeypatch.setattr(sys, "platform", "darwin")
     assert open_desktop("screen", confirm=None)[2] == "this screen" and made == {"confirm": None, "wait": "cells"}
     made.clear()
