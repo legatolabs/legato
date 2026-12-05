@@ -46,6 +46,7 @@ final class AppController: NSObject {
             resume: { [weak self] in self?.resume() },
             stop: { [weak self] in self?.stop() },
             answer: { [weak self] yes in self?.answer(yes) },
+            allowForTask: { [weak self] in self?.answer(true, always: true) },
             history: { [weak self] in self?.showHistory(select: self?.model.runID) },
             close: { [weak self] in self?.hud.hide(); self?.model.phase = .idle; self?.refreshMenu() },
             settings: { [weak self] in self?.showSettings() },
@@ -174,6 +175,7 @@ final class AppController: NSObject {
     @objc private func menuUpdates() { updater.check() }
 
     func toggleCommandBar() {
+        perms.hotkeyTried = true                    // onboarding's "Tap Fn" step moves on
         if model.phase == .finished { hud.hide(); model.phase = .idle }
         bar.toggle()
     }
@@ -326,7 +328,7 @@ final class AppController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
     }
 
-    private func answer(_ yes: Bool) {
+    private func answer(_ yes: Bool, always: Bool = false) {
         guard let ask = pendingAsk else { return }
         pendingAsk = nil
         model.phase = .acting
@@ -340,14 +342,16 @@ final class AppController: NSObject {
             }
         case .engine:
             if yes { monitor.beginActing() }
-            engine.reply(ask.id, ["allow": yes])
+            engine.reply(ask.id, ["allow": yes, "always": always])
         }
         model.question = ""
+        model.setChoices()
         refreshMenu()
     }
 
     private func ask(_ id: Int, kind: AskKind, question: String) {
         pendingAsk = (id, kind)
+        if kind == .click { model.setChoices(forTask: false) }      // a click is asked about each time
         model.phase = .confirming
         model.question = question
         hud.show()
@@ -531,10 +535,50 @@ final class AppController: NSObject {
             monitor.endActing()
             if model.stopping { engine.reply(id, ["stop": "stopped from the Legato app"]); return }
             let q = m["question"] as? String ?? "do something that can’t be undone"
-            ask(id, kind: .engine, question: "The agent wants to \(q).")
+            // a question with its own answers (quit_apps: "Discard and quit" / "Keep TextEdit open") is asked as it is
+            model.setChoices(title: m["title"] as? String, yes: m["yes"] as? String, no: m["no"] as? String,
+                             forTask: (m["once"] as? Bool) != true)
+            ask(id, kind: .engine, question: m["text"] as? String ?? "The agent wants to \(q).")
+        case "apps":
+            Task { @MainActor in self.engine.reply(id, ["apps": AppQuit.running()]) }
+        case "quit_apps":
+            let names = m["apps"] as? [String] ?? []
+            Task { @MainActor in
+                guard await self.heldWhilePaused(id) else { return }
+                if self.pausedSincePlan {                 // the task may have been edited: look again first
+                    self.monitor.endActing()
+                    self.replan(id)
+                    return
+                }
+                let r = await AppQuit.quit(names)
+                self.lastEngineAt = Date()
+                self.monitor.endActing()
+                self.engine.reply(id, ["quit": r.quit, "unsaved": r.unsaved, "still_open": r.stillOpen])
+            }
+        case "resolve_unsaved":
+            let name = m["app"] as? String ?? "", discard = m["discard"] as? Bool ?? false
+            Task { @MainActor in
+                guard await self.heldWhilePaused(id) else { return }
+                let r = await AppQuit.resolve(name, discard: discard) { [weak self] in self?.model.stopping ?? true }
+                self.lastEngineAt = Date()
+                self.monitor.endActing()
+                self.engine.reply(id, ["quit": r.quit, "pressed": r.pressed])
+            }
         default:
             engine.reply(id, ["error": "unknown request \(method)"])
         }
+    }
+
+    /// Wait out a pause before quitting apps; false (after replying stop) when the run was stopped meanwhile.
+    private func heldWhilePaused(_ id: Int) async -> Bool {
+        while model.phase == .paused && !model.stopping {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        if model.stopping || !model.active {
+            engine.reply(id, ["stop": "stopped from the Legato app"])
+            return false
+        }
+        return true
     }
 
     /// Hold the engine's request until Resume or Stop. The engine can do no work on this run while it waits.
@@ -697,6 +741,7 @@ final class AppController: NSObject {
 
     func showOnboarding() {
         perms.startPolling()
+        perms.hotkeyTried = false
         let w = window("onboarding", title: "Welcome to Legato", view: OnboardingView(
             perms: perms, settings: settings,
             openSettings: { [weak self] in self?.showSettings() },
@@ -713,6 +758,7 @@ final class AppController: NSObject {
     }
 
     private func finishOnboarding() {
+        windows["onboarding"] = nil                 // the next Permissions… starts from the steps left then
         settings.onboarded = true
         perms.stopPolling()
         refreshMenu()

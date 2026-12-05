@@ -1,0 +1,13 @@
+name: Mac quit panels
+on:
+  pull_request:
+    paths: ['app/macos/Sources/Legato/AppQuit.swift', 'app/macos/Tests/QuitPanels/**', '.github/workflows/mac-quit-panels.yml']
+permissions:
+  contents: read
+jobs:
+  panels:
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash app/macos/Tests/QuitPanels/check.sh

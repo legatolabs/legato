@@ -773,10 +773,12 @@ class Harness:
                               pinned=ep.requirements.pinned() if self.plan_mode else "")
         names = CLAUDE_STYLE_ACTIONS + (["screenshot"] if self.screenshot_action else [])
         if self.plan_mode:
+            extra = {n: t.parameters for n, t in self.tools.items() if n not in ("bash", "applescript")}
             actions = plans.step_actions(*self._plan_can())
             if self.on_auth_handoff is not None:
                 actions.append("auth_handoff")
-            tools = ([plans.plan_tool(self.plan_max, progress=self.progress_note, actions=actions)]
+            tools = ([plans.plan_tool(self.plan_max, progress=self.progress_note, actions=actions,
+                                      extra=extra)]
                      if self.native_tools else None)
         else:
             tools = [computer_tool(names)] + [t.spec() for t in self.tools.values()] if self.native_tools else None
@@ -894,6 +896,10 @@ class Harness:
                     plan.invalid = why
                     break
                 plan.actions.append(plans.FindClick(label.strip(), a.type, (a.x, a.y), fallback=(a.x, a.y)))
+                continue
+            if kind in self.tools and kind not in ("bash", "applescript"):     # another tool, as a step of its name
+                props = self.tools[kind].parameters.get("properties") or {}
+                plan.actions.append(ToolCall(kind, {k: st[k] for k in props if st.get(k) is not None}))
                 continue
             if kind == "applescript":
                 tool = self.tools.get("applescript")
@@ -1373,6 +1379,7 @@ def _answer(rec: dict, actions: list) -> str:
         return said[-1].strip()[:2000]
     text = rec.get("content") if isinstance(rec.get("content"), str) else ""
     text = re.sub(r"<tool_call>.*?(</tool_call>|$)|<function.*?(</function>|$)", "", text, flags=re.S)
+    tools = {a.name for a in actions if isinstance(a, ToolCall)}
 
     def strip_call(match: re.Match) -> str:
         raw = match.group("fenced") if match.group("fenced") is not None else match.group("line")
@@ -1381,7 +1388,8 @@ def _answer(rec: dict, actions: list) -> str:
         except ValueError:
             return match.group()
         steps = plans.plan_steps({"content": raw}) if isinstance(obj, dict) else None
-        if steps and all(step.get("action") in plans.STEP_ACTIONS + plans.VALUE_ACTIONS for step in steps):
+        if steps and all(isinstance(step.get("action"), str)
+                     and (step["action"] in plans.STEP_ACTIONS + plans.VALUE_ACTIONS or step["action"] in tools) for step in steps):
             return ""
         return match.group()
 
