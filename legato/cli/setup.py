@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Callable
 
 from legato import agent, providers, safety
+from legato.loop import check
 from legato.cli import doctor
 from legato import config as C
 from legato._version import __version__
@@ -327,7 +328,7 @@ def add_key(a, cfg: C.Config, say, asking: bool) -> int:
     model = a.model or pv.model
     if model and not a.no_check:
         say(f"checking {model} with it ...", end=" ", flush=True)
-        r = C.check_model(model, pv.base_url, key)
+        r = check.check_model(model, pv.base_url, key)
         if not r["ok"]:
             fix = r.get("fix") or "check the key and the model name"
             print(f"\nlegato setup: nothing was saved: {fix} (what it said: {r['error']}). --no-check saves it "
@@ -618,7 +619,7 @@ def _main(argv) -> int:
     only_mcp = one and not a.coords and a.api_key_env is None     # the model is as it was: not tried again
     if not a.no_check and not only_mcp and (cfg.key or C.is_local_url(base_url)):
         say(f"   checking {model} ...", end=" ", flush=True)
-        r = C.check_model(model, base_url, cfg.key)
+        r = check.check_model(model, base_url, cfg.key)
         if not r["ok"]:
             fix = r.get("fix") or "check the key, the model name and the URL"
             if C.is_local_url(base_url) and not r.get("answers"):

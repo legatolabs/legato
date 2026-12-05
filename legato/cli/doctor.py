@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 from legato.desktops import background as bgmod
 from legato import config, safety
+from legato.loop import check
 from legato._version import __version__
 from legato.config import check_lines, dot
 from legato.desktops.env import native_available
@@ -219,7 +220,7 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
                 out["model_check"] = {"ok": False, "model": choice.model, "answers": False, "error": "no key",
                                       "fix": choice.missing()}
             else:
-                out["model_check"] = config.check_model(choice.model, choice.base_url, choice.key)
+                out["model_check"] = check.check_model(choice.model, choice.base_url, choice.key)
     if capture and sys.platform == "darwin":
         cap = out["window_capture"] = window_capture(cfg.app, perms)
         local = out["sandboxes"]["local"]

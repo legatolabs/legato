@@ -12,6 +12,7 @@ import pytest
 
 from legato import config
 from legato.cli import doctor
+from legato.loop import check
 
 
 def test_a_capture_that_answers_works():
@@ -155,7 +156,7 @@ def test_doctor_says_when_nothing_is_saved_and_a_key_picks_the_default(plain, mo
 
 def test_doctor_model_tries_the_saved_or_a_named_model(plain, monkeypatch, capsys):
     seen = []
-    monkeypatch.setattr(config, "check_model", lambda m, u, k: seen.append((m, u, k)) or {
+    monkeypatch.setattr(check, "check_model", lambda m, u, k: seen.append((m, u, k)) or {
         "ok": False, "model": m, "answers": True, "images": False, "seconds": 0.4, "error": "HTTP 404: no image input",
         "fix": "this model does not accept images; Legato needs a vision model"})
     assert doctor.main(["--model"]) == 1                    # nothing set up: says so, and makes no call
