@@ -60,7 +60,7 @@ from legato.safety import (_ASK_PROGRAMS, _EXECUTABLE, _FETCH_RUN, _INLINE, _INL
                            _PRIVATE_DATA as _PRIVATE, _RUNNERS, _RUNS_HIDDEN, _SCRIPT_ASK, _SCRIPT_DELETE, _SECRET_ENV,
                            _SEPARATORS, _SHELL_C, _TELLS, _git_words, _only_unstages, _overwrites, _paths,
                            _runs_a_download, _runs_one_of, _segments, _tokens, command_needs_ok, command_risk)
-from legato.tools import (_OSASCRIPT, _SCHEME, _TROLL, APPLESCRIPT_APP_HINT, SCRIPT_APPS, SHELL_HINT,  # noqa: F401
+from legato.tools import (_OSASCRIPT, _SCHEME, _SCRIPT_QUIT, _STRING, _TROLL, APPLESCRIPT_APP_HINT, SCRIPT_APPS, SHELL_HINT,  # noqa: F401
                           Tool, ToolCall, _script_apps, _unescape, applescript, local_shell, opened_app)
 
 REPLAN_NOTE = ("The run was paused and the person may have used the computer, so the actions left in your last "
@@ -118,12 +118,135 @@ def shell_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, max_chars: i
     return tools.shell_tool(ask, timeout_s, max_chars, focus, run=local_shell)
 
 
-def applescript_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, apps: tuple | None = None) -> Tool:
+def applescript_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, apps: tuple | None = None,
+                     quits: bool = False) -> Tool:
     """legato.tools.applescript_tool, running scripts with this module's applescript."""
-    return tools.applescript_tool(ask, timeout_s, apps, inner=applescript(timeout_s=timeout_s))
+    return tools.applescript_tool(ask, timeout_s, apps, inner=applescript(timeout_s=timeout_s), quits=quits)
 
 
 _app_plan_system = plans.app_plan_system      # the old name; the prompt lives in legato.plan
+
+
+# ------------------------------------------------------------------ quitting apps: the app does it, not AppleScript
+QUIT_HINT = ("Quit apps on this Mac the way the person would, in about a second: keep is the apps to leave open; apps "
+             "is the apps to quit (leave it out to quit every app with a window except keep; Finder and Legato always "
+             "stay). The person is asked once, with the list. An app with unsaved changes is not left waiting: the "
+             "person chooses to discard them or keep that app open, and the result says which apps quit. Use this to "
+             "quit or close apps, never AppleScript, cmd+q or killall.")
+_QUIT_ARGS = {"type": "object", "properties": {
+    "keep": {"type": "array", "items": {"type": "string"}, "description": "quit_apps: apps to leave open"},
+    "apps": {"type": "array", "items": {"type": "string"}, "description": "quit_apps: apps to quit (default: all but keep)"}}}
+_ALWAYS_OPEN = {"finder", "legato", "legato test"}
+
+
+def _app_names(v: Any) -> list[str]:
+    """A list of app names from a list, or one name or "A, B" (models write all three)."""
+    items = v if isinstance(v, list) else re.split(r"\s*,\s*", v) if isinstance(v, str) else []
+    out = []
+    for n in items:
+        n = str(n).strip()
+        if n.lower().endswith(".app"):
+            n = n[:-4]
+        if n:
+            out.append(n)
+    return out
+
+
+def quit_apps_tool(request: Callable[..., dict], ask: Callable[[str], bool], task: str = "") -> Tool:
+    """The `quit_apps` tool: the app lists the running apps and quits them (NSRunningApplication.terminate), so there
+    is no Apple Event, no Automation prompt and nothing to wait on when an app has unsaved work. Measured on macOS 26:
+    0.1-0.4 s an app; `tell app to quit` took the same on a clean app and blocked until the AppleScript timeout (30 s
+    here) on one with unsaved changes. `ask` gets one yes for the list; an app still open after its quit (a save panel)
+    is a second question, discard or keep it open, through the app's `confirm` with its own button labels. When the
+    person's `task` already says to quit or close and names every app on the list, that is their yes: no question."""
+    chose_keep: set[str] = set()                # apps the person kept open with their unsaved work, for this run
+    quit_all: list[str] = []                    # every app quit this run, for the summary
+
+    def handler(args: dict) -> str:
+        keep, want = _app_names(args.get("keep")), _app_names(args.get("apps"))
+        running = [a for a in (request("apps").get("apps") or []) if isinstance(a, str)]
+        lower = {a.lower(): a for a in running}
+        stay = {k.lower() for k in keep} | _ALWAYS_OPEN
+        for clause in re.split(r"[.;!?\n]|(?:\b(?:and|but|then)\b|,)\s*(?=(?:(?:please|do)\s+)?(?:quit|close|exit)\b)",
+                               task.casefold().replace("’", "'")):
+            excluded = re.search(r"\b(?:keep|except(?: for)?|leave|apart from|other than|all but|never|do not|don't)\b", clause)
+            if excluded:
+                rest = clause[excluded.end():]
+                for a in sorted(lower, key=len, reverse=True):      # "Safari Technology Preview" before "Safari"
+                    named = r"(?<!\w)" + re.escape(a) + r"(?!\w)"
+                    if re.search(named, rest):
+                        stay.add(a)
+                        rest = re.sub(named, " ", rest)
+        if "apps" in args and not want:
+            return "nothing to quit: the selected app list is empty."
+        if want:
+            targets = [lower[w.lower()] for w in want if w.lower() in lower and w.lower() not in stay]
+            gone = [w for w in want if w.lower() not in lower]
+        else:
+            targets, gone = [a for a in running if a.lower() not in stay], []
+        targets = list(dict.fromkeys(targets))
+        chosen = [a for a in targets if a.lower() in chose_keep]
+        targets = [a for a in targets if a.lower() not in chose_keep]
+        if not targets:
+            if chosen:
+                return (f"nothing more to quit: the person chose to keep {', '.join(chosen)} open with its unsaved "
+                        "changes. That is their answer; the task is done.")
+            return "nothing to quit" + (f" ({', '.join(gone)} not running)" if gone else "") + \
+                f". Open apps: {', '.join(running) or 'none'}."
+        left = [] if want else [a for a in running if a not in targets and a.lower() not in _ALWAYS_OPEN]
+        if not (want and _asked_to_quit(task, targets, running + quit_all)) and \
+                not ask(f"quit {', '.join(targets)}" + (f" ({', '.join(left)} {'stays' if len(left) == 1 else 'stay'} open)" if left else "")):
+            return "not run: the person said no to quitting these apps."
+        r = request("quit_apps", apps=targets)
+        if r.get("replan"):                     # paused before the quit: the task may have changed, nothing quit
+            return "not run: " + REPLAN_NOTE.format(why=str(r["replan"]).strip())
+        quit_, kept = [a for a in r.get("quit") or [] if isinstance(a, str)], []
+        for app in [a for a in r.get("unsaved") or [] if isinstance(a, str)]:
+            a = request("confirm", text=f"{app} has unsaved changes. Discard them and quit {app}?",
+                        question=f"discard the unsaved changes in {app} and quit it",
+                        yes="Discard and quit", no=f"Keep {app} open", once=True, title="Unsaved changes")
+            discard = bool(a.get("allow"))
+            done = request("resolve_unsaved", app=app, discard=discard)
+            if done.get("quit"):
+                quit_.append(app)
+            elif not discard:
+                chose_keep.add(app.lower())
+                kept.append(app + ": kept open with its unsaved changes, as the person chose")
+            else:
+                kept.append(app + ": still open, its save panel is in front")
+        unresolved = [app for app in r.get("still_open", []) if isinstance(app, str)]
+        lines = [f"quit: {', '.join(quit_) or 'none'}"]
+        if kept or chosen:
+            lines.append("still open: " + "; ".join(kept + [c + ": kept open earlier, as the person chose"
+                                                            for c in chosen]))
+        if unresolved:
+            lines.append("still open, review in the app: " + ", ".join(unresolved))
+        if gone:
+            lines.append(f"not running: {', '.join(gone)}")
+        if left:
+            lines.append(f"left open as asked: {', '.join(left)}")
+        quit_all.extend(a for a in quit_ if a not in quit_all)
+        still = [k.split(':')[0] for k in kept] + [c for c in chosen if c not in {k.split(':')[0] for k in kept}]
+        handler.summary = (f"Quit {', '.join(quit_all)}." if quit_all else "Nothing quit.") + "".join(
+            f" {k} stays open with its unsaved changes." for k in still)
+        if unresolved:
+            handler.summary += f" Review {', '.join(unresolved)} in the app."
+        if any("as the person chose" in k for k in kept) or chosen:
+            lines.append("That is the person's answer: don't quit those again; the task is done.")
+        if unresolved or any("save panel is in front" in k for k in kept):
+            return "error: not every app quit.\n" + "\n".join(lines)
+        return "\n".join(lines)
+    handler.summary = ""
+    return Tool("quit_apps", QUIT_HINT, _QUIT_ARGS, handler)
+
+
+def _asked_to_quit(task: str, targets: list[str], known: list[str]) -> bool:
+    """Skip confirmation only for a complete affirmative command listing known apps."""
+    command = re.fullmatch(r"(?:please\s+)?(?:quit|close|exit)\s+(.+?)[.!]?", task.strip(), re.I)
+    if not command:
+        return False
+    names = {part.strip().casefold() for part in re.split(r",\s*(?:and\s+)?|\s+(?:and|&)\s+", command[1], flags=re.I)}
+    return names <= {name.casefold() for name in known} and all(app.casefold() in names for app in targets)
 
 
 class Replan(Exception):
@@ -231,6 +354,7 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
         def __init__(self):
             super().__init__(mac_cmd=True, gui=gui, grabber=_NoGrab(), confirm=self._confirm, wait_scope=wait_scope)
             self.refocus = False                  # the app asks in a panel that never takes the focus
+            self.allowed: set[str] = set()        # kinds of question allowed for this task
             # the wait leaves out what moves on its own (a spinner in another window, a music player's progress bar): with
             # the whole screen exact, those held every action to the 2 s cap (the app's runs on 16-17 Nov)
             self.waiter = Waiter(self._digest, rules=LOCAL_RULES, background=wait_scope == "screen")
@@ -284,10 +408,23 @@ def app_env(link: Link, run: "Run", gui: Any = None, wait_scope: str = "screen")
             return bool(r.get("ok"))
 
         def _confirm(self, question: str) -> bool:
-            r = link.request("confirm", question=question)
+            """A yes from the person. "Allow for this task" counts for the rest of the run for the same kind of
+            question (what comes before ":", e.g. "run this command, which deletes files")."""
+            kind = question.split(":", 1)[0].strip()
+            if '"' in kind:     # typed text before the ":" (LocalEnv._risk): only this exact question
+                kind = question
+            if kind in self.allowed:
+                return True
+            r = self._request("confirm", question=question)
+            if r.get("allow") and r.get("always"):
+                self.allowed.add(kind)
+            return bool(r.get("allow"))
+
+        def _request(self, method: str, **params) -> dict:
+            r = link.request(method, **params)
             if r.get("stop"):
                 raise safety.Stopped(r["stop"])
-            return bool(r.get("allow"))
+            return r
 
         def stop_requested(self) -> str | None:
             if run.stopping:
@@ -494,6 +631,7 @@ class Run:
                        "status": "running", "turns": [],
                        "usage": {"prompt": 0, "completion": 0, "cached": 0, "cost_usd": 0.0}}
         status, message, error = "max_steps", "", None
+        quitter = None
         if routine:
             self.record["routine"] = {"from": routine["id"], "steps": len(routine["steps"])}
         if fu:
@@ -504,8 +642,12 @@ class Run:
         try:
             env = self.env_factory(self)
             activity.enter_context(awake_for_run(env))
-            tools = ([shell_tool(env._confirm, focus=getattr(env, "_focus", None)), self._with_check(applescript_tool(env._confirm))]
-                     if m.get("shell") else [])
+            req = getattr(env, "_request", None)
+            tools = ([shell_tool(env._confirm, focus=getattr(env, "_focus", None)),
+                      self._with_check(applescript_tool(env._confirm, quits=req is not None))] if m.get("shell") else [])
+            if req is not None:
+                quitter = quit_apps_tool(req, env._confirm, task=task)
+                tools.append(quitter)
             use_plans = m.get("plan", True) is not False      # one call carries several steps
             h = self.harness or Harness(model=m["model"], base_url=m["base_url"], api_key=m.get("api_key") or "",
                                         image_max=image_max, tools=tools, plan=use_plans,
@@ -636,7 +778,8 @@ class Run:
                 amends = self._take_amends()
                 if not note and (plan.done or plan.failed) and not amends:
                     # the done step's own words, not the whole reply (which can carry the step's JSON too)
-                    status, message = ("done" if plan.done else "failed"), _answer(plan.rec, plan.actions) or text
+                    status, message = ("done" if plan.done else "failed"), _answer(plan.rec, plan.actions) \
+                        or (getattr(quitter.handler, "summary", "") if quitter and plan.done else "") or text
                     break
                 cap = float(m.get("max_cost_usd") or 0)
                 if cap > 0 and self.record["usage"]["cost_usd"] >= cap:

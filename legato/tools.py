@@ -455,14 +455,19 @@ def _unescape(script: str) -> str:
     return script
 
 
+_SCRIPT_QUIT = re.compile(r"\bquit\b", re.I)
+_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
 def applescript_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, apps: tuple | None = None,
-                     inner: Tool | None = None) -> Tool:
+                     inner: Tool | None = None, quits: bool = False) -> Tool:
     """The checked `applescript` tool (legato.tools.applescript: compiled first, the app's dictionary with any error, a
     read-back, two failures per app then the screen) behind the same guard as the shell: a script that deletes,
     sends, quits an app or presses keys in other apps waits for the person's yes (command_risk reads it as osascript).
     Any scriptable app, unless `apps` names the only ones allowed (SCRIPT_APPS was the old limit); never for reading
     through the person's data. Measured with the old limit: app-data tasks 164 -> 89 s, passes held. `inner` is the
-    tool that runs a script (default: applescript(timeout_s=timeout_s))."""
+    tool that runs a script (default: applescript(timeout_s=timeout_s)). quits: there is a quit_apps tool, so a script
+    that quits is sent there (a quit waits on a save panel until the timeout)."""
     inner = inner or applescript(timeout_s=timeout_s)
     allowed = {a.lower() for a in apps} if apps is not None else None
 
@@ -478,6 +483,9 @@ def applescript_tool(ask: Callable[[str], bool], timeout_s: float = 30.0, apps: 
             if other:
                 return (f"not run: AppleScript here is only for {', '.join(apps or ())}. Do this in {other[0]} on the "
                         "screen, or with the shell (open -a, an app's link).")
+            if quits and _SCRIPT_QUIT.search(_STRING.sub('""', script)):
+                return ("not run: quit apps with the quit_apps tool. It asks the person once and never waits on a "
+                        "save panel.")
             if _TROLL.search(script):
                 return ("not run: this script reads through every item of the person's data. Scripts here only "
                         "create or change an item the task names. To find something, look at the screen.")
