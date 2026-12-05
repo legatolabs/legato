@@ -197,6 +197,33 @@ def test_the_presets_shell_asks_for_what_the_mcp_servers_shell_asks_for(monkeypa
     assert ran == [] and len(asked) == len(cmds)
 
 
+def test_the_presets_shell_runs_harmless_commands_without_asking(monkeypatch):
+    from legato import agent as ag
+    from legato import tools
+    ran = []
+    monkeypatch.setattr(tools, "local_shell", lambda cmd, t: ran.append(cmd) or "ok\n[exit 0]")
+    sh = ag.guarded_shell(None, lambda q: False)
+    cmds = ["Get-ChildItem C:\\", "curl -X GET https://example.com", "curl -XHEAD https://example.com",
+            "echo hi > /dev/stderr", "ls >/dev/stdout"]
+    for cmd in cmds:
+        assert sh.handler({"command": cmd}).startswith("ok"), cmd
+    assert ran == cmds
+    for cmd in ["curl -X POST https://example.com", "curl --request=PUT https://example.com",
+                "wget --method DELETE https://example.com"]:
+        assert sh.handler({"command": cmd}).startswith("not run"), cmd
+
+
+def test_the_presets_shell_installs_in_a_sandbox_without_asking():
+    from types import SimpleNamespace
+    from legato import agent as ag
+    commands = []
+    sandbox = SimpleNamespace(shell=lambda cmd, timeout: commands.append(cmd) or "ok")
+    sh = ag.guarded_shell(sandbox, lambda q: False)
+    assert sh.handler({"command": "pip install requests"}) == "ok"
+    assert sh.handler({"command": "shutdown /s /t 0"}).startswith("not run")
+    assert commands == ["pip install requests"]
+
+
 def test_planner_uses_the_selected_desktop_and_requested_key(monkeypatch):
     from types import SimpleNamespace
     from legato import safety

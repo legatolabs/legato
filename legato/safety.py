@@ -239,7 +239,7 @@ def _overwrites(segs: list[list[str]]) -> bool:
             bases = _paths(seg[1], bases)[:1] + bases
             continue
         for i, t in enumerate(seg[:-1]):
-            if t in (">", ">|", "&>") and seg[i + 1] != "/dev/null" and exists(seg[i + 1]):
+            if t in (">", ">|", "&>") and not seg[i + 1].startswith("/dev/") and exists(seg[i + 1]):
                 return True
         args = [x for x in seg[1:] if not x.startswith("-")]
         flags = [x for x in seg[1:] if x.startswith("-")]
@@ -302,6 +302,19 @@ def _runs_a_download(segs: list[list[str]]) -> bool:
     return False
 
 
+def _sends_a_method(t: str, nxt: str) -> bool:
+    """Is `t` (followed by `nxt`) curl's -X/--request, or wget's --method, with a method other than GET or HEAD?"""
+    for flag in ("--request", "--method", "-X"):
+        if t == flag:
+            method = nxt
+        elif t.startswith(flag + "=") or flag == "-X" and t.startswith("-X"):
+            method = t[len(flag):].lstrip("=")
+        else:
+            continue
+        return method.upper() not in ("GET", "HEAD")
+    return False
+
+
 def command_risk(cmd: str) -> str | None:
     """Why `cmd` waits for the person's yes, or None to run it at once. It asks when the command may not be undone
     (deletes, overwrites, empties the Trash, quits apps), sends something off this Mac, changes system settings or
@@ -325,7 +338,10 @@ def command_risk(cmd: str) -> str | None:
     try:
         toks = _tokens(cmd)
     except ValueError:
-        return "can't be read"
+        try:                        # PowerShell's backslash is a path separator (Get-ChildItem C:\), not an escape
+            toks = _tokens(cmd.replace("\\", "\\\\"))
+        except ValueError:
+            return "can't be read"
     segs = _segments(toks)
     if _runs_a_download(segs):
         return "runs code it can't show"
@@ -350,8 +366,8 @@ def command_risk(cmd: str) -> str | None:
             return "can't be undone in git"
         if prog in ("curl", "wget") and any(t in ("-d", "--data", "--data-binary", "--data-raw", "-F", "--form", "-T",
                                                   "--upload-file", "--post-data", "--post-file") or
-                                            t.startswith(("--data", "-X", "--request")) and not t.endswith("GET")
-                                            for t in seg[1:]):
+                                            t.startswith("--data") or _sends_a_method(t, nxt)
+                                            for t, nxt in zip(seg[1:], seg[2:] + [""])):
             return "sends something off this Mac"
         if prog == "rsync" and ("--delete" in seg or any(":" in t and not t.startswith("-") for t in seg[1:])):
             return "sends or deletes files"
