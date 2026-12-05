@@ -502,7 +502,7 @@ def check_model(model: str, base_url: str, api_key: str = "", timeout_s: float =
     click landed), "coords_default": what Legato uses for this model's name, "click": [x, y] | None, "seconds",
     "reply", "error", "fix": one line, or None}. "sees_images" is "images" under its older name."""
     # here, not at the top: the harness reads the saved model from this module. The one upward import in legato
-    # (tests/test_layers.py), kept so legato.config.check_model stays where callers have it.
+    # (tests/repo/test_layers.py), kept so legato.config.check_model stays where callers have it.
     from legato.harness import Harness, _named_calls
     out: dict = {"ok": False, "model": model, "base_url": base_url, "answers": False, "images": None, "tool_calls": None,
                  "coords": None, "coords_default": None, "click": None, "seconds": None, "reply": "", "error": None,

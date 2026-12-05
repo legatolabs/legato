@@ -146,7 +146,7 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
         setup = dict(plan=True, system=plan.app_plan_system(quit_apps=False), end_fix=True, image_max=4,
                      tools=[tools.shell_tool(ask), tools.applescript_tool(ask)])
     elif kind == "mac-background":
-        # the loop background mode is tested with (tests/test_background_live.py), with the Mac's ending fix and 4
+        # the loop background mode is tested with (tests/desktops/test_background_live.py), with the Mac's ending fix and 4
         # screenshots; plans in the background are unmeasured (two small runs on 24 Nov were inconclusive)
         setup = dict(end_fix=True, image_max=4)
     if model == cfg.model and base_url.rstrip("/") == cfg.base_url.rstrip("/"):

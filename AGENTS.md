@@ -28,14 +28,14 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
   - `plugins/legato/` (the Claude Code plugin, listed by `.claude-plugin/marketplace.json`; its skills and LICENSE
     are copies of the root ones), `.cursor-plugin/`, `plugin.json`, `mcp.json`, `gemini-extension.json`, `mcpb/`,
     `server.json`: how editors and registries install the MCP server. Keep their versions, and the plugin's pinned
-    package, in step with `pyproject.toml` (`tests/test_versions.py`).
+    package, in step with `pyproject.toml` (`tests/repo/test_versions.py`).
   - `docs/`: user docs. `docs/setup.md` is what "Set up Legato for me: https://legato.computer/setup" reads; keep
     its steps runnable by a coding agent.
   - `personas/`: who uses the harness, the MCP and the Mac app, most likely first.
   - `site/`: legato.computer.
 - Rules:
   - Keep public APIs typed.
-  - Modules import in layers, never in a circle (`tests/test_layers.py`): leaves (`actions`, `safety`, `settle`,
+  - Modules import in layers, never in a circle (`tests/repo/test_layers.py`): leaves (`actions`, `safety`, `settle`,
     `config`, `model`), `tools`, desktops (`env`, `local`, `background`), the loop (`plan`, `point`, `harness`),
     `agent` and `app_engine`, then the front ends (`mcp_server`, `setup`, `doctor`, `__main__`, `rl`). To break a
     cycle, move the code down; import inside a function only for an optional or heavy package. Nothing inside

@@ -1,6 +1,16 @@
 """Every test gets its own empty Legato config and no model keys, so the machine's own `legato setup` choice and
-keys never leak in."""
+keys never leak in.
+
+Tests live in one folder per area (tests/README.md) and import each other's fakes by module name (`from test_harness
+import server`), and the hand-run scripts in tests/manual by theirs, so every test folder is on sys.path."""
+from pathlib import Path
+import sys
+
 import pytest
+
+_HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(d) for d in sorted({p.parent for p in _HERE.rglob("*.py")} - {_HERE})
+                if "__pycache__" not in d.parts and str(d) not in sys.path]
 
 
 @pytest.fixture(autouse=True)

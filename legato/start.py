@@ -30,7 +30,7 @@ DESKTOPS = {
     "local": "this whole screen: it moves your real mouse, so leave the computer alone while it runs",
     "docker": "a throwaway Linux desktop in Docker: the safest, it can't touch your files",
 }
-TESTED_APPS = ("Safari", "TextEdit")   # background mode is tested on these (tests/test_background_live.py)
+TESTED_APPS = ("Safari", "TextEdit")   # background mode is tested on these (tests/desktops/test_background_live.py)
 DOCS = "https://legato.computer/docs"
 SETUP_URL = "https://legato.computer/setup"
 AGENT_PROMPT = f"Set up Legato for me: {SETUP_URL}"
