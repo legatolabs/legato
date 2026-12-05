@@ -2,7 +2,7 @@
 
 pyproject.toml is the source. The other files carry copies because each is read on its own: by the MCP Registry,
 Gemini CLI, Cursor, the Claude Code plugin, the Claude Desktop extension and `legato --version`. The script also
-turns the changelog's "## Unreleased" section into the new version's section. tests/test_versions.py fails when
+turns the changelog's "## Unreleased" section into the new version's section. tests/repo/test_versions.py fails when
 any copy differs from pyproject.toml.
 """
 from __future__ import annotations
