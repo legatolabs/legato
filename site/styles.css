@@ -85,6 +85,7 @@ header, main, footer { position: relative; z-index: 1; }
 .start-note { margin: 0; color: var(--fg-2); font-size: 14px; line-height: 1.55; max-width: 460px; }
 .start-note a { color: var(--fg); text-decoration-color: var(--fg-3); }
 .start .cta { margin-top: 10px; }
+.cta-links { display: flex; flex-wrap: wrap; gap: 14px 28px; flex-basis: 100%; }
 .cta .link.dim { color: var(--fg-2); text-decoration-color: var(--line-2); }
 
 /* metrics strip */
