@@ -15,5 +15,5 @@ cat > "$app/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 swiftc -parse-as-library Fixture.swift -o "$app/MacOS/LegatoQuitFixture"
-swiftc -parse-as-library ../../Sources/Legato/AppQuit.swift Runner.swift -o "$tmp/check"
+swiftc -parse-as-library ../../Sources/Legato/System/AppQuit.swift Runner.swift -o "$tmp/check"
 "$tmp/check" "$app/MacOS/LegatoQuitFixture"

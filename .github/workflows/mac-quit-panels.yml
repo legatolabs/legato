@@ -1,7 +1,7 @@
 name: Mac quit panels
 on:
   pull_request:
-    paths: ['app/macos/Sources/Legato/AppQuit.swift', 'app/macos/Tests/QuitPanels/**', '.github/workflows/mac-quit-panels.yml']
+    paths: ['app/macos/Sources/Legato/System/AppQuit.swift', 'app/macos/Tests/QuitPanels/**', '.github/workflows/mac-quit-panels.yml']
 permissions:
   contents: read
 jobs:

@@ -22,6 +22,15 @@ in JSON lines; the protocol is in the module docstring. Before every action the 
 the ghost cursor, checks the control under the target, holds the request while paused, and answers go, deny, stop or
 replan.
 
+`Sources/Legato/`:
+
+- `App/`: start-up (`Main`), `AppController` and its menu bar and windows, settings, permissions and onboarding.
+- `Run/`: a run (`RunSession`), the engine's messages (`EngineProtocol`), the engine process (`Engine`), the HUD's
+  model, captions and history.
+- `UI/`: the command bar, the HUD, the ghost cursor, the theme and panels.
+- `System/`: macOS services: screen capture, input monitoring, voice, Accessibility, bringing apps to the front and
+  quitting them.
+
 - Runs: `~/Library/Application Support/Legato/runs/`
 - Engine log: `~/Library/Logs/Legato/engine.log`
 - `Legato --snapshots DIR` renders the HUD, command bar and setup window to PNGs without showing anything.

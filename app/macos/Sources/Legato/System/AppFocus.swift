@@ -2,9 +2,8 @@ import AppKit
 import ApplicationServices
 
 /// Bringing an app the agent opened to the front. `open -a Messages` from the engine (a process in the background)
-/// launches or reopens the app, but macOS leaves an app that was already running behind the app in front: on 17 Nov
-/// the model then spent a turn clicking Messages in the Dock. Legato has Accessibility access, which may make an app
-/// frontmost.
+/// launches or reopens the app, but macOS leaves an app that was already running behind the app in front, so the
+/// model would spend a turn clicking it in the Dock. Legato has Accessibility access, which may make an app frontmost.
 @MainActor
 enum AppFocus {
     /// The running app by bundle id, by name ("Messages", "Messages.app", "/Applications/Music.app"), or the app that
