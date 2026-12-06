@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import builtins
 import collections
 import datetime
 import glob
@@ -52,6 +51,9 @@ from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import BaseExceptionGroup  # anyio's TaskGroup raises the backport's
 
 from legato import display_helper as dh
 
@@ -83,7 +85,7 @@ def text_of(result) -> str:
 
 def leaves(e: BaseException) -> list[str]:
     """The exceptions inside an ExceptionGroup, each with the line of this script it came from."""
-    if isinstance(e, getattr(builtins, "BaseExceptionGroup", ())):
+    if isinstance(e, BaseExceptionGroup):
         return [x for sub in e.exceptions for x in leaves(sub)]
     here = [f for f in traceback.extract_tb(e.__traceback__) if f.filename.endswith("three_clients.py")]
     where = f" (three_clients.py line {here[-1].lineno}: {here[-1].line})" if here else ""
