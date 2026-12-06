@@ -57,48 +57,10 @@ actor ScreenCapturer {
     }
 
     // ---------------------------------------------------------------- waiting for the screen
-    // Legato's exact wait: the engine waits until consecutive digests of the full frame match. A wait that ignores
-    // caret- or spinner-sized changes was measured and rejected (x0.844 time, -6.8 points on 245 held-out OSWorld
-    // tasks), so the digest stays exact. The tolerance helpers below are only for
-    // `--capture-check`, which measures how often a real desktop changes.
-    static let quietFraction = 0.002
-    static let pixelDelta: Int = 12
-
-    /// `frontPid`: hash only that app's windows (the wait's scope "app"); nil hashes the whole screen.
-    func digest(size: CGSize, frontPid: pid_t? = nil) async throws -> String {
-        Self.md5(try await image(size: size, frontPid: frontPid))
-    }
-
-    /// The display scaled down by ScreenCaptureKit, as one grey byte per pixel.
-    func gray(size: CGSize) async throws -> [UInt8] {
-        let img = try await image(size: size)
-        return Self.grayBytes(img)
-    }
-
-    static func grayBytes(_ img: CGImage) -> [UInt8] {
-        let w = img.width, h = img.height
-        var out = [UInt8](repeating: 0, count: w * h)
-        out.withUnsafeMutableBytes { buf in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
-            else { return }
-            ctx.interpolationQuality = .none
-            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        return out
-    }
-
-    /// The fraction of pixels that differ by more than `pixelDelta`.
-    static func changed(_ a: [UInt8], _ b: [UInt8]) -> Double {
-        guard a.count == b.count, !a.isEmpty else { return 1 }
-        var n = 0
-        a.withUnsafeBufferPointer { pa in
-            b.withUnsafeBufferPointer { pb in
-                for i in 0..<pa.count where abs(Int(pa[i]) - Int(pb[i])) > pixelDelta { n += 1 }
-            }
-        }
-        return Double(n) / Double(a.count)
-    }
+    // The engine waits until the frame's digests stop changing, comparing a grid of exact cell digests: it leaves
+    // out only the cells that were moving on their own before the action (legato/desktops/settle.py). A wait that
+    // tolerates small pixel changes everywhere was measured and rejected (x0.844 time, -6.8 points on 245 held-out
+    // OSWorld tasks), so each cell's digest stays exact.
 
     /// The side of a cell in the grid the wait compares, in points.
     static let cell = 32

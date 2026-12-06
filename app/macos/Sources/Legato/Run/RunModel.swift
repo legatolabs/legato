@@ -128,18 +128,3 @@ final class RunModel: ObservableObject {
         }
     }
 }
-
-/// The result of "Test connection" in Settings.
-final class TestState: ObservableObject {
-    var requestID: String?
-    func reset() {
-        requestID = nil
-        running = false
-        result = nil
-        ok = false
-    }
-
-    @Published var running = false
-    @Published var result: String?
-    @Published var ok = false
-}

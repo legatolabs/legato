@@ -60,8 +60,6 @@ final class HUDController {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    func keepOpen() { hideWork?.cancel() }
-
     private func place(force: Bool = false) {
         guard let vis = MainDisplay.screen?.visibleFrame else { return }
         panel.contentView?.layoutSubtreeIfNeeded()

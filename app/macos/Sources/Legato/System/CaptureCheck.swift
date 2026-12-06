@@ -60,3 +60,41 @@ enum CaptureCheck {
         }
     }
 }
+
+/// The tolerance `--capture-check` measures with: how often a real desktop changes by more than a caret or a
+/// spinner. The engine's wait doesn't use it (see "waiting for the screen" in Capture.swift).
+extension ScreenCapturer {
+    static let quietFraction = 0.002
+    static let pixelDelta: Int = 12
+
+    /// The display scaled down by ScreenCaptureKit, as one grey byte per pixel.
+    func gray(size: CGSize) async throws -> [UInt8] {
+        let img = try await image(size: size)
+        return Self.grayBytes(img)
+    }
+
+    static func grayBytes(_ img: CGImage) -> [UInt8] {
+        let w = img.width, h = img.height
+        var out = [UInt8](repeating: 0, count: w * h)
+        out.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return }
+            ctx.interpolationQuality = .none
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        return out
+    }
+
+    /// The fraction of pixels that differ by more than `pixelDelta`.
+    static func changed(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return 1 }
+        var n = 0
+        a.withUnsafeBufferPointer { pa in
+            b.withUnsafeBufferPointer { pb in
+                for i in 0..<pa.count where abs(Int(pa[i]) - Int(pb[i])) > pixelDelta { n += 1 }
+            }
+        }
+        return Double(n) / Double(a.count)
+    }
+}
