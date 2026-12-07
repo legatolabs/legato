@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.11
+
 - **`test-your-app` skill:** after changing an app, a coding agent opens it with Legato, checks the change the way a
   user would (a short plan of 2 to 5 checks, values read with `desktop_read` and `desktop_verify`), fixes and rechecks,
   and reports each check with what it saw. It ships with the Claude Code plugin and in `skills/`.
