@@ -32,8 +32,9 @@ Code's terminal in System Settings → Privacy & Security, under both Screen Rec
   `desktop_screenshot`, `desktop_read`, `desktop_wait`, `desktop_focus`, `desktop_verify`, `desktop_shell`,
   `desktop_run_task` and `desktop_close`
   ([reference](https://legato.computer/docs/mcp)).
-- **Two skills:** `desktop`, on using the desktop tools well, and `use-legato`, on setting up Legato and running a
-  whole task with a model of your choice.
+- **Three skills:** `desktop`, on using the desktop tools well; `test-your-app`, which has Claude open the app it
+  just changed and check the change the way a user would see it; and `use-legato`, on setting up Legato and running
+  a whole task with a model of your choice.
 
 Ask Claude, “Open my app on port 3000 and click through sign-up to check the confirmation screen.”
 With a configured Legato model, Claude can delegate the whole GUI task. Otherwise Claude opens the desktop

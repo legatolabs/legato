@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`test-your-app` skill:** after changing an app, a coding agent opens it with Legato, checks the change the way a
+  user would (a short plan of 2 to 5 checks, values read with `desktop_read` and `desktop_verify`), fixes and rechecks,
+  and reports each check with what it saw. It ships with the Claude Code plugin and in `skills/`.
+- **`desktop_open(url=...)` no longer returns before the browser draws on a Linux screen.** Minimising the terminal
+  that runs Legato changed the screen just as the launch wait started, and the wait took that for the app appearing.
+  Legato now waits until the window manager has minimised the terminal before it starts watching for the app.
 - **MCP `desktop_focus` and `desktop_verify`.** `desktop_focus(desktop_id, window)` brings a window to the front by
   its title or app name, so a coding agent stops clicking through the taskbar. `desktop_verify(desktop_id, expect,
   file=None)` is read-only: it says which exact strings are in the window's text or a saved file, with close misses

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from typing import Any, Callable
 
 from legato.desktops import focus as focus_module
@@ -131,6 +132,16 @@ def hide_x11_terminal() -> Callable[[], None]:
         root.send_event(protocol.event.ClientMessage(window=win, client_type=atom("WM_CHANGE_STATE"),
                                                      data=(32, [3, 0, 0, 0, 0])), event_mask=mask)   # IconicState
         d.sync()
+        # Wait until the window manager has minimised it and the screen has redrawn: the next screenshot is the
+        # "before" a launch is compared with, and a terminal still fading out looked like the app appearing
+        # (desktop_open returned an empty screen before the browser drew)
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            state = prop(win, "WM_STATE")
+            if len(state) and int(state[0]) == 3:
+                break
+            time.sleep(0.05)
+        time.sleep(0.25)
         released = False
 
         def restore() -> None:
