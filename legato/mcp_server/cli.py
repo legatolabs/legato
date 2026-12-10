@@ -77,6 +77,10 @@ def main(argv=None) -> int:
     where.add_argument("--background", action="store_true",
                     help="macOS: work in one app's window (desktop_open's app) without moving your mouse or taking "
                          "the screen, so you can keep using the Mac (docs/sandboxes.md)")
+    ap.add_argument("--cloud", metavar="SPEC", default="e2b",
+                    help="the sandbox desktop_run_task(cloud=True) starts for each task: e2b (default), docker, "
+                         "docker:IMAGE, or your own (Daytona, Modal, a VM) as path/to/file.py:function or "
+                         "module:function (docs/sandboxes.md)")
     ap.add_argument("--allow-app", metavar="APP", action="append",
                     help="macOS background mode: allow an installed app by name or bundle identifier and disable "
                          "desktop_shell. Repeat for more apps; the first is the default for new desktops.")
@@ -106,6 +110,18 @@ def main(argv=None) -> int:
         make = providers.load(spec)
     except (ImportError, AttributeError, OSError, SyntaxError, ValueError) as e:
         ap.error(f"cannot load desktop {selected!r}: {e}")
+    try:
+        cloud_spec = config.desktop_spec(a.cloud)
+    except ValueError as e:
+        ap.error(f"--cloud {e}")
+    if cloud_spec in ("local", "background", "screen"):
+        ap.error("--cloud takes a sandbox each task can have to itself: e2b, docker, docker:IMAGE, or your own")
+    make_cloud = None
+    if cloud_spec not in (spec, "e2b"):
+        try:
+            make_cloud = providers.load(cloud_spec)
+        except (ImportError, AttributeError, OSError, SyntaxError, ValueError) as e:
+            ap.error(f"cannot load --cloud {cloud_spec!r}: {e}")
     if spec == "local" and a.wait_scope != "screen":
         def make(w, h):  # noqa: F811 - the same desktop, with the wait on the front app's windows
             return providers.local(w, h, wait_scope=a.wait_scope)
@@ -122,8 +138,11 @@ def main(argv=None) -> int:
             env.confirm = confirm
         return sb, env
 
-    def cloud(res):                            # desktop_run_task(cloud=True): E2B, with the same wait
-        sb, env = factory(res) if spec == "e2b" else providers.e2b(*res)
+    def cloud(res):                            # desktop_run_task(cloud=True): --cloud's sandbox, with the same wait
+        if cloud_spec == spec:
+            sb, env = factory(res)
+        else:
+            sb, env = providers.e2b(*res) if make_cloud is None else make_cloud(*res)
         if a.fixed_wait is not None:
             env.fixed_wait_s = a.fixed_wait
         return sb, env

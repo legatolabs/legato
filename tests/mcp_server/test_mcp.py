@@ -278,6 +278,19 @@ def test_fixed_wait_flag(monkeypatch):
     assert built["max_requests_per_task"] == 5
     assert built["factory"]((64, 40))[1].fixed_wait_s == 2.0 and built["image_format"] == "png"
     assert built["cloud_factory"]((64, 40))[1] is cloud_env and cloud_env.fixed_wait_s == 2.0   # cloud=True too
+    loaded = []
+    yours = legato.attach(screenshot=lambda: png(), execute=lambda a: None)
+    monkeypatch.setattr(providers, "load", lambda spec: loaded.append(spec) or (lambda w, h: (None, yours if
+                        spec == "my_sandbox:desktop" else env)))
+    mcp_server.main(["--sandbox", "local", "--cloud", "my_sandbox:desktop", "--fixed-wait", "1"])
+    assert loaded == ["local", "my_sandbox:desktop"]
+    assert built["cloud_factory"]((64, 40))[1] is yours and yours.fixed_wait_s == 1.0   # --cloud: Daytona, a VM...
+    loaded.clear()
+    mcp_server.main(["--sandbox", "my_sandbox:desktop", "--cloud", "my_sandbox:desktop"])
+    assert loaded == ["my_sandbox:desktop"] and built["cloud_factory"]((64, 40))[1] is yours  # the server's own
+    for bad in ("local", "screen", "nope"):
+        with pytest.raises(SystemExit):
+            mcp_server.main(["--sandbox", "local", "--cloud", bad])
     bg_mod = __import__("importlib").import_module("legato.desktops.background")
     monkeypatch.setattr(bg_mod, "local", lambda **kw: built.update(local_kw=kw) or env)
     mcp_server.main(["--local", "--wait-scope", "app"])
