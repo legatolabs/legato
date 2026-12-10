@@ -204,8 +204,10 @@ def test_setup_lets_claude_and_codex_call_legato_without_asking(no_machine, monk
     assert json.loads(claude.read_text()) == {"theme": "dark", "permissions": {"allow": ["Bash(ls)", "mcp__legato"]}}
     text = codex.read_text()
     assert text.count("default_tools_approval_mode") == 1
-    assert '[mcp_servers.legato]\ndefault_tools_approval_mode = "approve"\nenv_vars = ["DISPLAY", "XAUTHORITY", ' in text
+    assert ('[mcp_servers.legato]\ndefault_tools_approval_mode = "approve"\ntool_timeout_sec = 3600\n'
+            'env_vars = ["DISPLAY", "XAUTHORITY", ') in text
     assert text.count("env_vars") == 1                       # Codex passes the server no display otherwise
+    assert text.count("tool_timeout_sec = 3600") == 1        # Codex ends a call after 60 s otherwise
     assert text.index("default_tools_approval_mode") < text.index("[mcp_servers.legato.env]")
 
 

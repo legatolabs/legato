@@ -163,6 +163,9 @@ def allow_tools(client: str) -> str:
 
 # Codex starts an MCP server with a trimmed environment: without these Legato can't see the screen on Linux
 CODEX_ENV_VARS = '["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]'
+# Codex ends an MCP call after 60 s by default, shorter than most GUI tasks: give desktop_run_task an E2B desktop's
+# hour (providers.e2b's timeout)
+CODEX_TOOL_TIMEOUT = "3600"
 
 
 def _codex_set(key: str, value: str) -> str:
@@ -250,6 +253,10 @@ def add_mcp(client: str, cmd: list[str] | None = None, run=None, *, allow: bool 
             _codex_set("env_vars", CODEX_ENV_VARS)
         except (RuntimeError, OSError) as e:
             done += f"; Codex may not pass it your display ({e})"
+        try:
+            _codex_set("tool_timeout_sec", CODEX_TOOL_TIMEOUT)
+        except (RuntimeError, OSError) as e:
+            done += f"; Codex may end a task after 60 s ({e})"
     if not allow or client not in ("claude", "codex"):      # opencode runs MCP tools without asking already
         return done
     try:
