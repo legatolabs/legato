@@ -76,11 +76,12 @@ def test_tasks_run_while_the_client_works_and_report_when_they_end(monkeypatch):
         go.set()
         done = out(await ended(srv, a["task_id"]))
         assert done["status"] == "done" and done["answer"].startswith("a on cloud-") and done["steps"] == 2
+        assert "desktop_id" not in done
         await ended(srv, b["task_id"])
+        assert cloud.running == []                 # each desktop closed when its task ended
         return [t["status"] for t in out(await srv.call_tool("desktop_tasks", {}))["tasks"]]
     assert asyncio.run(run()) == ["done", "done"]
     srv.close_left()
-    assert cloud.running == []
 
 
 def test_stop_ends_a_task_and_closes_the_desktop_it_opened(monkeypatch):
@@ -195,3 +196,19 @@ def test_max_tasks_flag(monkeypatch):
     assert built["max_tasks"] == 8
     with pytest.raises(SystemExit):
         mcp_server.main(["--sandbox", "local", "--max-tasks", "0"])
+
+
+def test_keep_leaves_a_done_tasks_desktop_open_for_follow_up(monkeypatch):
+    a_model(monkeypatch)
+    go, _ = gated(monkeypatch)
+    go.set()
+    cloud = Cloud()
+    srv = build_server(own_desktop, cloud_factory=cloud)
+
+    async def run():
+        t = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False, "keep": True}))
+        r = out(await ended(srv, t["task_id"]))
+        assert r["desktop_id"] and cloud.running == ["cloud-1"]
+        await srv.call_tool("desktop_close", {"desktop_id": r["desktop_id"]})
+    asyncio.run(run())
+    assert cloud.running == []
