@@ -42,7 +42,9 @@ desktop_task_stop(task_id)                            -> ends the task and close
 ### A cloud desktop per task
 
 - `desktop_run_task(cloud=True)` opens a fresh desktop from the server's cloud factory (E2B by default) whatever
-  desktop the server was started with. `build_server(cloud_factory=...)` sets it, which is how tests use a fake one.
+  desktop the server was started with. `legato mcp --cloud SPEC` picks another sandbox (`docker`, or your own such
+  as Daytona as `path/to/file.py:function`), and `build_server(cloud_factory=...)` sets it, which is how tests use a
+  fake one.
 - `cloud=True` can't be combined with a `desktop_id`: a task continues on the desktop it is given.
 
 ### Tasks that don't wait
