@@ -29,6 +29,15 @@ def test_save_and_load_keep_the_choice_private(own_config):
     assert (cfg.model, cfg.key, cfg.desktop, cfg.app, cfg.ready) == ("qwen/qwen3.8-27b", "sk-1", "background", "Notes", True)
 
 
+def test_the_saved_e2b_key_is_private_and_e2b_api_key_wins(own_config, monkeypatch):
+    p = saved(e2b_api_key="e2b-saved")
+    assert stat.S_IMODE(os.stat(p).st_mode) == 0o600
+    assert config.load().e2b_key == "e2b-saved"
+    monkeypatch.setenv("E2B_API_KEY", "e2b-env")
+    assert config.load().e2b_key == "e2b-env"
+    assert config.Config().e2b_key == "e2b-env"
+
+
 def test_environment_wins_and_unknown_keys_survive(own_config, monkeypatch):
     own_config.write_text(json.dumps({"model": "a", "base_url": "http://localhost:8000/v1", "later": 1}))
     monkeypatch.setenv("LEGATO_MODEL", "b")

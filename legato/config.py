@@ -19,7 +19,7 @@ Desktops:
                  The app is named in the task ("... in Notes") or with `app`; otherwise Safari.
     screen       this computer's whole screen (macOS, Windows, Linux): it moves your real mouse.
     docker       a fresh Linux desktop container on this machine: it can't touch your screen or files.
-    e2b          a fresh cloud desktop on E2B (E2B_API_KEY).
+    e2b          a fresh cloud desktop on E2B (E2B_API_KEY, or the key `legato setup --cloud` saved).
     your own     path/to/file.py:function or module:function: a function (width, height) that starts your sandbox and
                  returns legato.attach(...), or (handle, env). Each task gets a fresh one (docs/sandboxes.md).
 """
@@ -138,6 +138,7 @@ class Config:
     # keys saved for other providers (`legato setup --add-key anthropic`), by provider: for a run that names one of
     # their models ({"anthropic": "sk-ant-..."}). Each goes only to its own provider's server.
     keys: dict = field(default_factory=dict)
+    e2b_api_key: str = ""       # the E2B key `legato setup --cloud` saved, for cloud desktops
     default_from: str = ""      # not saved: the environment variable whose key picked the default model (no setup yet)
     extra: dict = field(default_factory=dict)       # keys this version does not know, kept as they were
 
@@ -158,6 +159,11 @@ class Config:
         if self.api_key_env and _env(self.api_key_env):
             return f"the key in {env_name(self.api_key_env)}"
         return ""
+
+    @property
+    def e2b_key(self) -> str:
+        """The E2B key for cloud desktops: E2B_API_KEY, else the one `legato setup --cloud` saved."""
+        return _env("E2B_API_KEY") or self.e2b_api_key
 
     def key_for(self, provider: str) -> tuple[str, str]:
         """(key, where it comes from, by name) for a provider's own server: the key setup saved for it, else its
