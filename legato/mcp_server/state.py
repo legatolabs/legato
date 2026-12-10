@@ -17,6 +17,7 @@ from legato.desktops.background import BackgroundEnv
 from legato.desktops.env import Env, Obs, PowerShellEnv
 from legato.desktops.local import LocalEnv
 from legato.mcp_server.base import Image, ToolError, to_image
+from legato.mcp_server.tasks import Tasks
 from legato.safety import shell_risk
 from legato.tools import local_shell
 
@@ -70,6 +71,7 @@ class Desktops:
         self.factory, self.record, self.image_format = factory, record, image_format
         self.cloud = cloud or factory               # where desktop_run_task(cloud=True) gets a fresh desktop
         self.background, self.allowed_apps = background, allowed_apps
+        self.tasks = Tasks()                    # desktop_run_task(wait=False)'s, which close_left stops
         self.configured: dict[str, str] = {}        # with allowed_apps: each name given -> its bundle id
         self.allowed: dict[str, str] = {}           # the allowed bundle ids, casefolded -> as given
         self.default_app: str | None = None
@@ -163,6 +165,8 @@ class Desktops:
         return None
 
     def close_left(self) -> None:
+        for t in self.tasks.running():
+            t.cancel.set()
         with self.releasing:                     # a second caller (atexit after a signal) waits for the first to finish
             left = [(did, d["sb"]) for did in list(self.desks) if (d := self.take(did)) is not None]
             left += [("(opening)", sb) for key in list(self.starting) if (sb := self.starting.pop(key, None)) is not None]

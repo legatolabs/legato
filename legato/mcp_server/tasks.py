@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from legato.mcp_server.base import NEW_MCP, ToolError
+from legato.mcp_server.base import NEW_MCP, TaskSummary, ToolError
 
 RUNNING = "running"
 
@@ -42,7 +42,7 @@ class Task:
     def seconds(self) -> float:
         return round((self.ended or time.monotonic()) - self.started, 2)
 
-    def summary(self) -> dict:
+    def summary(self) -> TaskSummary:
         return {"task_id": self.id, "task": self.task if len(self.task) <= 200 else self.task[:197] + "...",
                 "status": self.status, "seconds": self.seconds, "desktop_id": self.desktop_id, "error": self.error}
 
@@ -54,10 +54,11 @@ class Tasks:
         self.items: dict[str, Task] = {}
         self.lock = threading.Lock()
 
-    def start(self, task: str, run: Callable[[Task], Any], on_error: Callable[[Task, BaseException], Any]) -> Task:
+    def start(self, task: str, run: Callable[[Task], Any], on_error: Callable[[Task, BaseException], Any],
+              cancel: threading.Event | None = None) -> Task:
         """Start `run(t)` on a thread and return its Task at once. What `run` returns is the task's reply; if it
-        raises, `on_error(t, e)`'s return is."""
-        t = Task(uuid.uuid4().hex[:12], task)
+        raises, `on_error(t, e)`'s return is. cancel: the event the run watches, which stop() sets."""
+        t = Task(uuid.uuid4().hex[:12], task, cancel=cancel or threading.Event())
 
         def go() -> None:
             try:

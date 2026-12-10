@@ -1,0 +1,157 @@
+"""desktop_run_task(wait=False) with desktop_task, desktop_tasks and desktop_task_stop, on fake cloud desktops: tasks
+that run while the client keeps working, and the desktops they leave behind."""
+from __future__ import annotations
+
+import asyncio
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+pytest.importorskip("mcp")
+import legato  # noqa: E402
+from legato.loop.harness import RunResult  # noqa: E402
+from legato.mcp_server import build_server  # noqa: E402
+from test_mcp import a_model, png  # noqa: E402
+from test_mcp_cloud import Cloud, own_desktop  # noqa: E402
+
+
+def out(r) -> dict:
+    return r.structured_content
+
+
+def gated(monkeypatch):
+    """An agent whose runs wait for `go` (then end done) or for their cancel event (then end cancelled)."""
+    import legato.agent
+    go, started = threading.Event(), []
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, cancel=None, **kw):
+            started.append(env.name)
+            while not go.is_set():
+                if cancel is not None and cancel.wait(0.01):
+                    return RunResult(task, status="cancelled", error="cancelled", steps=1)
+            return RunResult(task, done=True, status="done", answer=f"{task.splitlines()[0]} on {env.name}", steps=2)
+    monkeypatch.setattr(legato.agent, "agent_for", lambda env, **kw: Agent())
+    return go, started
+
+
+async def ended(srv, task_id, timeout=5.0):
+    for _ in range(int(timeout / 0.02)):
+        r = await srv.call_tool("desktop_task", {"task_id": task_id})
+        if out(r)["status"] != "running":
+            return r
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"task {task_id} still running")
+
+
+def test_tasks_run_while_the_client_works_and_report_when_they_end(monkeypatch):
+    a_model(monkeypatch)
+    go, started = gated(monkeypatch)
+    cloud = Cloud()
+    srv = build_server(own_desktop, cloud_factory=cloud)
+
+    async def run():
+        a = out(await srv.call_tool("desktop_run_task", {"task": "a", "cloud": True, "wait": False}))
+        b = out(await srv.call_tool("desktop_run_task", {"task": "b", "cloud": True, "wait": False}))
+        assert a["status"] == b["status"] == "running" and a["task_id"] != b["task_id"]
+        for _ in range(250):                       # both run at once, each on a desktop of its own
+            if len(started) == 2:
+                break
+            await asyncio.sleep(0.02)
+        assert sorted(started) == ["cloud-1", "cloud-2"]
+        listed = out(await srv.call_tool("desktop_tasks", {}))["tasks"]
+        assert [(t["task_id"], t["status"]) for t in listed] == [(a["task_id"], "running"), (b["task_id"], "running")]
+        assert all(t["desktop_id"] for t in listed)
+        now = out(await srv.call_tool("desktop_task", {"task_id": a["task_id"]}))
+        assert now["status"] == "running" and now["desktop_id"] == listed[0]["desktop_id"]
+        shot = await srv.call_tool("desktop_screenshot", {"desktop_id": now["desktop_id"]})
+        assert not shot.is_error                   # the client can look at a running task's desktop
+        go.set()
+        done = out(await ended(srv, a["task_id"]))
+        assert done["status"] == "done" and done["answer"].startswith("a on cloud-") and done["steps"] == 2
+        await ended(srv, b["task_id"])
+        return [t["status"] for t in out(await srv.call_tool("desktop_tasks", {}))["tasks"]]
+    assert asyncio.run(run()) == ["done", "done"]
+    srv.close_left()
+    assert cloud.running == []
+
+
+def test_stop_ends_a_task_and_closes_the_desktop_it_opened(monkeypatch):
+    a_model(monkeypatch)
+    gated(monkeypatch)
+    cloud = Cloud()
+    srv = build_server(own_desktop, cloud_factory=cloud)
+
+    async def run():
+        t = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"]
+        said = (await srv.call_tool("desktop_task_stop", {"task_id": t})).content[0].text
+        assert "stopping" in said or "cancelled" in said
+        r = out(await ended(srv, t))
+        again = (await srv.call_tool("desktop_task_stop", {"task_id": t})).content[0].text
+        return r, again
+    r, again = asyncio.run(run())
+    assert r["status"] == "cancelled" and "desktop_id" not in r
+    assert "already ended: cancelled" in again
+    assert cloud.running == []
+
+
+def test_a_task_whose_desktop_cannot_start_ends_with_the_error(monkeypatch):
+    a_model(monkeypatch)
+    gated(monkeypatch)
+
+    def no_cloud(res):
+        raise RuntimeError("no E2B key: run `legato setup --cloud` in a terminal")
+    srv = build_server(own_desktop, cloud_factory=no_cloud)
+
+    async def run():
+        t = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"]
+        r = await ended(srv, t)
+        return r, out(await srv.call_tool("desktop_tasks", {}))["tasks"][0]
+    r, listed = asyncio.run(run())
+    assert r.is_error and out(r)["status"] == "error" and "legato setup --cloud" in out(r)["error"]
+    assert listed["status"] == "error" and "legato setup --cloud" in listed["error"]
+
+
+def test_server_exit_stops_running_tasks_and_closes_their_desktops(monkeypatch):
+    a_model(monkeypatch)
+    _, started = gated(monkeypatch)
+    cloud = Cloud()
+    srv = build_server(own_desktop, cloud_factory=cloud)
+
+    async def run():
+        t = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"]
+        while not started:
+            await asyncio.sleep(0.01)
+        srv.close_left()
+        return out(await ended(srv, t))
+    assert asyncio.run(run())["status"] == "cancelled"
+    assert cloud.opened == ["cloud-1"] and cloud.running == []
+
+
+def test_one_running_task_per_desktop_and_unknown_tasks(monkeypatch):
+    a_model(monkeypatch)
+    go, _ = gated(monkeypatch)
+    env = legato.attach(screenshot=png, execute=lambda a: None, fixed_wait_s=0.0)
+    env.name = "mine"
+    srv = build_server(lambda res: (None, env))
+
+    async def run():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        t = out(await srv.call_tool("desktop_run_task", {"task": "t", "desktop_id": did, "wait": False}))
+        assert t["desktop_id"] == did
+        with pytest.raises(Exception, match="is running on desktop"):
+            await srv.call_tool("desktop_run_task", {"task": "u", "desktop_id": did, "wait": False})
+        with pytest.raises(Exception, match="desktop_tasks"):
+            await srv.call_tool("desktop_task", {"task_id": "nope"})
+        go.set()
+        r = out(await ended(srv, t["task_id"]))
+        return r
+    r = asyncio.run(run())
+    assert r["status"] == "done" and "desktop_id" not in r     # the client's own desktop stays the client's
+    srv.close_left()
