@@ -83,7 +83,7 @@ class RunTaskOutput(TypedDict):
     stats: dict               # switch_only_s, shell_timeouts, per_app_s, undo_bursts (RunResult.stats)
     desktop_id: NotRequired[str]  # a new sandbox to collect results from and close (while running: its desktop)
     task_id: NotRequired[str]     # wait=False: the task, for desktop_task and desktop_task_stop
-    live_url: NotRequired[str]    # wait=False, cloud=True, while it runs: a view-only link to watch its desktop
+    live_url: NotRequired[str]    # wait=False, cloud=True, while it runs: a link to watch its desktop (it holds the desktop's password)
     requirements: NotRequired[list[RequirementOutput]]   # with requirements: each one at the end
     refused_done: NotRequired[int]          # done calls refused while a requirement was not verified
     unverified: NotRequired[list[str]]      # ids of the requirements neither verified nor cancelled
@@ -97,7 +97,7 @@ class TaskSummary(TypedDict):
     seconds: float            # so far, or in all
     desktop_id: str | None    # the desktop it runs on, once that is open
     error: str | None         # why it could not run
-    live_url: str | None      # a cloud task's view-only link to watch its desktop
+    live_url: str | None      # a cloud task's link to watch its desktop (it holds the desktop's password)
 
 
 class TasksOutput(TypedDict):

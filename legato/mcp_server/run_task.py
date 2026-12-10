@@ -247,7 +247,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
             desk = f"desktop_id: {t.desktop_id} (desktop_screenshot shows it as the task runs)\n"
         if t.live_url:
             out["live_url"] = t.live_url
-            desk += f"live_url: {t.live_url} (a person can watch the desktop there, view only)\n"
+            desk += f"live_url: {t.live_url} (a person can watch the desktop there; it opens view only, but whoever has the link can also control the desktop, so share it like a password)\n"
         return run_result(f"status: {RUNNING}\ntask_id: {t.id}\n{desk}It runs while you work: desktop_task gives its "
                           "status, and its result when it ends; desktop_task_stop stops it.", None, out)
 
