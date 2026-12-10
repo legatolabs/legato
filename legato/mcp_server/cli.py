@@ -84,7 +84,11 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-app", metavar="APP", action="append",
                     help="macOS background mode: allow an installed app by name or bundle identifier and disable "
                          "desktop_shell. Repeat for more apps; the first is the default for new desktops.")
+    ap.add_argument("--max-tasks", type=int, metavar="N", default=5,
+                    help="run at most N desktop_run_task(wait=False) tasks at once (default 5)")
     a = ap.parse_args(argv)
+    if a.max_tasks < 1:
+        ap.error("--max-tasks must be a positive integer")
     if a.max_requests_per_task is not None and a.max_requests_per_task < 0:
         ap.error("--max-requests-per-task must be a nonnegative integer")
     if a.mac_vm is not None:
@@ -156,7 +160,7 @@ def main(argv=None) -> int:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None,
-                              cloud_factory=cloud)
+                              cloud_factory=cloud, max_tasks=a.max_tasks)
     except ValueError as e:
         ap.error(str(e))
     _exit_on_hangup(getattr(server, "close_left", lambda: None))

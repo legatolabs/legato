@@ -157,3 +157,41 @@ def test_one_running_task_per_desktop_and_unknown_tasks(monkeypatch):
     r = asyncio.run(run())
     assert r["status"] == "done" and "desktop_id" not in r     # the client's own desktop stays the client's
     srv.close_left()
+
+
+def test_at_most_max_tasks_run_at_once(monkeypatch):
+    a_model(monkeypatch)
+    go, _ = gated(monkeypatch)
+    cloud = Cloud()
+    srv = build_server(own_desktop, cloud_factory=cloud, max_tasks=2)
+    start = {"task": "t", "cloud": True, "wait": False}
+
+    async def run():
+        a = out(await srv.call_tool("desktop_run_task", start))["task_id"]
+        b = out(await srv.call_tool("desktop_run_task", start))["task_id"]
+        with pytest.raises(Exception, match=rf"2 tasks are running \({a}, {b}\).*--max-tasks"):
+            await srv.call_tool("desktop_run_task", start)
+        await srv.call_tool("desktop_task_stop", {"task_id": a})
+        await ended(srv, a)
+        c = out(await srv.call_tool("desktop_run_task", start))["task_id"]   # one ended: room for another
+        go.set()
+        for t in (b, c):
+            await ended(srv, t)
+        return len(out(await srv.call_tool("desktop_tasks", {}))["tasks"])
+    assert asyncio.run(run()) == 3
+    srv.close_left()
+    with pytest.raises(ValueError, match="max_tasks"):
+        build_server(own_desktop, max_tasks=0)
+
+
+def test_max_tasks_flag(monkeypatch):
+    from legato import mcp_server, providers
+    built = {}
+    monkeypatch.setattr(providers, "load", lambda spec: lambda w, h: (None, None))
+    monkeypatch.setattr(providers, "warm", lambda spec: None)
+    monkeypatch.setattr(mcp_server.cli, "build_server", lambda factory, **kw: built.update(kw) or
+                        type("S", (), {"run": lambda self: None})())
+    mcp_server.main(["--sandbox", "local", "--max-tasks", "8"])
+    assert built["max_tasks"] == 8
+    with pytest.raises(SystemExit):
+        mcp_server.main(["--sandbox", "local", "--max-tasks", "0"])

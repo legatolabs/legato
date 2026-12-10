@@ -17,7 +17,7 @@ from legato.desktops.background import BackgroundEnv
 from legato.desktops.env import Env, Obs, PowerShellEnv
 from legato.desktops.local import LocalEnv
 from legato.mcp_server.base import Image, ToolError, to_image
-from legato.mcp_server.tasks import Tasks
+from legato.mcp_server.tasks import MAX_RUNNING, Tasks
 from legato.safety import shell_risk
 from legato.tools import local_shell
 
@@ -67,11 +67,12 @@ class Desktops:
 
     def __init__(self, factory: Callable[[tuple[int, int]], tuple[Any, Env]], record: str | None, image_format: str,
                  background: Callable[[str], Env] | None, allowed_apps: tuple[str, ...] | None,
-                 cloud: Callable[[tuple[int, int]], tuple[Any, Env]] | None = None):
+                 cloud: Callable[[tuple[int, int]], tuple[Any, Env]] | None = None,
+                 max_tasks: int | None = MAX_RUNNING):
         self.factory, self.record, self.image_format = factory, record, image_format
         self.cloud = cloud or factory               # where desktop_run_task(cloud=True) gets a fresh desktop
         self.background, self.allowed_apps = background, allowed_apps
-        self.tasks = Tasks()                    # desktop_run_task(wait=False)'s, which close_left stops
+        self.tasks = Tasks(max_tasks)           # desktop_run_task(wait=False)'s, which close_left stops
         self.configured: dict[str, str] = {}        # with allowed_apps: each name given -> its bundle id
         self.allowed: dict[str, str] = {}           # the allowed bundle ids, casefolded -> as given
         self.default_app: str | None = None
