@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from legato import agent as agentmod
-from legato import config, providers
+from legato import config
 from legato.agent import ANSWER_NOTE
 from legato.desktops.local import LocalEnv
 from legato.loop.harness import RunResult, _Limits
@@ -225,12 +225,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         """desktop_run_task(wait=False): the task on a thread, and its task_id at once."""
 
         def run(t: Task) -> Any:
-            def opened(did: str) -> None:
-                t.desktop_id = did
-                if cloud:                       # a person can watch it while the coding agent works
-                    t.live_url = providers.live_url(get(did)["sb"])
             return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial,
-                           on_open=opened, keep_desktop=keep_desktop)
+                           on_open=lambda did: setattr(t, "desktop_id", did), keep_desktop=keep_desktop)
 
         def failed(t: Task, e: BaseException) -> Any:
             res = RunResult(task, status="error", error=t.error, wall_s=time.monotonic() - start)
@@ -245,23 +241,19 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         if t.desktop_id:
             out["desktop_id"] = t.desktop_id
             desk = f"desktop_id: {t.desktop_id} (desktop_screenshot shows it as the task runs)\n"
-        if t.live_url:
-            out["live_url"] = t.live_url
-            desk += f"live_url: {t.live_url} (a person can watch the desktop there, view only)\n"
         return run_result(f"status: {RUNNING}\ntask_id: {t.id}\n{desk}It runs while you work: desktop_task gives its "
                           "status, and its result when it ends; desktop_task_stop stops it.", None, out)
 
     def desktop_task(task_id: str) -> Any:
         """A task desktop_run_task(wait=False) started. While it runs: status running, its seconds so far and, once
-        its desktop is open, the desktop_id (desktop_screenshot shows it) and for a cloud task live_url, a link a
-        person can watch it at. When it has ended: the reply
+        its desktop is open, the desktop_id (desktop_screenshot shows it). When it has ended: the reply
         desktop_run_task gives."""
         t = tasks.get(task_id)
         return running(t) if t.status == RUNNING else t.reply
 
     def desktop_tasks() -> TasksOutput:
         """Every task desktop_run_task(wait=False) started on this server, oldest first: task_id, task, status,
-        seconds, desktop_id, live_url and, for a task that could not run, its error."""
+        seconds, desktop_id and, for a task that could not run, its error."""
         return {"tasks": [t.summary() for t in tasks.all()]}
 
     def desktop_task_stop(task_id: str) -> str:
