@@ -107,8 +107,7 @@ desktop_task_stop(task_id)                             -> stops it
 ```
 
 `desktop_screenshot` on a running task's `desktop_id` shows how it is going, and a cloud task's `live_url` is a
-link a person can watch it at. It opens view only, but it holds the stream's password and whoever has it can also
-control the desktop, so share it like a password. A cloud task's desktop closes when
+view-only link a person can watch it at (the link holds the stream's password). A cloud task's desktop closes when
 the task ends; `keep=True` keeps it after a successful run. At most 5 tasks run at once (`legato mcp --max-tasks N`).
 The tasks live as long as the server: when it exits, they stop and their desktops close.
 

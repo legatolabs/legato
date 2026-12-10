@@ -71,9 +71,8 @@ def e2b(width: int, height: int, *, timeout_s: float | None = None) -> tuple[Any
 
 
 def live_url(sb: Any) -> str | None:
-    """A link to watch an E2B desktop, with the stream's password in it; None for a desktop without a stream, or one
-    whose stream did not start. The link opens view only, but that is the viewer's setting: whoever has the link can
-    also control the desktop, so treat it like a password."""
+    """A link to watch an E2B desktop, view only, with the stream's password in it; None for a desktop without a
+    stream, or one whose stream did not start."""
     stream = getattr(sb, "stream", None)
     if not callable(getattr(stream, "start", None)):
         return None
