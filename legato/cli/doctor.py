@@ -152,6 +152,7 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
     """What is installed and set up. capture=True also takes one real window capture on a Mac (a few seconds at
     most); a model server on this machine is always asked whether it answers (1.5 s at most). model: also try that
     model ("" for the saved one) with legato.config.check_model, at base_url or the saved server ("model_check")."""
+    e2b_key = config.load().e2b_key
     local_ok = _has("mss") and _has("Xlib" if sys.platform.startswith("linux") else "pyautogui")
     display = sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY"))
     perms = safety.permissions()                 # macOS: Accessibility and Screen Recording (read-only checks)
@@ -167,9 +168,10 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
                               "no display: run inside a desktop session" if not display else
                               "macOS permissions are off (below)" if denied else None),
                       "permissions": perms},
-            "e2b": {"ok": _has("e2b_desktop") and bool(os.environ.get("E2B_API_KEY")),
-                    "fix": None if _has("e2b_desktop") and os.environ.get("E2B_API_KEY") else
-                    ('pip install "legatolabs[e2b]"' if not _has("e2b_desktop") else "export E2B_API_KEY (e2b.dev)")},
+            "e2b": {"ok": _has("e2b_desktop") and bool(e2b_key),
+                    "fix": None if _has("e2b_desktop") and e2b_key else
+                    ('pip install "legatolabs[e2b]"' if not _has("e2b_desktop") else
+                     "legato setup --cloud (a key from e2b.dev)")},
         },
         "mcp": {"ok": _has("mcp"), "fix": None if _has("mcp") else 'pip install "legatolabs[mcp]"'},
         # E2B and shell sandboxes act through an in-sandbox helper; a git checkout has no native one (release wheels

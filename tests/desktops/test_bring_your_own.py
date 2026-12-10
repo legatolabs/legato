@@ -134,3 +134,25 @@ def test_doctor_json(capsys, monkeypatch):
     assert main(["--json"]) == 0
     d = json.loads(capsys.readouterr().out)
     assert {"docker", "local", "e2b"} <= set(d["sandboxes"]) and "mcp" in d and d["legato"] == legato.__version__
+
+
+def test_e2b_uses_the_saved_key_and_says_how_to_save_one(monkeypatch, own_config):
+    import sys
+    from types import SimpleNamespace
+
+    from legato import config
+    created = []
+    monkeypatch.setitem(sys.modules, "e2b_desktop", SimpleNamespace(Sandbox=SimpleNamespace(
+        create=lambda **kw: created.append(kw) or pytest.fail("E2B was called without a key"))))
+    with pytest.raises(legato.DesktopStartError, match="legato setup --cloud"):
+        providers.e2b(800, 600)
+    assert created == []
+    config.save(config.Config(e2b_api_key="e2b-saved"))
+    monkeypatch.setattr(providers, "attach", lambda sb: "env")
+    sandbox = object()
+    monkeypatch.setitem(sys.modules, "e2b_desktop", SimpleNamespace(Sandbox=SimpleNamespace(
+        create=lambda **kw: created.append(kw) or sandbox)))
+    assert providers.e2b(800, 600) == (sandbox, "env")
+    monkeypatch.setenv("E2B_API_KEY", "e2b-env")
+    providers.e2b(800, 600)
+    assert [kw["api_key"] for kw in created] == ["e2b-saved", "e2b-env"]

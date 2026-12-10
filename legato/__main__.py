@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 
 from legato import agent as agentmod
@@ -149,8 +148,9 @@ def run_main(argv) -> int:
             import e2b_desktop  # noqa: F401
         except ImportError:
             return fail('E2B Desktop is not installed. Run: pip install "legatolabs[e2b]"')
-        if not os.environ.get("E2B_API_KEY"):
-            return fail("E2B_API_KEY is not set. Get a key at https://e2b.dev and export it, or use --screen.")
+        if not cfg.e2b_key:
+            return fail("No E2B key. Run `legato setup --cloud` to save one (get a key at https://e2b.dev), or use "
+                        "--screen.")
     label = (f"--sandbox {a.sandbox}" if a.sandbox else f"{a.app}'s window" if a.app else "this screen" if a.screen
              else "the desktop")
     import time

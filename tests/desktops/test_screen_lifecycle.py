@@ -189,6 +189,7 @@ def test_mcp_shutdown_releases_every_owned_handle_once():
 @pytest.mark.parametrize("provider", ["docker", "e2b"])
 def test_provider_releases_new_desktop_when_attach_fails(monkeypatch, provider):
     released = []
+    monkeypatch.setenv("E2B_API_KEY", "k")
     sandbox = SimpleNamespace(kill=lambda: released.append("sandbox"))
     monkeypatch.setitem(sys.modules, "e2b_desktop", SimpleNamespace(
         Sandbox=SimpleNamespace(create=lambda **kwargs: sandbox)))
