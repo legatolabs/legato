@@ -886,3 +886,29 @@ def test_a_desktop_that_cannot_start_is_one_line_with_the_fix(monkeypatch, capsy
     assert setup.first_task(config.Config()) == 1
     err = capsys.readouterr().err
     assert "The desktop could not start: The Linux screen desktop needs" in err and "Traceback" not in err
+
+
+def test_setup_cloud_saves_the_e2b_key_and_nothing_else(no_machine, monkeypatch, own_config, capsys):
+    saved(desktop="screen")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("e2b-123\n"))
+    assert main(["setup", "--cloud", "--api-key", "-", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["cloud"] is True and "e2b-123" not in json.dumps(out)
+    cfg = config.load()
+    assert (cfg.e2b_key, cfg.model, cfg.key, cfg.desktop) == ("e2b-123", "qwen/qwen3.8-27b", "sk-1", "screen")
+    assert stat.S_IMODE(os.stat(own_config).st_mode) == 0o600
+
+
+def test_setup_cloud_asks_for_the_key_without_showing_it(monkeypatch, own_config, capsys):
+    asked = []
+    monkeypatch.setattr(setup.safety, "at_terminal", lambda: True)
+    monkeypatch.setattr(setup, "_input", lambda prompt, secret=False: asked.append((prompt, secret)) or "e2b-typed")
+    assert main(["setup", "--cloud"]) == 0
+    assert asked and asked[0][1] is True and "E2B key" in asked[0][0]
+    assert config.load().e2b_key == "e2b-typed" and "Saved your E2B key" in capsys.readouterr().out
+
+
+def test_setup_cloud_without_a_key_saves_nothing(no_machine, monkeypatch, own_config, capsys):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert main(["setup", "--cloud", "--api-key", "-"]) == 2
+    assert "legato setup --cloud" in capsys.readouterr().err and not own_config.exists()
