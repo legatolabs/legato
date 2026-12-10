@@ -24,7 +24,7 @@ desktops with xdotool. `legato.winread.text(shell, window=None)` returns a Windo
 `legato.requirements.check_strings`.
 
 From the shell and for coding agents, `--sandbox` takes the same choices: `local`, `docker` (or
-`docker:IMAGE`), `e2b` (with `pip install "legatolabs[e2b]"` and `E2B_API_KEY`), or your own function as `path/to/file.py:function` or `module:function`. The function gets `(width, height)` and returns a
+`docker:IMAGE`), `e2b` (with `pip install "legatolabs[e2b]"` and a key from `legato setup --cloud` or `E2B_API_KEY`), or your own function as `path/to/file.py:function` or `module:function`. The function gets `(width, height)` and returns a
 `legato.attach(...)` result, or `(handle, env)` so Legato can call `handle.kill()` (or `close`, `stop`, `delete`) at
 the end. For example, a container on another machine over SSH works the same way as this one:
 
