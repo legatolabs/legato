@@ -37,7 +37,8 @@ def test_mcp_vm_runs_only_ssh_and_carries_screen_options(monkeypatch):
     monkeypatch.setenv("LEGATO_DESKTOP", "screen")
     record = "VM frames 'quoted' $(untouched)"
     mcp_server.main(["--mac-vm", "agents.vm-1", "--image-format", "png", "--fixed-wait", "0",
-                     "--wait-scope", "app", "--record", record, "--max-requests-per-task", "3", "--yes"])
+                     "--wait-scope", "app", "--record", record, "--max-requests-per-task", "3", "--max-tasks", "2",
+                     "--yes"])
     [(program, args)] = captured
     assert program == "ssh"
     assert set(("-T", "-a", "-x", "BatchMode=yes", "StrictHostKeyChecking=yes", "ClearAllForwardings=yes",
@@ -46,7 +47,7 @@ def test_mcp_vm_runs_only_ssh_and_carries_screen_options(monkeypatch):
     remote = shlex.split(args[-1])
     assert remote == ["exec", "$HOME/.legato-vm/bin/python", "-I", "-m", "legato.mac_vm", "--serve",
                       "--image-format", "png", "--wait-scope", "app", f"--record={record}",
-                      "--fixed-wait", "0.0", "--max-requests-per-task", "3", "--yes"]
+                      "--fixed-wait", "0.0", "--max-requests-per-task", "3", "--max-tasks", "2", "--yes"]
 
 
 def test_mcp_vm_cannot_select_another_backend_or_fall_back(monkeypatch, capsys):
@@ -180,7 +181,7 @@ def test_one_open_screen_per_session_and_cleanup_after_failed_open(monkeypatch, 
     monkeypatch.setattr(mac_vm, "GuestScreen", screen)
     monkeypatch.setattr(mac_vm, "verify_console", lambda: None)
     opts = argparse.Namespace(record=None, image_format="png", wait_scope="screen", fixed_wait=0, yes=False,
-                              max_requests_per_task=None)
+                              max_requests_per_task=None, max_tasks=5)
     mac_vm.serve(opts, path)
     assert events == ["opened", "closed"] * 3
 

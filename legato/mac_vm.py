@@ -98,7 +98,7 @@ def serve(options: argparse.Namespace, lock_path: Path) -> None:
     with foreground_claim(lock_path):
         server = mcp_server.build_server(
             factory, record=options.record, image_format=options.image_format,
-            max_requests_per_task=options.max_requests_per_task,
+            max_requests_per_task=options.max_requests_per_task, max_tasks=options.max_tasks,
             about="This is the whole screen of a persistent macOS VM. All input, apps, shell commands and screenshots "
                   "use the guest. One desktop may be open at a time. Closing it releases the screen handle and leaves "
                   "the guest's apps running.")
