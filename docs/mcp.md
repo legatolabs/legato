@@ -94,6 +94,21 @@ The shell reply contains the text. For a large or binary export, write to a [mou
 
 When the tool opens its own **local screen or background window**, it releases it after the task. It also cleans up an implicitly opened sandbox on any incomplete run. To inspect a failure or continue a local session, call `desktop_open` first and pass its ID to `desktop_run_task`. A caller-opened desktop stays open across results until the caller closes it or the session ends.
 
+### Run tasks while you work
+
+`wait=False` starts the task and replies at once with its `task_id`, so the coding agent keeps working. With
+`cloud=True`, each task gets its own E2B desktop:
+
+```text
+desktop_run_task(task="...", cloud=True, wait=False)   -> task_id
+desktop_tasks()                                        -> each task's status
+desktop_task(task_id)                                  -> running, or the result
+desktop_task_stop(task_id)                             -> stops it
+```
+
+`desktop_screenshot` on a running task's `desktop_id` shows how it is going. The tasks live as long as the server:
+when it exits, they stop and their desktops close.
+
 A cancelled visual wait stops polling when its in-flight read returns on server SDKs that handle MCP cancellation. Its screenshot is not recorded or returned as a completed wait.
 
 ## Tool reference
@@ -108,7 +123,10 @@ A cancelled visual wait stops polling when its in-flight read returns on server 
 | `desktop_focus(desktop_id, window)` | brings a window to the front by its title or app name (part of either), instead of clicking the taskbar or dock; a tool error lists the open windows when none matches. On desktops that cannot focus a window it says so |
 | `desktop_verify(desktop_id, expect, file=None)` | read-only: which of the exact strings in `expect` are in the window's text (what `desktop_read` reads) or, with `file`, in a file on the desktop's computer (text, `.docx`, `.xlsx`, `.pptx` or OpenDocument, read through its shell). A missing one is listed with the close miss found instead (`KSTR` where `KSTL` was expected) |
 | `desktop_shell(desktop_id, command, timeout_s=30)` | runs a shell command on the desktop's computer (the container, the sandbox, or yours with `--local` or `--background`, where it is not sandboxed); returns its output and exit code |
-| `desktop_run_task(task, desktop_id=None, model=None, provider=None, base_url=None, api_key_env=None, max_steps=40, timeout_s=None, max_requests=None, requirements=None, cloud=False)` | delegates a GUI task to the configured model or [one you name](#any-model-your-keys). Returns the report, final screen when available, and structured `status`, `answer`, `seconds`, `steps`, `error` and `cost_usd` (where reported). `requirements` (strings, or `{id, text, values}` with the exact strings each turns on) are kept by the agent, which with a planner or plan mode cannot finish while one is unverified; the reply then adds each one's `status` and `evidence`, `refused_done` and the `unverified` ids. An implicitly opened sandbox that completed the task also returns a [desktop ID for follow-up](#retrieve-a-sandbox-export). `cloud=True` runs the task in a fresh E2B desktop, whatever desktop the server was started with (the key comes from `legato setup --cloud`); `legato mcp --cloud SPEC` starts another sandbox instead: `docker`, `docker:IMAGE`, or your own, such as Daytona, as `path/to/file.py:function` ([sandboxes](sandboxes.md)). Failed, timed-out or errored runs set `isError` in clients with structured results. `timeout_s` includes startup. Opening a desktop or taking a screenshot can finish after the deadline. |
+| `desktop_run_task(task, desktop_id=None, model=None, provider=None, base_url=None, api_key_env=None, max_steps=40, timeout_s=None, max_requests=None, requirements=None, cloud=False, wait=True)` | delegates a GUI task to the configured model or [one you name](#any-model-your-keys). Returns the report, final screen when available, and structured `status`, `answer`, `seconds`, `steps`, `error` and `cost_usd` (where reported). `requirements` (strings, or `{id, text, values}` with the exact strings each turns on) are kept by the agent, which with a planner or plan mode cannot finish while one is unverified; the reply then adds each one's `status` and `evidence`, `refused_done` and the `unverified` ids. An implicitly opened sandbox that completed the task also returns a [desktop ID for follow-up](#retrieve-a-sandbox-export). `cloud=True` runs the task in a fresh E2B desktop, whatever desktop the server was started with (the key comes from `legato setup --cloud`); `legato mcp --cloud SPEC` starts another sandbox instead: `docker`, `docker:IMAGE`, or your own, such as Daytona, as `path/to/file.py:function` ([sandboxes](sandboxes.md)). `wait=False` replies at once with a `task_id` ([tasks that run while you work](#run-tasks-while-you-work)). Failed, timed-out or errored runs set `isError` in clients with structured results. `timeout_s` includes startup. Opening a desktop or taking a screenshot can finish after the deadline. |
+| `desktop_task(task_id)` | a `wait=False` task: `status` `running`, its seconds and `desktop_id` while it runs; when it has ended, the reply `desktop_run_task` gives |
+| `desktop_tasks()` | every `wait=False` task on this server: `task_id`, `task`, `status`, `seconds`, `desktop_id`, `error` |
+| `desktop_task_stop(task_id)` | stops a `wait=False` task before its next model call (`status` `cancelled`) and closes a desktop it opened |
 | `desktop_close(desktop_id)` | stops the desktop (a container or sandbox is deleted; in the background, the browser window the desktop opened is closed, a new document stays open, and the app stays open). A normal server exit releases any desktops it still owns |
 
 - **`desktop_act` lets your agent drive.** Use it when your agent's own model (for example Claude in Claude Code) does
