@@ -121,6 +121,12 @@ def main(argv=None) -> int:
         if isinstance(env, LocalEnv):
             env.confirm = confirm
         return sb, env
+
+    def cloud(res):                            # desktop_run_task(cloud=True): E2B, with the same wait
+        sb, env = factory(res) if spec == "e2b" else providers.e2b(*res)
+        if a.fixed_wait is not None:
+            env.fixed_wait_s = a.fixed_wait
+        return sb, env
     bg = None
     if a.background:
         def bg(app: str) -> Env:
@@ -129,7 +135,7 @@ def main(argv=None) -> int:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None,
-                              **({"cloud_factory": factory} if spec == "e2b" else {}))
+                              cloud_factory=cloud)
     except ValueError as e:
         ap.error(str(e))
     _exit_on_hangup(getattr(server, "close_left", lambda: None))

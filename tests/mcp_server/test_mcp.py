@@ -270,11 +270,14 @@ def test_fixed_wait_flag(monkeypatch):
     env = legato.attach(screenshot=lambda: png(), execute=lambda a: None)
     monkeypatch.setattr(providers, "load", lambda spec: lambda w, h: (None, env))
     monkeypatch.setattr(providers, "warm", lambda spec: None)
+    cloud_env = legato.attach(screenshot=lambda: png(), execute=lambda a: None)
+    monkeypatch.setattr(providers, "e2b", lambda w, h: (None, cloud_env))
     monkeypatch.setattr(mcp_server.cli, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
                         type("S", (), {"run": lambda self: None})())
     mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png", "--max-requests-per-task", "5"])
     assert built["max_requests_per_task"] == 5
     assert built["factory"]((64, 40))[1].fixed_wait_s == 2.0 and built["image_format"] == "png"
+    assert built["cloud_factory"]((64, 40))[1] is cloud_env and cloud_env.fixed_wait_s == 2.0   # cloud=True too
     bg_mod = __import__("importlib").import_module("legato.desktops.background")
     monkeypatch.setattr(bg_mod, "local", lambda **kw: built.update(local_kw=kw) or env)
     mcp_server.main(["--local", "--wait-scope", "app"])
@@ -464,6 +467,8 @@ def test_risky_actions_on_this_computer_are_refused_unless_the_server_was_starte
             self.confirm, self.mac, self.mac_cmd = "unset", False, False
     monkeypatch.setattr(providers, "load", lambda spec: lambda w, h: (None, Screen()))
     monkeypatch.setattr(providers, "warm", lambda spec: None)
+    cloud_env = legato.attach(screenshot=lambda: png(), execute=lambda a: None)
+    monkeypatch.setattr(providers, "e2b", lambda w, h: (None, cloud_env))
     monkeypatch.setattr(mcp_server.cli, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
                         type("S", (), {"run": lambda self: None})())
     monkeypatch.setattr(safety.confirm.sys.stdin, "isatty", lambda: False)
@@ -983,6 +988,8 @@ def test_screen_designates_the_same_mcp_desktop(monkeypatch, args):
         return lambda w, h: (None, None)
     monkeypatch.setattr(providers, "load", load)
     monkeypatch.setattr(providers, "warm", lambda spec: None)
+    cloud_env = legato.attach(screenshot=lambda: png(), execute=lambda a: None)
+    monkeypatch.setattr(providers, "e2b", lambda w, h: (None, cloud_env))
     monkeypatch.setattr(mcp_server.cli, "build_server", lambda *args, **kw: SimpleNamespace(run=lambda: None))
     mcp_server.main(args)
     assert selected == ["local"]
