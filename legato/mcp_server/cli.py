@@ -90,6 +90,8 @@ def main(argv=None) -> int:
     if a.mac_vm is not None:
         if a.allow_app:
             ap.error("--allow-app requires a macOS background desktop")
+        if a.cloud != "e2b":
+            ap.error("--cloud does not reach a --mac-vm guest; its cloud=True tasks use E2B")
         try:
             connect(a)
         except (ValueError, OSError) as e:
