@@ -65,6 +65,7 @@ def test_tasks_run_while_the_client_works_and_report_when_they_end(monkeypatch):
                 break
             await asyncio.sleep(0.02)
         assert sorted(started) == ["cloud-1", "cloud-2"]
+        assert out(await srv.call_tool("desktop_task", {"task_id": a["task_id"]}))["desktop_id"]
         listed = out(await srv.call_tool("desktop_tasks", {}))["tasks"]
         assert [(t["task_id"], t["status"]) for t in listed] == [(a["task_id"], "running"), (b["task_id"], "running")]
         assert all(t["desktop_id"] for t in listed)

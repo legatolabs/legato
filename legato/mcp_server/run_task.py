@@ -228,8 +228,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         def failed(t: Task, e: BaseException) -> Any:
             res = RunResult(task, status="error", error=t.error, wall_s=time.monotonic() - start)
             return _task_result(res, None)
-        t = tasks.start(task, run, failed, cancel=limits.cancel)
-        t.desktop_id = desktop_id
+        t = tasks.start(task, run, failed, cancel=limits.cancel, desktop_id=desktop_id)
         return running(t)
 
     def running(t: Task) -> Any:

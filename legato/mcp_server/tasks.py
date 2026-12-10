@@ -55,10 +55,11 @@ class Tasks:
         self.lock = threading.Lock()
 
     def start(self, task: str, run: Callable[[Task], Any], on_error: Callable[[Task, BaseException], Any],
-              cancel: threading.Event | None = None) -> Task:
+              cancel: threading.Event | None = None, desktop_id: str | None = None) -> Task:
         """Start `run(t)` on a thread and return its Task at once. What `run` returns is the task's reply; if it
-        raises, `on_error(t, e)`'s return is. cancel: the event the run watches, which stop() sets."""
-        t = Task(uuid.uuid4().hex[:12], task, cancel=cancel or threading.Event())
+        raises, `on_error(t, e)`'s return is. cancel: the event the run watches, which stop() sets. desktop_id: the
+        desktop it runs on, when it is given one."""
+        t = Task(uuid.uuid4().hex[:12], task, cancel=cancel or threading.Event(), desktop_id=desktop_id)
 
         def go() -> None:
             try:
