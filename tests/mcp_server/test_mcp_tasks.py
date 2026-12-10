@@ -145,8 +145,9 @@ def test_one_running_task_per_desktop_and_unknown_tasks(monkeypatch):
         did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
         t = out(await srv.call_tool("desktop_run_task", {"task": "t", "desktop_id": did, "wait": False}))
         assert t["desktop_id"] == did
-        with pytest.raises(Exception, match="is running on desktop"):
-            await srv.call_tool("desktop_run_task", {"task": "u", "desktop_id": did, "wait": False})
+        for wait in (False, True):
+            with pytest.raises(Exception, match="is running on desktop"):
+                await srv.call_tool("desktop_run_task", {"task": "u", "desktop_id": did, "wait": wait})
         with pytest.raises(Exception, match="desktop_tasks"):
             await srv.call_tool("desktop_task", {"task_id": "nope"})
         go.set()

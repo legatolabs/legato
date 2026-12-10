@@ -123,6 +123,9 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
             raise ToolError(no_key() if "legato setup" in str(e) else f"no model for desktop_run_task: {e}") from None
         if choice.missing():
             raise ToolError(no_key(choice))
+        if desktop_id and (busy := [t for t in tasks.running() if t.desktop_id == desktop_id]):
+            raise ToolError(f"task {busy[0].id} is running on desktop {desktop_id}: wait for it with desktop_task, "
+                            "or stop it with desktop_task_stop")
         if wait:
             return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial)
         return start_task(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial)
@@ -217,9 +220,6 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
     def start_task(task: str, desktop_id: str | None, cloud: bool, choice: Any, max_steps: int, limits: _Limits,
                    start: float, seeded: list[dict], initial: RunResult) -> Any:
         """desktop_run_task(wait=False): the task on a thread, and its task_id at once."""
-        if desktop_id and (busy := [t for t in tasks.running() if t.desktop_id == desktop_id]):
-            raise ToolError(f"task {busy[0].id} is running on desktop {desktop_id}: wait for it with desktop_task, "
-                            "or stop it with desktop_task_stop")
 
         def run(t: Task) -> Any:
             return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial,
