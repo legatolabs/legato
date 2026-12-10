@@ -195,7 +195,7 @@ def in_agent_sandbox() -> bool:
 def codex_toml(cmd: list[str], allow: bool = True) -> str:
     """The lines `legato setup --mcp codex` writes to Codex's config.toml, for adding by hand."""
     lines = ["[mcp_servers.legato]", f"command = {json.dumps(cmd[0])}", f"args = {json.dumps(cmd[1:] + ['mcp'])}",
-             f"env_vars = {CODEX_ENV_VARS}"]
+             f"env_vars = {CODEX_ENV_VARS}", f"tool_timeout_sec = {CODEX_TOOL_TIMEOUT}"]
     return "\n".join(lines + (['default_tools_approval_mode = "approve"'] if allow else []))
 
 
