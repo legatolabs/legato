@@ -255,6 +255,7 @@ def test_a_cloud_task_gives_a_view_only_live_link_while_it_runs(monkeypatch):
     link = "https://6080-sb.e2b.app/vnc.html?view_only=true&password=pw"
     assert stream.started == [True] and out(r)["live_url"] == link and f"live_url: {link}" in r.content[0].text
     assert listed["live_url"] == link and "live_url" not in done     # its desktop has closed
+    assert out(asyncio.run(srv.call_tool("desktop_tasks", {})))["tasks"][0]["live_url"] is None
     srv.close_left()
 
 

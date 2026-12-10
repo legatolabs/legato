@@ -46,7 +46,7 @@ class Task:
     def summary(self) -> TaskSummary:
         return {"task_id": self.id, "task": self.task if len(self.task) <= 200 else self.task[:197] + "...",
                 "status": self.status, "seconds": self.seconds, "desktop_id": self.desktop_id, "error": self.error,
-                "live_url": self.live_url}
+                "live_url": self.live_url if self.status == RUNNING else None}
 
 
 MAX_RUNNING = 5                           # tasks running at once, by default (legato mcp --max-tasks)
