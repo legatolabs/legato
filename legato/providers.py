@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import inspect
+import logging
 import os
 import subprocess
 import threading
@@ -67,6 +68,20 @@ def e2b(width: int, height: int, *, timeout_s: float | None = None) -> tuple[Any
     except BaseException:
         close(sb)
         raise
+
+
+def live_url(sb: Any) -> str | None:
+    """A link to watch an E2B desktop, view only, with the stream's password in it; None for a desktop without a
+    stream, or one whose stream did not start."""
+    stream = getattr(sb, "stream", None)
+    if not callable(getattr(stream, "start", None)):
+        return None
+    try:
+        stream.start(require_auth=True)
+        return stream.get_url(view_only=True, auth_key=stream.get_auth_key())
+    except Exception:  # noqa: BLE001 - the task runs all the same, without a link
+        logging.getLogger(__name__).warning("the desktop's live view did not start", exc_info=True)
+        return None
 
 
 def local(width: int, height: int, **options: Any) -> tuple[Any, Env]:

@@ -212,3 +212,56 @@ def test_keep_leaves_a_done_tasks_desktop_open_for_follow_up(monkeypatch):
         await srv.call_tool("desktop_close", {"desktop_id": r["desktop_id"]})
     asyncio.run(run())
     assert cloud.running == []
+
+
+class Stream:
+    """E2B's desktop stream, as legato.providers.live_url uses it."""
+
+    def __init__(self, fails=False):
+        self.fails, self.started = fails, []
+
+    def start(self, require_auth=False):
+        if self.fails:
+            raise RuntimeError("Could not start noVNC server")
+        self.started.append(require_auth)
+
+    def get_auth_key(self):
+        return "pw"
+
+    def get_url(self, view_only=False, auth_key=None):
+        return f"https://6080-sb.e2b.app/vnc.html?view_only={str(view_only).lower()}&password={auth_key}"
+
+
+def test_a_cloud_task_gives_a_view_only_live_link_while_it_runs(monkeypatch):
+    a_model(monkeypatch)
+    go, started = gated(monkeypatch)
+    cloud, stream = Cloud(), Stream()
+
+    def watched(res):
+        sb, env = cloud(res)
+        sb.stream = stream
+        return sb, env
+    srv = build_server(own_desktop, cloud_factory=watched)
+
+    async def run():
+        t = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"]
+        while not started:
+            await asyncio.sleep(0.01)
+        r = await srv.call_tool("desktop_task", {"task_id": t})
+        listed = out(await srv.call_tool("desktop_tasks", {}))["tasks"][0]
+        go.set()
+        return r, listed, out(await ended(srv, t))
+    r, listed, done = asyncio.run(run())
+    link = "https://6080-sb.e2b.app/vnc.html?view_only=true&password=pw"
+    assert stream.started == [True] and out(r)["live_url"] == link and f"live_url: {link}" in r.content[0].text
+    assert listed["live_url"] == link and "live_url" not in done     # its desktop has closed
+    srv.close_left()
+
+
+def test_live_url_is_none_without_a_stream_or_when_it_fails():
+    from types import SimpleNamespace
+
+    from legato import providers
+    assert providers.live_url(object()) is None and providers.live_url(None) is None
+    assert providers.live_url(SimpleNamespace(stream=Stream(fails=True))) is None
+    assert providers.live_url(SimpleNamespace(stream=Stream())).endswith("view_only=true&password=pw")
