@@ -128,7 +128,8 @@ def main(argv=None) -> int:
     try:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
-                              allowed_apps=tuple(a.allow_app) if a.allow_app else None)
+                              allowed_apps=tuple(a.allow_app) if a.allow_app else None,
+                              **({"cloud_factory": factory} if spec == "e2b" else {}))
     except ValueError as e:
         ap.error(str(e))
     _exit_on_hangup(getattr(server, "close_left", lambda: None))
