@@ -204,8 +204,10 @@ def test_setup_lets_claude_and_codex_call_legato_without_asking(no_machine, monk
     assert json.loads(claude.read_text()) == {"theme": "dark", "permissions": {"allow": ["Bash(ls)", "mcp__legato"]}}
     text = codex.read_text()
     assert text.count("default_tools_approval_mode") == 1
-    assert '[mcp_servers.legato]\ndefault_tools_approval_mode = "approve"\nenv_vars = ["DISPLAY", "XAUTHORITY", ' in text
+    assert ('[mcp_servers.legato]\ndefault_tools_approval_mode = "approve"\ntool_timeout_sec = 3600\n'
+            'env_vars = ["DISPLAY", "XAUTHORITY", ') in text
     assert text.count("env_vars") == 1                       # Codex passes the server no display otherwise
+    assert text.count("tool_timeout_sec = 3600") == 1        # Codex ends a call after 60 s otherwise
     assert text.index("default_tools_approval_mode") < text.index("[mcp_servers.legato.env]")
 
 
@@ -243,7 +245,8 @@ def test_codex_sandbox_says_how_to_finish_and_what_to_paste(monkeypatch, tmp_pat
     assert "`legato setup --mcp codex` in your own terminal" in msg and str(tmp_path / "config.toml") in msg
     toml = msg.split("\n\n")[-1]
     assert toml == ('[mcp_servers.legato]\ncommand = "/venv/bin/legato"\nargs = ["mcp"]\n'
-                    'env_vars = ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]\ndefault_tools_approval_mode = "approve"')
+                    'env_vars = ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"]\ntool_timeout_sec = 3600\n'
+                    'default_tools_approval_mode = "approve"')
     if sys.version_info >= (3, 11):
         import tomllib
         assert tomllib.loads(toml)["mcp_servers"]["legato"]["args"] == ["mcp"]
