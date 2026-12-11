@@ -4,6 +4,7 @@
     legato setup --yes                 # no questions: keys already in the environment and the defaults
     legato setup --yes --provider anthropic --api-key - < key.txt --desktop screen --mcp claude,codex
     legato setup --json                # what is set up, as one JSON object (for coding agents)
+    legato setup --cloud               # save an E2B key for cloud desktops
 
 What it saves (~/.config/legato/config.json, see legato/config.py) is what `legato run`, `legato mcp` and
 `legato.run()` use. Run it again any time to change it.
@@ -29,6 +30,7 @@ from legato import config as C
 from legato._version import __version__
 
 DOCS = "https://legato.computer/docs"
+E2B_KEYS = "https://e2b.dev/dashboard"
 FIRST_TASK = "On Wikipedia, look up the Eiffel Tower and tell me how tall it is"
 CLIENTS = ("claude", "codex", "opencode", "cursor", "claude-desktop")
 
@@ -304,7 +306,7 @@ def state() -> dict:
     out = {"config": str(C.path()), "model": cfg.model, "base_url": cfg.base_url, "has_key": bool(cfg.key),
            "desktop": cfg.desktop or C.default_desktop(), "app": cfg.app, "ready": cfg.ready,
            "missing": [m for m in [cfg.missing()] if m], "coding_agents_found": coding_agents(),
-           "keys": cfg.keys_found(),
+           "keys": cfg.keys_found(), "cloud": bool(cfg.e2b_key),
            "legato": " ".join(legato_command())}
     if (cfg.desktop or C.default_desktop()) in ("background", "screen"):
         out["missing"] += permission_lines()
@@ -345,6 +347,27 @@ def add_key(a, cfg: C.Config, say, asking: bool) -> int:
         f'  legato run --model {example} "..."     desktop_run_task(model="{example}")\n'
         + (f"Your default model is still {cfg.model}." if cfg.model and p != cfg.provider
            else "" if cfg.model else "No default model yet: run legato setup to choose one."))
+    if a.json:
+        print(json.dumps(state()))
+    return 0
+
+
+def cloud_key(a, cfg: C.Config, say, asking: bool) -> int:
+    """`legato setup --cloud`: save the E2B key that cloud desktops start with, in place of E2B_API_KEY, which an MCP
+    client may not pass on. It is asked for here, in a terminal, and never through a coding agent's chat. The model,
+    desktop and coding agents stay as they are."""
+    key = sys.stdin.readline().strip() if a.api_key == "-" else (a.api_key or "")
+    if not key and asking:
+        key = _input(f"Paste your E2B key (get one at {E2B_KEYS}): ", secret=True).strip()
+    if not key:
+        print("legato setup: no E2B key: run `legato setup --cloud` in a terminal, or pass --api-key - with the key "
+              "on stdin", file=sys.stderr)
+        return 2
+    cfg.e2b_api_key = key
+    where = C.save(cfg)
+    say(f"Saved your E2B key in {where}, readable by you only. Cloud desktops use it: legato run --sandbox e2b, "
+        "legato mcp --sandbox e2b." + ("" if doctor._has("e2b_desktop") else
+                                         ' They also need: pip install "legatolabs[e2b]"'))
     if a.json:
         print(json.dumps(state()))
     return 0
@@ -484,6 +507,9 @@ def _main(argv) -> int:
                     help="save a key for one more provider (anthropic, openai, gemini, xai, ...), for runs that name "
                          "one of its models; the default model and desktop stay as they are. With --api-key - to "
                          "read it from stdin")
+    ap.add_argument("--cloud", action="store_true",
+                    help="save an E2B key for cloud desktops (--sandbox e2b); the model and desktop stay as they are. "
+                         "With --api-key - to read it from stdin")
     ap.add_argument("--desktop", "--sandbox", help="where it works: background (macOS), screen, docker, e2b, or your own sandbox as "
                                       "path/to/file.py:function (docs/sandboxes.md)")
     ap.add_argument("--app", help="background mode: always work in this app (default: the app the task names, else "
@@ -511,7 +537,7 @@ def _main(argv) -> int:
         [a.provider, a.model, a.base_url, a.api_key, a.desktop, a.app, a.try_task])
     asking = not a.yes and not a.json and not one and safety.at_terminal()
     only_show = a.json and not any([a.provider, a.model, a.base_url, a.api_key, a.api_key_env, a.desktop, a.app,
-                                    a.mcp, a.yes, a.coords, a.add_key])
+                                    a.mcp, a.yes, a.coords, a.add_key, a.cloud])
     if only_show:
         print(json.dumps(state()))
         return 0
@@ -520,6 +546,8 @@ def _main(argv) -> int:
             print(*args, **kw)
     if a.add_key:
         return add_key(a, cfg, say, asking)
+    if a.cloud:
+        return cloud_key(a, cfg, say, asking)
     if a.mcp is not None and a.mcp != "none" and all(value is None for value in (
             a.provider, a.model, a.base_url, a.api_key, a.api_key_env, a.coords, a.desktop, a.app, a.try_task)):
         if not any(c.strip() for c in a.mcp.split(",")):

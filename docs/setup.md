@@ -64,7 +64,7 @@ printf '%s' "$KEY" | legato setup --yes --provider openrouter --api-key - --mcp 
 
 In PowerShell use `$KEY | legato setup --yes --provider openrouter --api-key - --mcp none`. A key supplied this way is stored in the user’s Legato configuration, normally `~/.config/legato/config.json`. [Key storage and removal](faq.md).
 
-For a local vision server use `--provider local`. For another OpenAI-compatible endpoint use `--provider custom --base-url URL --model NAME`. Add `--desktop docker`, `--desktop e2b`, or `--desktop path/to/desktop.py:desktop` when the user chose a sandbox. E2B requires `pip install "legatolabs[e2b]"` and `E2B_API_KEY`. [Model options](models.md) · [Custom desktops](sandboxes.md).
+For a local vision server use `--provider local`. For another OpenAI-compatible endpoint use `--provider custom --base-url URL --model NAME`. Add `--desktop docker`, `--desktop e2b`, or `--desktop path/to/desktop.py:desktop` when the user chose a sandbox. E2B requires `pip install "legatolabs[e2b]"` and a key: the user runs `legato setup --cloud` in their own terminal to save it, or sets `E2B_API_KEY`. [Model options](models.md) · [Custom desktops](sandboxes.md).
 
 ## If something fails
 

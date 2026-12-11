@@ -1,6 +1,6 @@
 """Where `legato run --sandbox` and `legato mcp --sandbox` get a desktop.
 
-    --sandbox e2b                      a fresh E2B Desktop (the default; needs E2B_API_KEY)
+    --sandbox e2b                      a fresh E2B Desktop (the default; needs E2B_API_KEY or `legato setup --cloud`)
     --sandbox local                    this computer's screen (pip install "legatolabs[local]")
     --sandbox docker                   a fresh desktop container on this machine (ghcr.io/legatolabs/desktop)
     --sandbox docker:IMAGE             the same with your own image (an X display with python3, xdotool, scrot)
@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from legato import config
 from legato.desktops import background
 from legato.desktops.env import DesktopStartError, Env, attach
 
@@ -41,9 +42,17 @@ class SpecError(ValueError):
         self.spec, self.path = spec, path
 
 
+NO_E2B_KEY = ("no E2B key: run `legato setup --cloud` in a terminal to save one (get a key at https://e2b.dev), or "
+              "set E2B_API_KEY")
+
+
 def e2b(width: int, height: int, *, timeout_s: float | None = None) -> tuple[Any, Env]:
+    """A fresh E2B desktop, with E2B_API_KEY or the key `legato setup --cloud` saved."""
     from e2b_desktop import Sandbox
-    kw: dict = {}
+    key = config.load(use_env=False).e2b_key
+    if not key:
+        raise DesktopStartError(NO_E2B_KEY)
+    kw: dict = {"api_key": key}
     try:                                       # the SDK's limit on its create request, where it has one
         if timeout_s is not None and "request_timeout" in inspect.signature(Sandbox.create).parameters:
             kw["request_timeout"] = max(1.0, timeout_s)

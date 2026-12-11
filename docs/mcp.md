@@ -76,7 +76,8 @@ runs with `--yes`.
 
   On macOS and Linux, `"command": "legato", "args": ["mcp"]` with `legato` on the `PATH`, and the same arguments as
   above. `env` is for `desktop_run_task`'s model keys when `legato setup` saved none: many clients start the server
-  without your shell's environment ([Any model, your keys](#any-model-your-keys)).
+  without your shell's environment ([Any model, your keys](#any-model-your-keys)). For E2B, `legato setup --cloud`
+  saves the key, so it needs no `env`.
 
 ## Retrieve a sandbox export
 
