@@ -95,7 +95,7 @@ async def main(model: str, out: str, only: list[str]) -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default="qwen/qwen3.8-27b")
-    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "legato-browser-tasks"))
+    ap.add_argument("--out", help="where screenshots go (default: a new temporary directory)")
     ap.add_argument("--only", default=",".join(TASKS), help="comma-separated task names")
     a = ap.parse_args()
-    asyncio.run(main(a.model, a.out, [n.strip() for n in a.only.split(",") if n.strip()]))
+    asyncio.run(main(a.model, a.out or tempfile.mkdtemp(prefix="legato-browser-tasks-"), [n.strip() for n in a.only.split(",") if n.strip()]))
