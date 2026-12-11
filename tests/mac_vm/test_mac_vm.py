@@ -59,6 +59,9 @@ def test_mcp_vm_cannot_select_another_backend_or_fall_back(monkeypatch, capsys):
     with pytest.raises(SystemExit) as apps:
         mcp_server.main(["--mac-vm", "worker", "--allow-app", "Safari"])
     assert apps.value.code == 2 and "background desktop" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as cloud:
+        mcp_server.main(["--mac-vm", "worker", "--cloud", "docker"])
+    assert cloud.value.code == 2 and "--cloud does not reach" in capsys.readouterr().err
     with pytest.raises(SystemExit) as missing:
         mcp_server.main(["--mac-vm", "worker"])
     assert missing.value.code == 2 and "ssh missing" in capsys.readouterr().err

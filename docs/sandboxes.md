@@ -40,7 +40,8 @@ def desktop(width, height):
 
 `legato run "..." --sandbox my_desktop.py:desktop` or `legato mcp --sandbox my_desktop.py:desktop`. A plain function
 works as the handle too: Legato calls it if it has none of those methods. `legato setup --desktop my_desktop.py:desktop`
-makes it the default for `legato run`, `legato mcp` and `legato.run()`. Over MCP, you can reuse an open desktop by ID, including a sandbox returned by a completed delegated task. Close it after retrieving your files. [Retrieve a sandbox export](mcp.md#retrieve-a-sandbox-export).
+makes it the default for `legato run`, `legato mcp` and `legato.run()`. `legato mcp --cloud my_desktop.py:desktop`
+makes it the sandbox `desktop_run_task(cloud=True)` starts for each task, instead of E2B. Over MCP, you can reuse an open desktop by ID, including a sandbox returned by a completed delegated task. Close it after retrieving your files. [Retrieve a sandbox export](mcp.md#retrieve-a-sandbox-export).
 
 ## This computer
 

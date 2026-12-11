@@ -81,7 +81,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
     def desktop_run_task(task: str, desktop_id: str | None = None, model: str | None = None,
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
                          max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None,
-                         requirements: list[str | dict] | None = None) -> Any:
+                         requirements: list[str | dict] | None = None, cloud: bool = False) -> Any:
         """Delegate a computer-use task to Legato's agent to operate an app, fill a form or verify a GUI workflow.
         Pass the task in plain language and an existing desktop_id to continue there. Without one, a successful
         sandbox run returns a new desktop_id. Use it to collect files or continue working, then call desktop_close.
@@ -91,7 +91,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         timeout_s includes desktop startup. max_requests limits model HTTP attempts including retries.
         requirements: what must be true at the end, as strings or {id, text, values} with the exact strings it turns
         on (a name, a figure, a file name). The agent keeps them (with a planner or plan mode it cannot finish while one
-        is unverified), and the reply gives each one's status and evidence, refused_done and the unverified ids."""
+        is unverified), and the reply gives each one's status and evidence, refused_done and the unverified ids.
+        cloud=True runs the task in a fresh cloud desktop (E2B, or the sandbox legato mcp --cloud names) whatever this server's desktop is, without a desktop_id."""
         start = time.monotonic()
         seeded = seed_requirements(requirements)
         if max_requests_per_task is not None:
@@ -101,6 +102,11 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         except ValueError as e:
             raise ToolError(str(e)) from None
         initial = RunResult(task)
+        if cloud and desktop_id:
+            raise ToolError("cloud=True opens a fresh cloud desktop: leave out desktop_id, or pass cloud=False to "
+                            "continue on that desktop")
+        if cloud and allowed_apps is not None:
+            raise ToolError("this server works only in its allowed apps, so cloud=True is off")
         if desktop_id:
             get(desktop_id)
         try:
@@ -116,7 +122,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         close_after = not desktop_id
         if close_after:
             try:
-                first = st.open()
+                first = st.open_cloud() if cloud else st.open()
             except (OSError, RuntimeError, subprocess.SubprocessError, ToolError):
                 if limits.hit(initial):
                     initial.wall_s = time.monotonic() - start
@@ -128,7 +134,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                 initial.wall_s = time.monotonic() - start
                 d = get(desktop_id)
                 return _task_result(initial, to_image(d["png"], image_format, desktop=d))
-            new_sandbox = close_after and background is None and not isinstance(get(desktop_id)["env"], LocalEnv)
+            new_sandbox = (close_after and (cloud or background is None)
+                           and not isinstance(get(desktop_id)["env"], LocalEnv))
             res, img = run_task(desktop_id, task, choice, max_steps, limits, start, seeded)
             if allowed_apps is not None:        # the app in front may be one the client is not allowed to see
                 res.stats["per_app_s"] = {}

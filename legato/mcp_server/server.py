@@ -20,14 +20,16 @@ def e2b_factory(resolution: tuple[int, int]):
 def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory, about: str = "",
                  record: str | None = None, image_format: str = "jpeg",
                  background: Callable[[str], Env] | None = None, allowed_apps: tuple[str, ...] | None = None,
-                 max_requests_per_task: int | None = None) -> _Server:
+                 max_requests_per_task: int | None = None,
+                 cloud_factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_factory) -> _Server:
     """The MCP server. `factory(resolution)` returns (sandbox, env); the default starts an E2B desktop. `about` tells
     the agent what kind of desktop it gets. With `record`, every screenshot the agent gets is saved under
     record/<desktop_id>/, with a log.jsonl of the actions. `image_format`: "jpeg" (default) or "png" for the
     screenshots the agent gets; recordings stay PNG. With `background(app) -> Env`, desktop_open works in one app's
     window in the background (macOS, `legato.desktops.background`). allowed_apps accepts app names or bundle IDs.
     The first becomes the default and desktop_shell is unavailable. max_requests_per_task sets the server owner's
-    ceiling on model HTTP attempts for each desktop_run_task invocation."""
+    ceiling on model HTTP attempts for each desktop_run_task invocation. `cloud_factory(resolution)` is where
+    desktop_run_task(cloud=True) gets a fresh desktop, whatever `factory` is; the default starts an E2B desktop."""
     if max_requests_per_task is not None and (type(max_requests_per_task) is not int or max_requests_per_task < 0):
         raise ValueError("max_requests_per_task must be a nonnegative integer")
     if image_format not in ("jpeg", "png"):
@@ -78,7 +80,7 @@ def build_server(factory: Callable[[tuple[int, int]], tuple[Any, Env]] = e2b_fac
     for low in (getattr(srv, "_lowlevel_server", None), getattr(srv, "_mcp_server", None)):
         if low is not None:
             low.version = __version__             # serverInfo.version, which the library leaves empty
-    st = Desktops(factory, record, image_format, background, allowed_apps)
+    st = Desktops(factory, record, image_format, background, allowed_apps, cloud_factory)
     if allowed_apps is not None:
         st.configured, st.allowed, st.default_app = configured, allowed, default_app
     open_close.register(srv, st, delegate=delegate, first_call=first_call)

@@ -65,8 +65,10 @@ class Desktops:
     number, the lock that publishes it), the ones still starting, and how a tool records, captures and reads one."""
 
     def __init__(self, factory: Callable[[tuple[int, int]], tuple[Any, Env]], record: str | None, image_format: str,
-                 background: Callable[[str], Env] | None, allowed_apps: tuple[str, ...] | None):
+                 background: Callable[[str], Env] | None, allowed_apps: tuple[str, ...] | None,
+                 cloud: Callable[[tuple[int, int]], tuple[Any, Env]] | None = None):
         self.factory, self.record, self.image_format = factory, record, image_format
+        self.cloud = cloud or factory               # where desktop_run_task(cloud=True) gets a fresh desktop
         self.background, self.allowed_apps = background, allowed_apps
         self.configured: dict[str, str] = {}        # with allowed_apps: each name given -> its bundle id
         self.allowed: dict[str, str] = {}           # the allowed bundle ids, casefolded -> as given

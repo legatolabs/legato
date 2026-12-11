@@ -1,0 +1,118 @@
+"""desktop_run_task(cloud=True) on fake cloud desktops: a fresh one per task, whatever the server's own desktop is."""
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+pytest.importorskip("mcp")
+import legato  # noqa: E402
+from legato.loop.harness import RunResult  # noqa: E402
+from legato.mcp_server import build_server  # noqa: E402
+from test_mcp import a_model, png  # noqa: E402
+
+
+class Cloud:
+    """A fake cloud provider: each call starts a desktop, recorded until it is closed."""
+
+    def __init__(self):
+        self.opened, self.closed = [], []
+
+    def __call__(self, res):
+        name = f"cloud-{len(self.opened) + 1}"
+        self.opened.append(name)
+
+        class Handle:
+            def kill(_):
+                self.closed.append(name)
+        env = legato.attach(screenshot=lambda: png(*res), execute=lambda a: None, fixed_wait_s=0.0)
+        env.name = name
+        return Handle(), env
+
+    @property
+    def running(self) -> list[str]:
+        return [n for n in self.opened if n not in self.closed]
+
+
+def own_desktop(res):
+    pytest.fail("a cloud task opened the server's own desktop")
+
+
+def scripted(monkeypatch, status="done", answer="42"):
+    """Every run ends with `status` and says which desktop it ran on."""
+    import legato.agent
+    ran = []
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, **kw):
+            ran.append(env.name)
+            return RunResult(task, done=status == "done", status=status, answer=answer, steps=1,
+                             error=None if status == "done" else "it went wrong")
+    monkeypatch.setattr(legato.agent, "agent_for", lambda env, **kw: Agent())
+    return ran
+
+
+def test_a_cloud_task_gets_a_fresh_cloud_desktop_whatever_the_servers_desktop_is(monkeypatch):
+    a_model(monkeypatch)
+    ran = scripted(monkeypatch)
+    cloud = Cloud()
+    srv = build_server(own_desktop, cloud_factory=cloud)
+
+    async def go():
+        tool = next(t for t in await srv.list_tools() if t.name == "desktop_run_task")
+        assert "cloud=True" in tool.description
+        first = await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True})
+        second = await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True})
+        return first, second
+    first, second = asyncio.run(go())
+    assert ran == ["cloud-1", "cloud-2"]
+    assert first.structured_content["status"] == "done" and first.structured_content["desktop_id"]
+    assert first.structured_content["desktop_id"] != second.structured_content["desktop_id"]
+    srv.close_left()
+    assert cloud.running == []
+
+
+def test_a_cloud_task_on_a_background_server_still_gets_a_cloud_desktop(monkeypatch):
+    a_model(monkeypatch)
+    ran = scripted(monkeypatch)
+    cloud = Cloud()
+    srv = build_server(own_desktop, cloud_factory=cloud, background=lambda app: pytest.fail("opened a Mac window"))
+    r = asyncio.run(srv.call_tool("desktop_run_task", {"task": "t", "cloud": True}))
+    assert ran == ["cloud-1"] and r.structured_content["desktop_id"]
+    srv.close_left()
+
+
+def test_a_cloud_task_that_fails_closes_its_desktop(monkeypatch):
+    a_model(monkeypatch)
+    scripted(monkeypatch, status="failed")
+    cloud = Cloud()
+    srv = build_server(own_desktop, cloud_factory=cloud)
+    r = asyncio.run(srv.call_tool("desktop_run_task", {"task": "t", "cloud": True}))
+    assert r.is_error and r.structured_content["status"] == "failed" and "desktop_id" not in r.structured_content
+    assert cloud.opened == ["cloud-1"] and cloud.running == []
+
+
+def test_cloud_takes_no_desktop_id_and_a_missing_key_says_how_to_save_one(monkeypatch, own_config):
+    a_model(monkeypatch)
+    scripted(monkeypatch)
+    from legato.mcp_server.server import e2b_factory
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "e2b_desktop", SimpleNamespace(Sandbox=SimpleNamespace(
+        create=lambda **kw: pytest.fail("E2B was called without a key"))))
+    env = legato.attach(screenshot=png, execute=lambda a: None, fixed_wait_s=0.0)
+    srv = build_server(lambda res: (None, env), cloud_factory=e2b_factory)
+
+    async def go():
+        did = (await srv.call_tool("desktop_open", {})).content[0].text.split()[1]
+        with pytest.raises(Exception, match="leave out desktop_id"):
+            await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "desktop_id": did})
+        with pytest.raises(Exception, match="legato setup --cloud"):
+            await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True})
+    asyncio.run(go())
+    srv.close_left()

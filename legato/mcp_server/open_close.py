@@ -58,7 +58,8 @@ MAX_PIXELS = 3840 * 2160                  # desktop_open's largest desktop, 4K
 
 
 def register(srv: Any, st: Desktops, *, delegate: bool, first_call: str) -> None:
-    """desktop_open (st.open, which desktop_run_task opens with), and desktop_close (st.close)."""
+    """desktop_open (st.open, which desktop_run_task opens with), st.open_cloud (a fresh desktop from st.cloud,
+    whatever this server's desktop is), and desktop_close (st.close)."""
     desks, starting, releasing, keep, shot = st.desks, st.starting, st.releasing, st.keep, st.shot
     factory, background, allowed_apps = st.factory, st.background, st.allowed_apps
     configured, allowed, default_app = st.configured, st.allowed, st.default_app
@@ -72,13 +73,16 @@ def register(srv: Any, st: Desktops, *, delegate: bool, first_call: str) -> None
         includes the open ID."""
         if background is not None:
             return open_background(url, app)
+        return open_sandbox(factory, width, height, url, app)
+
+    def open_sandbox(make: Any, width: int | None, height: int | None, url: str | None, app: str | None) -> Any:
         asked = (width, height) if width or height else None
         width, height = width or 1280, height or 800
         if width < 1 or height < 1 or width * height > MAX_PIXELS:
             raise ToolError(f"a desktop can be at most {MAX_PIXELS:,} pixels (3840x2160) and at least 1x1, not "
                             f"{width}x{height}: each screenshot grows with it and a much bigger one fills the "
                             "model's context")
-        sb, env = factory((width, height))
+        sb, env = make((width, height))
         with ExitStack() as opening:
             opening.callback(providers.close, sb)
             starting[id(sb)] = sb
@@ -168,6 +172,7 @@ def register(srv: Any, st: Desktops, *, delegate: bool, first_call: str) -> None
             raise ToolError(f"could not open {app} in the background: {e}") from None
 
     st.open = desktop_open
+    st.open_cloud = lambda: open_sandbox(st.cloud, None, None, None, None)
 
 
 def register_close(srv: Any, st: Desktops) -> None:
