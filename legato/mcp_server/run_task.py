@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import inspect
 import subprocess
+import threading
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -14,8 +15,10 @@ from legato import config
 from legato.agent import ANSWER_NOTE
 from legato.desktops.local import LocalEnv
 from legato.loop.harness import RunResult, _Limits
-from legato.mcp_server.base import NEW_MCP, RUN_RETURN, Image, ToolError, _said, run_result, to_image
+from legato.mcp_server.base import (_LOOKS, NEW_MCP, RUN_RETURN, Image, TasksOutput, ToolError, _said, run_result,
+                                    to_image)
 from legato.mcp_server.state import Desktops
+from legato.mcp_server.tasks import RUNNING, Task
 
 
 def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any:
@@ -74,14 +77,16 @@ def no_key(choice: Any = None) -> str:
 
 
 def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: int | None) -> None:
-    """desktop_run_task. It opens a desktop with st.open and closes it with st.close when it was not given one."""
-    keep, get, shot, background = st.keep, st.get, st.shot, st.background
+    """desktop_run_task, and desktop_task, desktop_tasks and desktop_task_stop for the tasks it starts with wait=False.
+    It opens a desktop with st.open and closes it with st.close when it was not given one."""
+    keep, get, shot, background, tasks = st.keep, st.get, st.shot, st.background, st.tasks
     record, image_format, allowed_apps = st.record, st.image_format, st.allowed_apps
 
     def desktop_run_task(task: str, desktop_id: str | None = None, model: str | None = None,
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
                          max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None,
-                         requirements: list[str | dict] | None = None, cloud: bool = False) -> Any:
+                         requirements: list[str | dict] | None = None, cloud: bool = False,
+                         wait: bool = True) -> Any:
         """Delegate a computer-use task to Legato's agent to operate an app, fill a form or verify a GUI workflow.
         Pass the task in plain language and an existing desktop_id to continue there. Without one, a successful
         sandbox run returns a new desktop_id. Use it to collect files or continue working, then call desktop_close.
@@ -92,13 +97,15 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         requirements: what must be true at the end, as strings or {id, text, values} with the exact strings it turns
         on (a name, a figure, a file name). The agent keeps them (with a planner or plan mode it cannot finish while one
         is unverified), and the reply gives each one's status and evidence, refused_done and the unverified ids.
-        cloud=True runs the task in a fresh cloud desktop (E2B, or the sandbox legato mcp --cloud names) whatever this server's desktop is, without a desktop_id."""
+        cloud=True runs the task in a fresh cloud desktop (E2B, or the sandbox legato mcp --cloud names) whatever this server's desktop is, without a desktop_id.
+        wait=False starts the task and replies at once with its task_id, so you keep working: desktop_task(task_id)
+        gives its status, and the reply above when it ends; desktop_task_stop(task_id) stops it."""
         start = time.monotonic()
         seeded = seed_requirements(requirements)
         if max_requests_per_task is not None:
             max_requests = max_requests_per_task if max_requests is None else min(max_requests, max_requests_per_task)
         try:
-            limits = _Limits(timeout_s, max_requests=max_requests)
+            limits = _Limits(timeout_s, threading.Event(), max_requests=max_requests)
         except ValueError as e:
             raise ToolError(str(e)) from None
         initial = RunResult(task)
@@ -116,6 +123,18 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
             raise ToolError(no_key() if "legato setup" in str(e) else f"no model for desktop_run_task: {e}") from None
         if choice.missing():
             raise ToolError(no_key(choice))
+        if desktop_id and (busy := [t for t in tasks.running() if t.desktop_id == desktop_id]):
+            raise ToolError(f"task {busy[0].id} is running on desktop {desktop_id}: wait for it with desktop_task, "
+                            "or stop it with desktop_task_stop")
+        if wait:
+            return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial)
+        return start_task(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial)
+
+    def execute(task: str, desktop_id: str | None, cloud: bool, choice: Any, max_steps: int, limits: _Limits,
+                start: float, seeded: list[dict], initial: RunResult,
+                on_open: Any = None) -> Any:
+        """Run the task desktop_run_task checked, on desktop_id or a desktop it opens. on_open(desktop_id): once
+        the desktop is open."""
         if limits.hit(initial):
             initial.wall_s = time.monotonic() - start
             return _task_result(initial, None)
@@ -129,6 +148,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                     return _task_result(initial, None)
                 raise
             desktop_id = (first.content[0].text if NEW_MCP else first[0]).split()[1].rstrip(":")
+        if on_open is not None:
+            on_open(desktop_id)
         try:
             if limits.hit(initial):
                 initial.wall_s = time.monotonic() - start
@@ -181,7 +202,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                          seconds={k: round(v, 3) for k, v in timing.items() if isinstance(v, float)})
             res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, raise_desktop_errors=False,
                             timeout_s=limits.remaining(), record_dir=record_dir,
-                            max_requests=limits.budget.maximum if limits.budget is not None else None, **extra)
+                            max_requests=limits.budget.maximum if limits.budget is not None else None,
+                            cancel=limits.cancel, **extra)
         res.wall_s = time.monotonic() - start
         if res.status == "timeout" and limits.timeout_s is not None:
             res.error = f"the run's time limit ({limits.timeout_s:g} s) ran out"
@@ -195,5 +217,54 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
              status=res.status, done=res.done, actions=res.actions[-50:])
         return res, img
 
+    def start_task(task: str, desktop_id: str | None, cloud: bool, choice: Any, max_steps: int, limits: _Limits,
+                   start: float, seeded: list[dict], initial: RunResult) -> Any:
+        """desktop_run_task(wait=False): the task on a thread, and its task_id at once."""
+
+        def run(t: Task) -> Any:
+            return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial,
+                           on_open=lambda did: setattr(t, "desktop_id", did))
+
+        def failed(t: Task, e: BaseException) -> Any:
+            res = RunResult(task, status="error", error=t.error, wall_s=time.monotonic() - start)
+            return _task_result(res, None)
+        t = tasks.start(task, run, failed, cancel=limits.cancel, desktop_id=desktop_id)
+        return running(t)
+
+    def running(t: Task) -> Any:
+        out = {"status": RUNNING, "answer": "", "seconds": t.seconds, "steps": 0, "error": None, "cost_usd": None,
+               "stats": {}, "task_id": t.id}
+        desk = ""
+        if t.desktop_id:
+            out["desktop_id"] = t.desktop_id
+            desk = f"desktop_id: {t.desktop_id} (desktop_screenshot shows it as the task runs)\n"
+        return run_result(f"status: {RUNNING}\ntask_id: {t.id}\n{desk}It runs while you work: desktop_task gives its "
+                          "status, and its result when it ends; desktop_task_stop stops it.", None, out)
+
+    def desktop_task(task_id: str) -> Any:
+        """A task desktop_run_task(wait=False) started. While it runs: status running, its seconds so far and, once
+        its desktop is open, the desktop_id (desktop_screenshot shows it). When it has ended: the reply
+        desktop_run_task gives."""
+        t = tasks.get(task_id)
+        return running(t) if t.status == RUNNING else t.reply
+
+    def desktop_tasks() -> TasksOutput:
+        """Every task desktop_run_task(wait=False) started on this server, oldest first: task_id, task, status,
+        seconds, desktop_id and, for a task that could not run, its error."""
+        return {"tasks": [t.summary() for t in tasks.all()]}
+
+    def desktop_task_stop(task_id: str) -> str:
+        """Stop a task desktop_run_task(wait=False) started. It ends before its next model call with status
+        cancelled, and a desktop it opened closes."""
+        t = tasks.stop(task_id)
+        if t.status != RUNNING:
+            return f"task {t.id} has already ended: {t.status}"
+        return (f"stopping task {t.id}: it ends before its next model call with status cancelled, and a desktop it "
+                "opened closes; desktop_task gives its result")
+
     desktop_run_task.__annotations__["return"] = RUN_RETURN
+    desktop_task.__annotations__["return"] = RUN_RETURN
     srv.tool(description=f"{first_call}\n{inspect.getdoc(desktop_run_task)}")(_said(desktop_run_task))
+    srv.tool(**_LOOKS)(desktop_task)
+    srv.tool(**_LOOKS)(desktop_tasks)
+    srv.tool()(desktop_task_stop)
