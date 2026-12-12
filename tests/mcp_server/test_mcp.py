@@ -276,7 +276,7 @@ def test_fixed_wait_flag(monkeypatch):
     monkeypatch.setattr(mcp_server.cli, "build_server", lambda factory, **kw: built.update(factory=factory, **kw) or
                         type("S", (), {"run": lambda self: None})())
     mcp_server.main(["--sandbox", "local", "--fixed-wait", "2", "--image-format", "png", "--max-requests-per-task", "5"])
-    assert built["max_requests_per_task"] == 5
+    assert built["max_requests_per_task"] == 5 and built["max_tasks"] == 5
     assert built["factory"]((64, 40))[1].fixed_wait_s == 2.0 and built["image_format"] == "png"
     assert built["cloud_factory"]((64, 40))[1] is cloud_env and cloud_env.fixed_wait_s == 2.0   # cloud=True too
     loaded = []

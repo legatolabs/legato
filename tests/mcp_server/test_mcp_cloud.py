@@ -58,7 +58,7 @@ def scripted(monkeypatch, status="done", answer="42"):
     return ran
 
 
-def test_a_cloud_task_gets_a_fresh_cloud_desktop_whatever_the_servers_desktop_is(monkeypatch):
+def test_a_cloud_task_gets_a_fresh_cloud_desktop_and_closes_it_when_it_ends(monkeypatch):
     a_model(monkeypatch)
     ran = scripted(monkeypatch)
     cloud = Cloud()
@@ -68,12 +68,13 @@ def test_a_cloud_task_gets_a_fresh_cloud_desktop_whatever_the_servers_desktop_is
         tool = next(t for t in await srv.list_tools() if t.name == "desktop_run_task")
         assert "cloud=True" in tool.description
         first = await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True})
-        second = await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True})
+        assert cloud.running == []              # closed once the task ended
+        second = await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "keep": True})
         return first, second
     first, second = asyncio.run(go())
     assert ran == ["cloud-1", "cloud-2"]
-    assert first.structured_content["status"] == "done" and first.structured_content["desktop_id"]
-    assert first.structured_content["desktop_id"] != second.structured_content["desktop_id"]
+    assert first.structured_content["status"] == "done" and "desktop_id" not in first.structured_content
+    assert second.structured_content["desktop_id"] and cloud.running == ["cloud-2"]   # keep=True: for follow-up
     srv.close_left()
     assert cloud.running == []
 
@@ -83,7 +84,7 @@ def test_a_cloud_task_on_a_background_server_still_gets_a_cloud_desktop(monkeypa
     ran = scripted(monkeypatch)
     cloud = Cloud()
     srv = build_server(own_desktop, cloud_factory=cloud, background=lambda app: pytest.fail("opened a Mac window"))
-    r = asyncio.run(srv.call_tool("desktop_run_task", {"task": "t", "cloud": True}))
+    r = asyncio.run(srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "keep": True}))
     assert ran == ["cloud-1"] and r.structured_content["desktop_id"]
     srv.close_left()
 

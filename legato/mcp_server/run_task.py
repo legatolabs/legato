@@ -86,7 +86,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
                          max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None,
                          requirements: list[str | dict] | None = None, cloud: bool = False,
-                         wait: bool = True) -> Any:
+                         wait: bool = True, keep: bool = False) -> Any:
         """Delegate a computer-use task to Legato's agent to operate an app, fill a form or verify a GUI workflow.
         Pass the task in plain language and an existing desktop_id to continue there. Without one, a successful
         sandbox run returns a new desktop_id. Use it to collect files or continue working, then call desktop_close.
@@ -99,7 +99,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         is unverified), and the reply gives each one's status and evidence, refused_done and the unverified ids.
         cloud=True runs the task in a fresh cloud desktop (E2B, or the sandbox legato mcp --cloud names) whatever this server's desktop is, without a desktop_id.
         wait=False starts the task and replies at once with its task_id, so you keep working: desktop_task(task_id)
-        gives its status, and the reply above when it ends; desktop_task_stop(task_id) stops it."""
+        gives its status, and the reply above when it ends; desktop_task_stop(task_id) stops it.
+        A cloud=True desktop closes when its task ends; keep=True keeps it after a successful run, with its desktop_id."""
         start = time.monotonic()
         seeded = seed_requirements(requirements)
         if max_requests_per_task is not None:
@@ -127,14 +128,16 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
             raise ToolError(f"task {busy[0].id} is running on desktop {desktop_id}: wait for it with desktop_task, "
                             "or stop it with desktop_task_stop")
         if wait:
-            return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial)
-        return start_task(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial)
+            return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial,
+                           keep_desktop=keep or not cloud)
+        return start_task(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial,
+                          keep_desktop=keep or not cloud)
 
     def execute(task: str, desktop_id: str | None, cloud: bool, choice: Any, max_steps: int, limits: _Limits,
                 start: float, seeded: list[dict], initial: RunResult,
-                on_open: Any = None) -> Any:
+                on_open: Any = None, keep_desktop: bool = True) -> Any:
         """Run the task desktop_run_task checked, on desktop_id or a desktop it opens. on_open(desktop_id): once
-        the desktop is open."""
+        the desktop is open. keep_desktop: a sandbox it opened stays open after a done run, with its desktop_id."""
         if limits.hit(initial):
             initial.wall_s = time.monotonic() - start
             return _task_result(initial, None)
@@ -160,7 +163,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
             res, img = run_task(desktop_id, task, choice, max_steps, limits, start, seeded)
             if allowed_apps is not None:        # the app in front may be one the client is not allowed to see
                 res.stats["per_app_s"] = {}
-            if new_sandbox and res.status == "done":
+            if new_sandbox and res.status == "done" and keep_desktop:
                 result = _task_result(res, img, desktop_id)
                 close_after = False             # the client now has the ID it needs to retrieve files and close
                 return result
@@ -218,12 +221,12 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         return res, img
 
     def start_task(task: str, desktop_id: str | None, cloud: bool, choice: Any, max_steps: int, limits: _Limits,
-                   start: float, seeded: list[dict], initial: RunResult) -> Any:
+                   start: float, seeded: list[dict], initial: RunResult, keep_desktop: bool) -> Any:
         """desktop_run_task(wait=False): the task on a thread, and its task_id at once."""
 
         def run(t: Task) -> Any:
             return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial,
-                           on_open=lambda did: setattr(t, "desktop_id", did))
+                           on_open=lambda did: setattr(t, "desktop_id", did), keep_desktop=keep_desktop)
 
         def failed(t: Task, e: BaseException) -> Any:
             res = RunResult(task, status="error", error=t.error, wall_s=time.monotonic() - start)

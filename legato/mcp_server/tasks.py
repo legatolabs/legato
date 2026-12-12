@@ -47,12 +47,16 @@ class Task:
                 "status": self.status, "seconds": self.seconds, "desktop_id": self.desktop_id, "error": self.error}
 
 
-class Tasks:
-    """This server's tasks, by id, in the order they started."""
+MAX_RUNNING = 5                           # tasks running at once, by default (legato mcp --max-tasks)
 
-    def __init__(self) -> None:
+
+class Tasks:
+    """This server's tasks, by id, in the order they started; at most `limit` running at once."""
+
+    def __init__(self, limit: int | None = MAX_RUNNING) -> None:
         self.items: dict[str, Task] = {}
         self.lock = threading.Lock()
+        self.limit = limit
 
     def start(self, task: str, run: Callable[[Task], Any], on_error: Callable[[Task, BaseException], Any],
               cancel: threading.Event | None = None, desktop_id: str | None = None) -> Task:
@@ -73,6 +77,11 @@ class Tasks:
             with self.lock:
                 t.reply, t.status, t.ended = reply, status, time.monotonic()
         with self.lock:
+            running = [x.id for x in self.items.values() if x.status == RUNNING]
+            if self.limit is not None and len(running) >= self.limit:
+                raise ToolError(f"{len(running)} tasks are running ({', '.join(running)}), the most this server runs "
+                                "at once (legato mcp --max-tasks): wait for one with desktop_task, or stop one with "
+                                "desktop_task_stop")
             self.items[t.id] = t
         threading.Thread(target=go, name=f"legato-task-{t.id}", daemon=True).start()
         return t

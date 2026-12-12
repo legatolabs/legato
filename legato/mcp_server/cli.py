@@ -21,6 +21,8 @@ def add_screen_options(ap: argparse.ArgumentParser) -> None:
                                                    "under DIR/<desktop_id>/")
     ap.add_argument("--max-requests-per-task", type=int, metavar="N",
                     help="send at most N model HTTP requests per desktop_run_task invocation, including retries")
+    ap.add_argument("--max-tasks", type=int, metavar="N", default=5,
+                    help="run at most N desktop_run_task(wait=False) tasks at once (default 5)")
     ap.add_argument("--image-format", choices=("jpeg", "png"), default="jpeg",
                     help="screenshots the agent gets: jpeg (default, about a fifth of the bytes) or png (lossless)")
     ap.add_argument("--fixed-wait", type=float, metavar="S",
@@ -55,6 +57,8 @@ def connect(options: argparse.Namespace) -> NoReturn:
         guest_args.extend(["--fixed-wait", str(options.fixed_wait)])
     if options.max_requests_per_task is not None:
         guest_args.extend(["--max-requests-per-task", str(options.max_requests_per_task)])
+    if options.max_tasks != 5:
+        guest_args.extend(["--max-tasks", str(options.max_tasks)])
     if options.yes:
         guest_args.append("--yes")
     command = 'exec "$HOME/.legato-vm/bin/python" -I -m legato.mac_vm ' + shlex.join(guest_args)
@@ -85,6 +89,8 @@ def main(argv=None) -> int:
                     help="macOS background mode: allow an installed app by name or bundle identifier and disable "
                          "desktop_shell. Repeat for more apps; the first is the default for new desktops.")
     a = ap.parse_args(argv)
+    if a.max_tasks < 1:
+        ap.error("--max-tasks must be a positive integer")
     if a.max_requests_per_task is not None and a.max_requests_per_task < 0:
         ap.error("--max-requests-per-task must be a nonnegative integer")
     if a.mac_vm is not None:
@@ -156,7 +162,7 @@ def main(argv=None) -> int:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None,
-                              cloud_factory=cloud)
+                              cloud_factory=cloud, max_tasks=a.max_tasks)
     except ValueError as e:
         ap.error(str(e))
     _exit_on_hangup(getattr(server, "close_left", lambda: None))

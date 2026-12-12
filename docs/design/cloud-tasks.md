@@ -22,7 +22,7 @@ agent keeps working, checks on the task later and gets its result. The desktop c
 ```text
 $ legato setup --cloud                   # once, in a terminal: asks for the E2B key and saves it
 
-desktop_run_task(task="...", cloud=True, wait=False)  -> task_id (and a live view link)
+desktop_run_task(task="...", cloud=True, wait=False)  -> task_id
 desktop_tasks()                                       -> every task: status, seconds, desktop
 desktop_task(task_id)                                 -> status; when finished, the same reply desktop_run_task gives
 desktop_task_stop(task_id)                            -> ends the task and closes its desktop
@@ -70,9 +70,9 @@ desktop_task_stop(task_id)                            -> ends the task and close
 
 ### Live view
 
-- An E2B task starts the desktop's view-only stream with a password and returns its link as `live_url`, so a person
-  can watch. The link includes the password, so anyone with it can watch but not control the desktop. A desktop
-  without a stream returns no link.
+- Later. E2B's stream link opens view only, but that is the viewer's setting: the desktop still takes input from
+  anyone with the link. A link needs a stream that refuses viewer input (x11vnc `-viewonly`) and a test against a
+  real E2B desktop. Until then, `desktop_screenshot` on a task's `desktop_id` shows how it is going.
 
 ### Codex
 
@@ -101,7 +101,7 @@ Each is a separate pull request:
 3. Codex: `tool_timeout_sec` from `legato setup --mcp codex`.
 4. `desktop_run_task(cloud=True)` and `build_server(cloud_factory=...)`.
 5. `wait=False`, `desktop_task`, `desktop_tasks` and `desktop_task_stop` (`legato/mcp_server/tasks.py`).
-6. The 5-task limit, closing a cloud task's desktop when it ends (`keep=True`), and `live_url`.
+6. The 5-task limit, closing a cloud task's desktop when it ends (`keep=True`).
 
 ## Tests
 
