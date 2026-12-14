@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Background mode works in Firefox.** Legato runs a Firefox of its own, with its own profile
+  (`~/.config/legato/browsers/firefox`), as a process apart from yours: keys posted to Firefox go to its active
+  window, which in your Firefox could be yours. Sign in to a site there once and it stays signed in. Chrome and other
+  browsers are still refused.
+
 ## 0.3.11
 
 - **`test-your-app` skill:** after changing an app, a coding agent opens it with Legato, checks the change the way a

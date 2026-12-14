@@ -7,7 +7,7 @@ import threading
 import time
 from typing import Any
 
-from legato.desktops.background.common import _same, _str, _url
+from legato.desktops.background.common import FIREFOX, _same, _str, _url
 from legato.desktops.background.stall import _mark, _theirs, _unmark
 from legato.desktops.env import DesktopError
 
@@ -83,6 +83,8 @@ class Windows:
         """Open a window of its own: the app's cmd+N menu item when it makes a fresh window or document. An app that
         just started gets a moment for its menu bar (a restored window of the person's must not be taken instead)."""
         until = getattr(self.m, "window_until", 0.0)
+        if getattr(self.m, "profile", None) is not None and getattr(self.m, "launched", False) and self._take_first():
+            return
         item = self._menu_item("n", 0)
         while item is None and time.monotonic() < min(until, time.monotonic() + 10.0):
             time.sleep(0.25)
@@ -97,6 +99,23 @@ class Windows:
             if kind == "window":
                 self.opened.append(made)
                 self.fresh = made
+
+    def _take_first(self) -> bool:
+        """A Firefox of its own that Legato just started: its first window is this desktop's, rather than a second
+        one beside it that could leave the keys with the first. True once it is taken."""
+        end = max(time.monotonic() + 5.0, getattr(self.m, "window_until", 0.0))
+        while time.monotonic() < end:
+            for el in self.m.attr(self.m.app, "AXWindows") or []:
+                frame = self.m.frame(el)
+                for w in self.m.windows():
+                    if w["layer"] == 0 and frame is not None and _same(frame, w):
+                        self._claim(w["id"])
+                        self._ax[w["id"]] = el
+                        self.opened.append(el)
+                        self.fresh, self.kind = el, "window"
+                        return True
+            time.sleep(0.2)
+        return False
 
     def _make_window(self, item: Any) -> Any:
         """Press `item` (New Window, New) and take the window it opens as this desktop's: its Accessibility element,
@@ -357,12 +376,18 @@ class Windows:
 
     def _load(self, win: Any, url: str, previous: str, deadline: float) -> bool:
         """Type `url` into `win`'s address field and confirm it; True once its page has loaded and has the focus (so
-        clicks and keys reach the page at once, not the address field)."""
-        field = self._find_role(win, "AXTextField", limit=500)
+        clicks and keys reach the page at once, not the address field). Firefox's address field is a combo box with
+        no AXConfirm: it gets a Return key, posted to a Firefox whose windows are all Legato's."""
+        firefox = bool(FIREFOX.match(self.app.strip()))
+        field = self._find_role(win, "AXComboBox" if firefox else "AXTextField", limit=500)
         if field is None:
             return False
         self.m.set(field, "AXFocused", True)
-        if not (self.m.set(field, "AXValue", url) and self.m.perform(field, "AXConfirm")):
+        if not self.m.set(field, "AXValue", url):
+            return False
+        if firefox and getattr(self.m, "profile", None) is not None:
+            self.m.key(36)                        # Return
+        elif not self.m.perform(field, "AXConfirm"):
             return False
         return self._wait_page(win, url, previous, deadline, allow_fallback=True)
 

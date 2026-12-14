@@ -8,7 +8,7 @@ from typing import Any
 
 from legato import safety
 from legato.actions import Action
-from legato.desktops.background.common import CHROMIUM, ROLE_NAMES, TEXT_ROLES, _same, _str
+from legato.desktops.background.common import CHROMIUM, FIREFOX, ROLE_NAMES, TEXT_ROLES, _same, _str
 from legato.desktops.env import DesktopError
 
 # macOS virtual key codes (ANSI layout) for the names LocalEnv.key() produces
@@ -141,7 +141,8 @@ class Input:
         spent 2.5 minutes retyping a list against it). A field's newlines stay Return presses, which submit it. Not
         in a browser (a web page's scripts listen for keys), a secure field, or an app whose text doesn't change when
         asked (it then gets keys). Returns what is left to type as keys."""
-        if not text or self.app.strip().lower() in ("safari", "com.apple.safari") or CHROMIUM.search(self.app):
+        if not text or self.app.strip().lower() in ("safari", "com.apple.safari") or CHROMIUM.search(self.app) \
+                or FIREFOX.match(self.app.strip()):
             return text
         el = self.m.attr(self.m.app, "AXFocusedUIElement")
         role = self.m.attr(el, "AXRole") if el is not None else None

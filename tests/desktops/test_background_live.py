@@ -195,7 +195,7 @@ def wait_for(log, pred, s=8.0):
     return False
 
 
-BROWSERS = ["Safari"]          # the only background browser: others are refused (legato.desktops.background.other_browser)
+BROWSERS = ["Safari"]          # Firefox works too, as a copy of its own; others are refused (other_browser)
 
 
 @pytest.fixture(params=BROWSERS)

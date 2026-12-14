@@ -445,15 +445,15 @@ def default_browser() -> str | None:
     return Path(out).stem or None
 
 
-# The browsers background mode works in. Others are refused (legato.desktops.background.other_browser): in Firefox a run's
-# keys and screenshots reached the person's own window (24 Nov 2026), and from Chrome 158 pressing a web page's
-# elements through Accessibility reports success and does nothing.
-BROWSERS_TESTED = ("Safari",)
+# The browsers background mode works in (Firefox as a copy of its own, legato.desktops.background.mac.MacApp). Others
+# are refused (legato.desktops.background.other_browser): from Chrome 158 pressing a web page's elements through
+# Accessibility reports success and does nothing.
+BROWSERS_TESTED = ("Safari", "Firefox")
 
 
 def pick_app(task: str, cfg: Config | None = None) -> str:
     """The app background mode works in for this task: the saved one, else the one the task names, else the default
-    browser if background mode works in it (only Safari today), else Safari. A task that names another browser gets
+    browser if background mode works in it (Safari or Firefox), else Safari. A task that names another browser gets
     it, and background mode then refuses it with the reason."""
     cfg = cfg or load()
     browser = default_browser()

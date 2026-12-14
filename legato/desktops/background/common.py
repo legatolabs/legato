@@ -13,6 +13,7 @@ ROLE_NAMES = {"AXStaticText": "text", "AXTextField": "textbox", "AXTextArea": "t
 
 
 CHROMIUM = re.compile(r"chrom|brave|edge|vivaldi|opera|arc\b", re.I)    # their pages ignore background presses
+FIREFOX = re.compile(r"^(firefox|org\.mozilla\.firefox)$", re.I)     # Legato runs a Firefox of its own (MacApp)
 
 
 def _same(f: tuple | None, w: dict) -> bool:
