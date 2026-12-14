@@ -195,7 +195,7 @@ def wait_for(log, pred, s=8.0):
     return False
 
 
-BROWSERS = ["Safari"]          # Firefox works too, as a copy of its own; others are refused (other_browser)
+BROWSERS = ["Safari"]          # Firefox and Chrome work too, as a copy of their own; others are refused
 
 
 @pytest.fixture(params=BROWSERS)

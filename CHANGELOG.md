@@ -4,8 +4,10 @@
 
 - **Background mode works in Firefox.** Legato runs a Firefox of its own, with its own profile
   (`~/.config/legato/browsers/firefox`), as a process apart from yours: keys posted to Firefox go to its active
-  window, which in your Firefox could be yours. Sign in to a site there once and it stays signed in. Chrome and other
-  browsers are still refused.
+  window, which in your Firefox could be yours. Sign in to a site there once and it stays signed in.
+- **Background mode works in Chrome.** The same way, with its own profile (`~/.config/legato/browsers/chrome`). Since
+  Chrome 158 a page ignores Accessibility presses and keys posted from the back, so Legato's Chrome takes clicks,
+  typing, keys, scrolling and page loads over its DevTools port (127.0.0.1 only). Other browsers are still refused.
 
 ## 0.3.11
 

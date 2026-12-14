@@ -562,13 +562,13 @@ def test_mcp_background_desktop_defaults_to_the_browser_and_reports_the_window(m
     from legato.mcp_server import build_server
     m = FakeMac()
     opened = []
-    monkeypatch.setattr(config, "default_browser", lambda: "Google Chrome")
+    monkeypatch.setattr(config, "default_browser", lambda: "Brave Browser")
     srv = build_server(lambda res: (_ for _ in ()).throw(AssertionError("no full-screen desktop")),
                        background=lambda app: opened.append(app) or BackgroundEnv(app, mac=m, confirm=None))
 
     async def call(name, **args):
         return await srv.call_tool(name, args)
-    asyncio.run(call("desktop_open"))                       # no app: Safari (Chrome 158 ignores background clicks)
+    asyncio.run(call("desktop_open"))                       # no app: Safari (background mode refuses Brave)
     assert opened == ["Safari"]
     out = asyncio.run(call("desktop_open", app="TextEdit"))
     text = out.content[0].text
@@ -1534,19 +1534,21 @@ def test_a_capture_always_takes_its_window_even_when_the_list_misses_it_for_a_mo
     m.windows = listed
 
 
-def test_browsers_other_than_safari_and_firefox_are_refused_in_a_window_of_their_own():
+def test_browsers_other_than_safari_firefox_and_chrome_are_refused_in_a_window_of_their_own():
     """Firefox (24 Nov 2026): a run's screenshots and keys reached the person's own Firefox window and changed its
-    selected tab, though the window it had opened was its own. Firefox now runs as a process of its own (below); other
-    browsers are still refused. window="front" (the front window, on purpose) is still allowed."""
+    selected tab, though the window it had opened was its own. Firefox and Chrome now run as a process of their own
+    (below); other browsers are still refused. window="front" (the front window, on purpose) is still allowed."""
     from legato.desktops.background import other_browser
-    for app in ("Google Chrome", "Brave Browser", "Microsoft Edge", "Arc", "com.google.Chrome"):
+    for app in ("Brave Browser", "Microsoft Edge", "Arc", "Chromium"):
         assert other_browser(app), app
-        with pytest.raises(DesktopStartError, match=f"Safari and Firefox, not {re.escape(app)}.*--app Safari"):
+        with pytest.raises(DesktopStartError, match=f"Safari, Firefox and Chrome, not {re.escape(app)}.*--app Safari"):
             BackgroundEnv(app, mac=FakeMac(), confirm=None)
     for app in ("Safari", "com.apple.Safari", "TextEdit", "Calculator", "Knowledge Base", "Research"):
         assert not other_browser(app), app
-    BackgroundEnv("Firefox", mac=FakeMac(), confirm=None)
-    BackgroundEnv("Google Chrome", mac=FakeMac(), confirm=None, window="front")
+    for app in ("Firefox", "Google Chrome", "com.google.Chrome"):
+        assert other_browser(app), app
+        BackgroundEnv(app, mac=FakeMac(), confirm=None)
+    BackgroundEnv("Brave Browser", mac=FakeMac(), confirm=None, window="front")
 
 
 def test_firefox_runs_as_a_process_of_its_own(monkeypatch, tmp_path):
@@ -1554,13 +1556,15 @@ def test_firefox_runs_as_a_process_of_its_own(monkeypatch, tmp_path):
     with its own profile (`open -n ... -profile DIR --no-remote`), and finds it by that profile, not by the app name."""
     import legato.desktops.background as bg
     monkeypatch.setenv("LEGATO_CONFIG", str(tmp_path / "config.json"))
-    prof = bg.firefox_profile()
+    prof = bg.browser_profile("firefox")
     assert prof == tmp_path / "browsers" / "firefox" and "checkDefaultBrowser" in (prof / "user.js").read_text()
     made = {}
     monkeypatch.setattr(bg.sys, "platform", "darwin")
     monkeypatch.setattr(bg, "MacApp", lambda app, launch_s, profile: made.update(app=app, profile=profile) or FakeMac())
     BackgroundEnv("Firefox", confirm=None)
     assert made == {"app": "Firefox", "profile": prof}
+    BackgroundEnv("Google Chrome", confirm=None)
+    assert made == {"app": "Google Chrome", "profile": tmp_path / "browsers" / "chrome"}
     BackgroundEnv("TextEdit", confirm=None)
     assert made["profile"] is None
 
@@ -1738,3 +1742,184 @@ def test_focus_window_is_its_own_window_or_a_refusal():
     assert e.focus_window("textedit.app") == "focused TextEdit"
     said = e.focus_window("Finder")
     assert said.startswith("not available in background mode") and "TextEdit" in said and "Finder" in said
+
+
+# ------------------------------------------------------------ a Chrome of its own, driven over DevTools
+class FakeDevTools:
+    """legato.desktops.background.cdp.DevTools, recording each call. Navigating loads the page at once."""
+
+    def __init__(self, page):
+        self.page, self.calls = page, []
+
+    def click(self, url, x, y, *, button="left", count=1, modifiers=0):
+        self.calls.append(("click", url, x, y, button, count, modifiers))
+
+    def wheel(self, url, x, y, dx, dy):
+        self.calls.append(("wheel", url, x, y, dx, dy))
+
+    def insert_text(self, url, text):
+        self.calls.append(("text", url, text))
+
+    def key(self, url, name, modifiers=0):
+        self.calls.append(("key", url, name, modifiers))
+
+    def navigate(self, url, to):
+        self.calls.append(("navigate", url, to))
+        self.page.extra = {"AXURL": to, "AXLoaded": True}
+
+
+def chrome():
+    """A Chrome of its own: window 7 at (100, 50), its page from (100, 90), the keyboard focus in a page field."""
+    m = FakeMac()
+    win = El("AXWindow", frame=(100.0, 50.0, 400.0, 300.0))
+    page = El("AXWebArea", win, frame=(100.0, 90.0, 400.0, 260.0))
+    page.extra = {"AXURL": "https://example.test/", "AXLoaded": True}
+    field = El("AXTextField", page, frame=(110.0, 100.0, 100.0, 20.0))
+    bar = El("AXTextField", El("AXToolbar", win), frame=(150.0, 60.0, 200.0, 20.0))
+    m.app.extra = {"AXWindows": [win], "AXFocusedUIElement": field}
+    m.devtools = FakeDevTools(page)
+    m.key = lambda *a, **k: pytest.fail("Chrome takes no posted keys from the back")
+    e = BackgroundEnv("Google Chrome", mac=m, confirm=None)
+    e.waiter.rules = {k: {**v, "floor": 0, "quiet": 0, "cap": 0.2, "min_same": 1, "poll": 0.01}
+                      for k, v in e.waiter.rules.items()}
+    return e, m, page, bar
+
+
+def test_chrome_clicks_and_scrolls_a_page_over_devtools_in_page_pixels():
+    """Chrome 158 ignores Accessibility presses on a page: its own Chrome gets mouse events over DevTools, at the
+    point's place in the page (window point (50, 100) is screen (150, 150), the page starts at (100, 90))."""
+    e, m, page, _ = chrome()
+    e.act(Action(type="click", x=50, y=100))
+    e.act(Action(type="double_click", x=50, y=100))
+    e.act(Action(type="right_click", x=50, y=100))
+    e.act(Action(type="scroll", x=50, y=100, direction="up", amount=2))
+    url = "https://example.test/"
+    assert m.devtools.calls == [("click", url, 50.0, 60.0, "left", 1, 0), ("click", url, 50.0, 60.0, "left", 2, 0),
+                                ("click", url, 50.0, 60.0, "right", 1, 0), ("wheel", url, 50.0, 60.0, 0.0, -200.0)]
+    assert m.performed == []                                  # nothing pressed through Accessibility
+
+
+def test_chrome_typing_and_keys_go_to_the_page_over_devtools():
+    e, m, _, _ = chrome()
+    e.act(Action(type="type", text="hi\nthere"))
+    e.act(Action(type="key", keys="tab"))
+    e.act(Action(type="key", keys="cmd+a"))
+    url = "https://example.test/"
+    assert m.devtools.calls == [("text", url, "hi"), ("key", url, "enter", 0), ("text", url, "there"),
+                                ("key", url, "tab", 0), ("key", url, "a", 4)]
+
+
+def test_chrome_address_field_goes_where_it_says():
+    """Typed into Chrome's own address field and confirmed: the tab is navigated over DevTools (an address, else a
+    search), since Return posted to Chrome in the back does nothing."""
+    e, m, page, bar = chrome()
+    m.app.extra["AXFocusedUIElement"] = bar
+    e.act(Action(type="type", text="example.org/a\n"))
+    assert bar.value == "example.org/a" and m.devtools.calls[-1] == ("navigate", "https://example.test/",
+                                                                     "https://example.org/a")
+    bar.value = "cats and dogs"
+    e.act(Action(type="key", keys="enter"))
+    assert m.devtools.calls[-1][2] == "https://www.google.com/search?q=cats+and+dogs"
+    with pytest.raises(safety.Unavailable, match="own fields take no keys"):
+        e._exec(Action(type="key", keys="backspace"))
+
+
+def test_chrome_opens_a_url_in_its_tab_over_devtools():
+    e, m, page, _ = chrome()
+    m.open_url = lambda url: pytest.fail("open -a would reach the person's Chrome")
+    e.fresh = m.app.extra["AXWindows"][0]
+    e.open_url("https://example.test/form")
+    assert m.devtools.calls == [("navigate", "https://example.test/", "https://example.test/form")]
+    assert page.focused is True
+
+
+def test_chrome_runs_with_its_own_profile_and_devtools_port(monkeypatch, tmp_path):
+    import legato.desktops.background as bg
+    prof = tmp_path / "chrome"
+    prof.mkdir()
+    (prof / "DevToolsActivePort").write_text("9222\n/devtools/browser/x")           # from a past run
+    app = bg.mac.MacApp.__new__(bg.mac.MacApp)
+    app.name, app.flag, app.profile = "Google Chrome", "-a", prof
+    ran = []
+    monkeypatch.setattr(app, "_find", lambda: 88)
+    monkeypatch.setattr(bg.mac.subprocess, "run", lambda cmd, **k: ran.append(cmd))
+    assert app._launch(5) == 88
+    assert ran == [["open", "-n", "-g", "-a", "Google Chrome", "--args", f"--user-data-dir={prof}", "--no-first-run",
+                    "--no-default-browser-check", "--remote-debugging-port=0"]]
+    assert not (prof / "DevToolsActivePort").exists()         # a stale port is never used
+
+
+def test_devtools_speaks_websocket_to_chrome(tmp_path):
+    """The DevTools client against a local server that speaks the protocol: the tab is chosen by its URL, a call gets
+    its own reply (an event before it is skipped), and Select All carries its editing command."""
+    import base64
+    import hashlib
+    import json
+    import socket
+    import struct
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from legato.desktops.background.cdp import DevTools
+
+    got = []
+    ws = socket.socket()
+    ws.bind(("127.0.0.1", 0))
+    ws.listen(1)
+    ws_port = ws.getsockname()[1]
+
+    def frame(text):
+        data = text.encode()
+        return bytes([0x81, 126]) + struct.pack(">H", len(data)) + data if len(data) >= 126 else \
+            bytes([0x81, len(data)]) + data
+
+    def serve_ws():
+        c, _ = ws.accept()
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += c.recv(4096)
+        key = next(l.split(b": ")[1] for l in head.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key"))
+        accept = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+        c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+        for _ in range(4):
+            b0, b1 = c.recv(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", c.recv(2))[0]
+            mask = c.recv(4)
+            data = b""
+            while len(data) < n:
+                data += c.recv(n - len(data))
+            msg = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+            got.append(msg)
+            c.sendall(frame(json.dumps({"method": "Page.loadEventFired", "params": {"pad": "x" * 200}})))
+            c.sendall(frame(json.dumps({"id": msg["id"], "result": {}})))
+        c.close()
+
+    class Pages(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps([{"type": "page", "id": "A", "url": "https://other.test/",
+                                "webSocketDebuggerUrl": "ws://127.0.0.1:1/devtools/page/A"},
+                               {"type": "page", "id": "B", "url": "https://mine.test/",
+                                "webSocketDebuggerUrl": f"ws://127.0.0.1:{ws_port}/devtools/page/B"}]).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    http = HTTPServer(("127.0.0.1", 0), Pages)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    threading.Thread(target=serve_ws, daemon=True).start()
+    (tmp_path / "DevToolsActivePort").write_text(f"{http.server_port}\n/devtools/browser/x")
+    dt = DevTools(tmp_path)
+    dt.insert_text("https://mine.test", "hello")
+    dt.key("https://mine.test/", "a", 4)
+    dt.navigate("https://mine.test/", "https://next.test/")       # Page.navigate's own `url` parameter
+    http.shutdown()
+    assert got[0]["method"] == "Input.insertText" and got[0]["params"] == {"text": "hello"}
+    assert got[1]["params"]["commands"] == ["selectAll"] and got[1]["params"]["type"] == "rawKeyDown"
+    assert got[2]["params"]["type"] == "keyUp"
+    assert got[3] == {"id": 4, "method": "Page.navigate", "params": {"url": "https://next.test/"}}
+    dt.close()

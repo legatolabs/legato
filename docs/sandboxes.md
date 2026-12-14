@@ -143,10 +143,11 @@ agent.run("Sign up with the name Ada Lovelace", env)
   hidden with Cmd+H is shown again (behind your app); the agent's own Cmd+H and Cmd+M are not run, nor its clicks on the
   window's close, minimize and zoom buttons.
 - **One app per task.** A task that moves between apps needs the whole screen (`--screen`).
-- **Browsers:** Safari and Firefox. Firefox runs as a copy of its own with Legato's profile
-  (`~/.config/legato/browsers/firefox`), apart from your Firefox, so its keys can't reach your windows; sign in to a
-  site there once and it stays signed in. Other browsers are refused in the background for now: Chrome 158 and later
-  ignore background clicks on a web page's elements. Use them with `--screen`.
+- **Browsers:** Safari, Firefox and Chrome. Firefox and Chrome run as a copy of their own with Legato's profile
+  (`~/.config/legato/browsers/firefox` or `.../chrome`), apart from yours, so its keys can't reach your windows; sign
+  in to a site there once and it stays signed in. Legato's Chrome takes clicks, typing and scrolling over its DevTools
+  port (127.0.0.1 only, so programs on this Mac can drive it too), since Chrome 158 ignores background clicks on a
+  page. Other browsers are refused in the background for now. Use them with `--screen`.
 - Your stop signals (a corner, Escape) don't apply, since the mouse and keyboard are yours: stop it from the program
   that runs it. Risky keys and typed commands still wait for your yes.
 - **Tested** with `tests/desktops/test_background.py` (any OS) and, on a Mac, `LEGATO_TEST_BACKGROUND=1 pytest

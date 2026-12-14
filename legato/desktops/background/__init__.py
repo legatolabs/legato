@@ -35,9 +35,9 @@ from typing import Any
 
 from legato import safety
 from legato.desktops.background.capture import Capture
-from legato.desktops.background.common import FIREFOX, _str
+from legato.desktops.background.common import _str, own_browser
 from legato.desktops.background.input import Input
-from legato.desktops.background.mac import BUNDLE_ID, MacApp, bundle_id_for_name, firefox_profile  # noqa: F401
+from legato.desktops.background.mac import BUNDLE_ID, MacApp, browser_profile, bundle_id_for_name  # noqa: F401
 from legato.desktops.background.windows import Windows, other_browser
 from legato.desktops.env import DesktopError, DesktopStartError, Env
 from legato.desktops.local import LocalEnv
@@ -60,12 +60,12 @@ class BackgroundEnv(Windows, Capture, Input, LocalEnv):
                  window: str = "own"):
         if mac is None and sys.platform != "darwin":
             raise DesktopStartError("background mode is macOS only: use legato.local() or a sandbox elsewhere")
-        own_firefox = window == "own" and bool(FIREFOX.match(app.strip()))
-        if window == "own" and other_browser(app) and not own_firefox:
+        own = own_browser(app) if window == "own" else None
+        if window == "own" and other_browser(app) and own is None:
             raise DesktopStartError(
-                f"background mode works in Safari and Firefox, not {app} yet: in {app} its keys and screenshots can "
-                f"reach your own {app} windows instead of the one it opens. Use Safari or Firefox (--app Safari, or "
-                "app=\"Safari\"), or the whole screen (--screen)")
+                f"background mode works in Safari, Firefox and Chrome, not {app} yet: in {app} its keys and screenshots "
+                f"can reach your own {app} windows instead of the one it opens. Use Safari (--app Safari, or "
+                "app=\"Safari\"), Firefox or Chrome, or the whole screen (--screen)")
         self._check_mac_input = mac is None
         self.mac = True                       # LocalEnv: Ctrl shortcuts are sent as Cmd
         self.mac_cmd = mac_cmd
@@ -79,8 +79,9 @@ class BackgroundEnv(Windows, Capture, Input, LocalEnv):
         self.mackeys = self.macmouse = None
         self.wait_scope, self.wait = "app", "screen"
         self.confirm = safety.default_confirm() if confirm == "auto" else confirm
-        # Firefox gives posted keys to its active window, which can be the person's: Legato runs a Firefox of its own
-        self.m = mac or MacApp(app, launch_s=launch_s, profile=firefox_profile() if own_firefox else None)
+        # Firefox and Chrome give posted keys to their active window, which can be the person's: Legato runs a copy of
+        # its own (Chrome's then driven over DevTools, legato.desktops.background.cdp)
+        self.m = mac or MacApp(app, launch_s=launch_s, profile=browser_profile(own) if own else None)
         self.app = app
         self.win: dict | None = None          # the window the latest screenshot showed
         self._kinds: dict[int, bool] = {}     # window id: is it a real window (True) or a bubble (False)
