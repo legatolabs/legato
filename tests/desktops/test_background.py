@@ -1280,6 +1280,28 @@ def test_a_page_opens_in_a_window_of_its_own_ready_for_clicks_and_closes_with_th
     assert m.closed == [new]
 
 
+def test_firefox_loads_a_page_through_its_address_combo_box_and_return():
+    """Firefox's address field is a combo box with no AXConfirm: the URL is set in it and confirmed with Return, posted
+    to a Firefox whose windows are all Legato's. Loading it with `open -a Firefox` would reach the person's Firefox."""
+    m = FakeMac()
+    m.profile = "/p/firefox"
+    win = El("AXWindow", frame=(100.0, 50.0, 400.0, 300.0))
+    combo = El("AXComboBox", El("AXToolbar", win))
+    m.app.extra = {"AXWindows": [win]}
+    m.launched = True
+
+    def key(code, flags=0, char=None):
+        m.keys.append((code, flags, char))
+        if code == 36:
+            El("AXWebArea", win).extra = {"AXURL": combo.value, "AXLoaded": True}
+    m.key = key
+    m.open_url = lambda url: pytest.fail("open -a Firefox reaches the person's Firefox")
+    e = BackgroundEnv("Firefox", mac=m, confirm=None)
+    e.open_url("https://example.test/form")
+    assert combo.value == "https://example.test/form" and m.keys == [(36, 0, None)]
+    assert e._find_role(win, "AXWebArea").focused
+
+
 def test_a_browser_whose_new_window_does_not_load_gets_the_url_as_a_tab_as_before():
     m = Browser(navigates=False)
     e = BackgroundEnv("Safari", mac=m, confirm=None)
@@ -1512,19 +1534,85 @@ def test_a_capture_always_takes_its_window_even_when_the_list_misses_it_for_a_mo
     m.windows = listed
 
 
-def test_browsers_other_than_safari_are_refused_in_a_window_of_their_own():
+def test_browsers_other_than_safari_and_firefox_are_refused_in_a_window_of_their_own():
     """Firefox (24 Nov 2026): a run's screenshots and keys reached the person's own Firefox window and changed its
-    selected tab, though the window it had opened was its own. Until that is pinned down, only Safari is a background
-    browser; window="front" (the front window, on purpose) is still allowed."""
+    selected tab, though the window it had opened was its own. Firefox now runs as a process of its own (below); other
+    browsers are still refused. window="front" (the front window, on purpose) is still allowed."""
     from legato.desktops.background import other_browser
-    for app in ("Firefox", "Google Chrome", "Brave Browser", "Microsoft Edge", "Arc", "org.mozilla.firefox",
-                "com.google.Chrome"):
+    for app in ("Google Chrome", "Brave Browser", "Microsoft Edge", "Arc", "com.google.Chrome"):
         assert other_browser(app), app
-        with pytest.raises(DesktopStartError, match=f"works in Safari, not {re.escape(app)}.*--app Safari"):
+        with pytest.raises(DesktopStartError, match=f"Safari and Firefox, not {re.escape(app)}.*--app Safari"):
             BackgroundEnv(app, mac=FakeMac(), confirm=None)
     for app in ("Safari", "com.apple.Safari", "TextEdit", "Calculator", "Knowledge Base", "Research"):
         assert not other_browser(app), app
-    BackgroundEnv("Firefox", mac=FakeMac(), confirm=None, window="front")
+    BackgroundEnv("Firefox", mac=FakeMac(), confirm=None)
+    BackgroundEnv("Google Chrome", mac=FakeMac(), confirm=None, window="front")
+
+
+def test_firefox_runs_as_a_process_of_its_own(monkeypatch, tmp_path):
+    """Keys posted to Firefox go to its active window, which can be the person's: Legato starts a Firefox of its own
+    with its own profile (`open -n ... -profile DIR --no-remote`), and finds it by that profile, not by the app name."""
+    import legato.desktops.background as bg
+    monkeypatch.setenv("LEGATO_CONFIG", str(tmp_path / "config.json"))
+    prof = bg.firefox_profile()
+    assert prof == tmp_path / "browsers" / "firefox" and "checkDefaultBrowser" in (prof / "user.js").read_text()
+    made = {}
+    monkeypatch.setattr(bg.sys, "platform", "darwin")
+    monkeypatch.setattr(bg, "MacApp", lambda app, launch_s, profile: made.update(app=app, profile=profile) or FakeMac())
+    BackgroundEnv("Firefox", confirm=None)
+    assert made == {"app": "Firefox", "profile": prof}
+    BackgroundEnv("TextEdit", confirm=None)
+    assert made["profile"] is None
+
+    app = bg.mac.MacApp.__new__(bg.mac.MacApp)
+    app.name, app.flag, app.profile = "Firefox", "-a", prof
+    ran = []
+    monkeypatch.setattr(app, "_find", lambda: 77)
+    monkeypatch.setattr(bg.mac.subprocess, "run", lambda cmd, **k: ran.append(cmd))
+    assert app._launch(5) == 77 and app.launched
+    assert ran == [["open", "-n", "-g", "-a", "Firefox", "--args", "-profile", str(prof), "--no-remote"]]
+    app.reopen()                                  # `open -a Firefox` would reach the person's Firefox
+    assert len(ran) == 1
+    with pytest.raises(DesktopError, match="your Firefox"):
+        app.open_url("https://example.com")
+    assert len(ran) == 1
+
+
+def test_its_own_firefox_is_found_by_its_profile(monkeypatch):
+    """The person's Firefox has the same name and bundle id: only the one started with Legato's profile is its own."""
+    import sys
+    import types
+    import legato.desktops.background as bg
+    apps = [types.SimpleNamespace(processIdentifier=lambda p=p: p) for p in (10, 20)]
+    monkeypatch.setitem(sys.modules, "AppKit", types.SimpleNamespace(NSRunningApplication=types.SimpleNamespace(
+        runningApplicationsWithBundleIdentifier_=lambda bid: apps)))
+    cmds = {"10": "/Applications/Firefox.app/Contents/MacOS/firefox\n",
+            "20": "/Applications/Firefox.app/Contents/MacOS/firefox -profile /p/firefox --no-remote\n"}
+    monkeypatch.setattr(bg.mac.subprocess, "run", lambda cmd, **k: types.SimpleNamespace(stdout=cmds[cmd[-1]]))
+    app = bg.MacApp.__new__(bg.MacApp)
+    app.name, app.flag, app.profile, app._bid = "Firefox", "-a", "/p/firefox", "org.mozilla.firefox"
+    assert app._find() == 20
+    apps.pop()
+    assert app._find() is None                    # only the person's is running: start one
+
+
+def test_a_firefox_it_started_works_in_its_first_window():
+    """A Firefox of its own that Legato just started: its first window is the desktop's, not a second one beside it
+    (the keys could stay with the first)."""
+    m = FakeMac()
+    m.profile, m.launched = "/p/firefox", True
+    m.app.extra = {"AXWindows": [El("AXWindow", frame=(100.0, 50.0, 400.0, 300.0))]}
+    e = BackgroundEnv("Firefox", mac=m, confirm=None)
+    assert e.kind == "window" and e.own == [7] and e.fresh is m.app.extra["AXWindows"][0]
+    assert e.opened == [e.fresh] and not m.performed          # no New Window pressed
+
+
+def test_firefox_pages_get_keys_not_accessibility_text():
+    """A web page's scripts listen for keys: in Firefox, as in Safari and Chrome, typing is key presses."""
+    m = FakeMac()
+    m.app.extra = {"AXFocusedUIElement": El("AXTextField", value="")}
+    e = BackgroundEnv("Firefox", mac=m, confirm=None, window="front")
+    assert e._insert("hi") == "hi"
 
 
 def test_opening_its_own_window_gives_the_front_back():

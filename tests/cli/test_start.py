@@ -83,9 +83,10 @@ def test_init_any_app_and_a_note_for_untested_ones(tmp_path, quiet, monkeypatch,
     out = tmp_path / "a.py"
     assert main(["init", "--yes", "--app", "Notes", "--out", str(out)]) == 0
     assert 'app="Notes"' in out.read_text()
-    assert "tested on Safari, TextEdit" in capsys.readouterr().out
-    assert main(["init", "--yes", "--app", "Firefox", "--out", str(tmp_path / "f.py")]) == 2   # refused: not written
-    assert not (tmp_path / "f.py").exists() and "works in Safari, not Firefox" in capsys.readouterr().err
+    assert "tested on Safari, Firefox, TextEdit" in capsys.readouterr().out
+    assert main(["init", "--yes", "--app", "Google Chrome", "--out", str(tmp_path / "c.py")]) == 2   # refused
+    assert not (tmp_path / "c.py").exists() and "Safari and Firefox, not Google Chrome" in capsys.readouterr().err
+    assert main(["init", "--yes", "--app", "Firefox", "--out", str(tmp_path / "f.py")]) == 0     # its own Firefox
 
 
 def test_init_background_is_mac_only(tmp_path, quiet, monkeypatch):

@@ -70,7 +70,7 @@ def test_which_app_a_task_names():
 def test_the_browser_is_used_only_where_background_mode_is_tested(monkeypatch):
     monkeypatch.setattr(config, "app_for_task", lambda task, apps=None: None)
     monkeypatch.setattr(config, "default_browser", lambda: "Firefox")
-    assert config.pick_app("x", config.Config()) == "Safari"
+    assert config.pick_app("x", config.Config()) == "Firefox"           # a Firefox of its own
     monkeypatch.setattr(config, "default_browser", lambda: "Google Chrome")
     assert config.pick_app("x", config.Config()) == "Safari"            # Chrome 158 ignores background clicks on pages
     monkeypatch.setattr(config, "app_for_task", lambda task, apps=None: "Google Chrome")

@@ -17,6 +17,7 @@ from legato.cli import setup
 from legato.cli import doctor
 from legato._version import __version__
 from legato.desktops.background import other_browser
+from legato.desktops.background.common import FIREFOX
 from legato.config import BROWSERS_TESTED, set_env
 from legato.cli.setup import _ask, _text
 
@@ -32,7 +33,7 @@ DESKTOPS = {
     "local": "this whole screen: it moves your real mouse, so leave the computer alone while it runs",
     "docker": "a throwaway Linux desktop in Docker: the safest, it can't touch your files",
 }
-TESTED_APPS = ("Safari", "TextEdit")   # background mode is tested on these (tests/desktops/test_background_live.py)
+TESTED_APPS = ("Safari", "Firefox", "TextEdit")   # background mode is tested on these (tests/desktops/test_background_live.py)
 DOCS = "https://legato.computer/docs"
 SETUP_URL = "https://legato.computer/setup"
 AGENT_PROMPT = f"Set up Legato for me: {SETUP_URL}"
@@ -212,9 +213,10 @@ def _init(argv) -> int:
         app = a.app or saved.app or (browser if browser in BROWSERS_TESTED else "Safari")
         if asking and not a.app and not (kept and saved.app):
             app = _text("Which app should it work in? (any app, by name)", app)
-        if other_browser(app):
-            print(f"legato: background mode works in Safari, not {app} yet (its keys and screenshots can reach your "
-                  f"own {app} windows): use --app Safari, or --desktop local for the whole screen", file=sys.stderr)
+        if other_browser(app) and not FIREFOX.match(app.strip()):
+            print(f"legato: background mode works in Safari and Firefox, not {app} yet (its keys and screenshots can "
+                  f"reach your own {app} windows): use --app Safari, or --desktop local for the whole screen",
+                  file=sys.stderr)
             return 2
         if app not in TESTED_APPS:
             print(f"note: background mode is tested on {', '.join(TESTED_APPS)}. {app} may not show all of its "

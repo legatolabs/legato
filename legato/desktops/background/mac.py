@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 import time
+from pathlib import Path
 from typing import Any
 
 from legato.desktops.background.stall import _note_stall, _stall_left, _within
@@ -88,6 +89,26 @@ def _pump(seconds: float) -> None:
 BUNDLE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9-]+)+")
 
 
+# Prefs for Legato's own Firefox profile: no first-run pages, default-browser prompt or tips to cover its window.
+FIREFOX_PREFS = {"browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
+                 "browser.startup.homepage_override.mstone": "ignore", "browser.startup.page": 0,
+                 "startup.homepage_welcome_url": "", "datareporting.policy.dataSubmissionPolicyBypassNotification": True,
+                 "browser.tabs.warnOnClose": False, "browser.warnOnQuit": False}
+
+
+def firefox_profile() -> Path:
+    """The Firefox profile Legato runs its own Firefox with, next to the saved config, kept between runs so a site
+    signed in to there once stays signed in. Its prefs are written each time."""
+    import json
+
+    from legato.config import path
+    d = path().parent / "browsers" / "firefox"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n"
+                                       for k, v in FIREFOX_PREFS.items()), encoding="utf-8")
+    return d
+
+
 def bundle_id_for_name(name: str) -> str | None:
     """Resolve an installed application name without launching it."""
     from AppKit import NSWorkspace
@@ -102,8 +123,13 @@ class MacApp:
 
     Coordinates here are screen points, origin at the top left of the main display. Elements are AXUIElements."""
 
-    def __init__(self, app: str, launch_s: float = 30.0):
-        """launch_s: how long to wait for the app to start when it is not running (DesktopStartError after it)."""
+    profile: Path | None = None               # a Firefox of its own, run with this profile
+    launched = False                          # started here (its first window is then this desktop's)
+
+    def __init__(self, app: str, launch_s: float = 30.0, profile: Path | None = None):
+        """launch_s: how long to wait for the app to start when it is not running (DesktopStartError after it).
+        profile (Firefox): run a Firefox of its own with this profile, a process apart from the person's Firefox, so
+        the keys posted to it can't reach their windows. It is found by its profile, never by the app's name."""
         try:
             import ApplicationServices as AS
             import Quartz
@@ -112,6 +138,7 @@ class MacApp:
             raise ImportError('background mode needs the Mac extras: pip install "legatolabs[local]"') from e
         self.AS, self.Q, self.ws = AS, Quartz, NSWorkspace.sharedWorkspace()
         self.name = app
+        self.profile = profile
         self.flag = "-b" if re.fullmatch(r"[\w-]+(\.[\w-]+)+", app) else "-a"     # a bundle id, or a name
         self.pid = self._find() or self._launch(launch_s)
         self.app = AS.AXUIElementCreateApplication(self.pid)
@@ -120,6 +147,8 @@ class MacApp:
 
     # ------------------------------------------------------------ the app and its window
     def _find(self) -> int | None:
+        if self.profile is not None:
+            return self._find_own()
         if self.flag == "-a":
             for a in self.ws.runningApplications():
                 if self.name in (a.localizedName(), a.bundleIdentifier()):
@@ -132,6 +161,22 @@ class MacApp:
                 return int(a.processIdentifier())
         return None
 
+    def _find_own(self) -> int | None:
+        """The Firefox running with this profile, or None: the person's Firefox, under the same name, never."""
+        from AppKit import NSRunningApplication
+        bid = self._bundle_id()
+        apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(bid) if bid else []
+        for a in apps or []:
+            pid = int(a.processIdentifier())
+            try:
+                args = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                                      timeout=5).stdout
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if f"-profile {self.profile}" in args:
+                return pid
+        return None
+
     def _bundle_id(self) -> str | None:
         if self.flag == "-b":
             return self.name
@@ -141,8 +186,11 @@ class MacApp:
 
     def _launch(self, wait_s: float) -> int:
         end = time.monotonic() + wait_s
-        try:                                                                  # -g: not in front
-            r = subprocess.run(["open", "-g", self.flag, self.name], capture_output=True, text=True,
+        cmd = ["open", "-g", self.flag, self.name]                           # -g: not in front
+        if self.profile is not None:                                         # -n: a new process, not the person's
+            cmd = ["open", "-n", "-g", self.flag, self.name, "--args", "-profile", str(self.profile), "--no-remote"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True,
                                timeout=max(0.5, min(30.0, wait_s)))
         except subprocess.TimeoutExpired:
             raise DesktopStartError(f"{self.name} did not open within {wait_s:g} s") from None
@@ -151,6 +199,7 @@ class MacApp:
             raise DesktopStartError(f"{self.name} could not be opened: {why[-1] if why else 'is it installed?'}")
         while time.monotonic() < end:
             if pid := self._find():
+                self.launched = True
                 self.window_until = end          # a cold start: its first window may come seconds after the process
                 return pid
             _pump(0.2)
@@ -166,7 +215,10 @@ class MacApp:
         return False
 
     def reopen(self) -> None:
-        """Ask the app for a window, as clicking its Dock icon would, without bringing it to the front."""
+        """Ask the app for a window, as clicking its Dock icon would, without bringing it to the front. Not for a
+        Firefox of its own: `open` would ask the person's."""
+        if self.profile is not None:
+            return
         subprocess.run(["open", "-g", self.flag, self.name], capture_output=True,
                        timeout=30)
 
@@ -263,6 +315,9 @@ class MacApp:
     def open_url(self, url: str) -> None:
         """Open `url` in this app (a browser) without asking for the front. Some browsers (Chrome) take it anyway:
         BackgroundEnv gives it back."""
+        if self.profile is not None:
+            raise DesktopError(f"the URL could not be loaded in Legato's own {self.name} window (`open` would send it "
+                               f"to your {self.name})")
         result = subprocess.run(["open", "-g", self.flag, self.name, url], capture_output=True, timeout=30)
         if result.returncode:
             raise DesktopError(f"macOS could not open the URL in {self.name} (open exited {result.returncode})")
