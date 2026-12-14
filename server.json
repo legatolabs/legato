@@ -8,13 +8,13 @@
     "url": "https://github.com/legatolabs/legato",
     "source": "github"
   },
-  "version": "0.3.11",
+  "version": "0.3.12",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "legatolabs",
-      "version": "0.3.11",
+      "version": "0.3.12",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

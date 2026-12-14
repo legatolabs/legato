@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.3.12
+
+- **Cloud tasks from a coding agent.** `desktop_run_task(cloud=True)` runs a task in a fresh cloud desktop (E2B by
+  default; `legato mcp --cloud SPEC` picks Daytona, Docker or your own sandbox), and `wait=False` returns at once:
+  `desktop_task`, `desktop_tasks` and `desktop_task_stop` follow it. At most 5 of those run at once (`legato mcp --max-tasks
+  N`), and a task's cloud desktop closes when it ends unless `keep=True`.
+- **`legato setup --cloud`** saves an E2B key for cloud desktops (`E2B_API_KEY` still comes first).
+- **Codex runs long MCP calls.** The lines `legato setup` gives Codex set `tool_timeout_sec` to an hour, not 60 s.
 - **Background mode works in Firefox.** Legato runs a Firefox of its own, with its own profile
   (`~/.config/legato/browsers/firefox`), as a process apart from yours: keys posted to Firefox go to its active
   window, which in your Firefox could be yours. Sign in to a site there once and it stays signed in.
