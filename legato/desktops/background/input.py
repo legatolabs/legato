@@ -8,7 +8,7 @@ from typing import Any
 
 from legato import safety
 from legato.actions import Action
-from legato.desktops.background.common import CHROMIUM, FIREFOX, ROLE_NAMES, TEXT_ROLES, _same, _str
+from legato.desktops.background.common import CHROMIUM, FIREFOX, ROLE_NAMES, TEXT_ROLES, _same, _str, _url
 from legato.desktops.env import DesktopError
 
 # macOS virtual key codes (ANSI layout) for the names LocalEnv.key() produces
@@ -25,6 +25,12 @@ KEYCODES = {
 
 
 FLAGS = {"command": 1 << 20, "shift": 1 << 17, "alt": 1 << 19, "ctrl": 1 << 18}
+
+
+EDIT_COMMANDS = {"a", "z"}        # cmd+a, cmd+z, cmd+shift+z: in a Chrome page of its own, sent to the page
+
+# modifier names -> DevTools' modifier bits (a Chrome of its own, legato.desktops.background.cdp)
+CDP_MODIFIERS = {"alt": 1, "option": 1, "ctrl": 2, "control": 2, "command": 4, "cmd": 4, "meta": 4, "shift": 8}
 
 
 SHIFTED = '~!@#$%^&*()_+{}|:"<>?'
@@ -132,6 +138,9 @@ class Input:
 
     def _type(self, text: str) -> None:
         text = text.replace("\r\n", "\n")
+        if (focus := self._devtools_focus()) is not None:
+            self._devtools_type(text, *focus)
+            return
         left = self._insert(text)
         self._keys(left)
 
@@ -185,16 +194,79 @@ class Input:
             if k in ("c", "x", "v") and not flags & ~(FLAGS["command"] | FLAGS["shift"] | FLAGS["alt"]):
                 raise safety.Unavailable(f"key {shown}: copy, cut and paste use the clipboard, which is the person's "
                                          "in background mode; type the text instead")
+            if k in EDIT_COMMANDS and (focus := self._devtools_focus()) is not None and focus[1] == "page":
+                self._devtools_keys(keys, flags, shown, *focus)       # the page's own Select All, Undo, Redo
+                return
             if k == "a" and flags == FLAGS["command"] and self._select_all():
                 return
             if self._menu(keys[0], flags):
                 return                            # a menu's shortcut: posted keys don't reach menus in the back
+        if (focus := self._devtools_focus()) is not None:
+            self._devtools_keys(keys, flags, shown, *focus)
+            return
         for k in keys:
             code = KEYCODES.get(k.lower())
             if code is None:
                 raise safety.Unavailable(f"key {shown}: {k!r} has no key code here")
             extra = FLAGS["shift"] if len(k) == 1 and (k.isupper() or k in SHIFTED) else 0
             self.m.key(code, flags | extra)
+
+    # ------------------------------------------------------------ Chrome of its own: over DevTools
+    def _devtools_focus(self) -> tuple[Any, str, Any] | None:
+        """For a Chrome of its own: (DevTools, "page", its page) when the keyboard focus is in its window's page,
+        (DevTools, "field", the field) when it is in a text field of Chrome's own (the address field), else None."""
+        dt = getattr(self.m, "devtools", None)
+        if dt is None:
+            return None
+        el = self.m.attr(self.m.app, "AXFocusedUIElement")
+        role = self.m.attr(el, "AXRole") if el is not None else None
+        if el is not None and role != "AXWebArea" and not self._in_web_page(el):
+            return (dt, "field", el) if role in TEXT_ROLES else None
+        win = self._ax_window()
+        page = self._find_role(win, "AXWebArea", limit=500) if win is not None else None
+        return (dt, "page", page) if page is not None else None
+
+    def _devtools_type(self, text: str, dt: Any, where: str, el: Any) -> None:
+        """Type into Chrome's page as text input (newlines as Return), or set the address field's text and, with a
+        newline, go where it says: Chrome takes no posted keys from the back."""
+        if where == "field":                     # the address field: what is typed replaces it, as on a click there
+            line = text.partition("\n")[0]
+            if not self.m.set(el, "AXValue", line):
+                raise safety.Unavailable(f"typing into {self.app}'s {self.m.attr(el, 'AXRole')} didn't take")
+            if "\n" in text:
+                self._go(dt, _str(self.m.attr(el, "AXValue")))
+            return
+        url = _url(self.m.attr(el, "AXURL"))
+        for i, part in enumerate(text.split("\n")):
+            if i:
+                dt.key(url, "enter")
+            if part:
+                dt.insert_text(url, part)
+
+    def _devtools_keys(self, keys: list[str], flags: int, shown: str, dt: Any, where: str, el: Any) -> None:
+        mods = sum(CDP_MODIFIERS[name] for name, bit in FLAGS.items() if flags & bit)
+        if where == "field":
+            if [k.lower() for k in keys] == ["enter"] and not mods:
+                self._go(dt, _str(self.m.attr(el, "AXValue")))
+                return
+            raise safety.Unavailable(f"key {shown}: {self.app}'s own fields take no keys in background mode; type the "
+                                     "address and press Return, or use the page")
+        url = _url(self.m.attr(el, "AXURL"))
+        for k in keys:
+            try:
+                dt.key(url, k if len(k) == 1 else k.lower(), mods)
+            except DesktopError:
+                raise safety.Unavailable(f"key {shown}: {k!r} can't be sent to {self.app}'s page") from None
+
+    def _go(self, dt: Any, typed: str) -> None:
+        """Open what was typed in the address field, in its window's tab: an address, else a search."""
+        from urllib.parse import quote_plus
+        t = typed.strip()
+        to = (t if re.match(r"[a-z][\w+.-]*:", t, re.I) else f"https://{t}" if "." in t and " " not in t
+              else f"https://www.google.com/search?q={quote_plus(t)}")
+        win = self._ax_window()
+        page = self._find_role(win, "AXWebArea", limit=500) if win is not None else None
+        dt.navigate(_url(self.m.attr(page, "AXURL")) if page is not None else "", to)
 
     def _select_all(self) -> bool:
         """Select all the text in the focused field. Select All's menu item is off while the app is in the back."""
@@ -417,6 +489,14 @@ class Input:
 
     def _click(self, t: str, x: float, y: float, a: Action) -> None:
         what = a.describe()
+        if (dt := getattr(self.m, "devtools", None)) is not None and (page := self._page_at(x, y)) is not None:
+            f = self.m.frame(page)
+            mods = sum(CDP_MODIFIERS.get(k.lower(), 0) for k in re.split(r"[+ ]", a.keys or "") if k)
+            dt.click(_url(self.m.attr(page, "AXURL")), x - f[0], y - f[1], modifiers=mods,
+                     button="right" if t == "right_click" else "left",
+                     count={"double_click": 2, "triple_click": 3}.get(t, 1))
+            self.target = ("devtools", f"page point ({x - f[0]:.0f}, {y - f[1]:.0f})")
+            return
         kind, el = self._target(x, y)
         if fmt := self._format_control(el):
             raise safety.Unavailable(f"{what}: {self._no_format(fmt)}")
@@ -507,6 +587,12 @@ class Input:
         w = self.win or self.window()
         x, y = (a.x, a.y) if a.x is not None and a.y is not None else (w["w"] / 2, w["h"] / 2)
         sx, sy = self._screen(x, y)
+        if (dt := getattr(self.m, "devtools", None)) is not None and (page := self._page_at(sx, sy)) is not None:
+            f, d, n = self.m.frame(page), a.direction or "down", a.amount or 3
+            step = 100.0 * n * (1 if d in ("down", "right") else -1)        # about three lines per wheel step
+            dt.wheel(_url(self.m.attr(page, "AXURL")), sx - f[0], sy - f[1], *((step, 0.0) if d in ("left", "right")
+                                                                             else (0.0, step)))
+            return
         el = self._hit(sx, sy)
         if el is None or self.m.attr(el, "AXRole") in ("AXWindow", "AXApplication"):
             el = self._page_at(sx, sy) or el      # Chrome's hit test can come back empty over its page

@@ -42,7 +42,7 @@ def test_init_writes_an_agent_that_compiles(tmp_path, quiet, monkeypatch, capsys
     compile(src, str(out), "exec")
     assert 'model="qwen/qwen3.8-27b"' in src and 'base_url="https://openrouter.ai/api/v1"' in src
     assert 'os.environ.get("OPENROUTER_API_KEY", "")' in src
-    assert 'app="Safari"' in src     # Chrome is the default browser, but background mode is Safari's
+    assert 'app="Google Chrome"' in src     # the default browser: background mode runs a Chrome of its own
     said = capsys.readouterr().out
     assert f'python {out} "{start.EXAMPLE_TASK}"' in said and "your task" not in said + src   # nothing to paste as a task
     assert "print(result.answer)" in src
@@ -83,9 +83,9 @@ def test_init_any_app_and_a_note_for_untested_ones(tmp_path, quiet, monkeypatch,
     out = tmp_path / "a.py"
     assert main(["init", "--yes", "--app", "Notes", "--out", str(out)]) == 0
     assert 'app="Notes"' in out.read_text()
-    assert "tested on Safari, Firefox, TextEdit" in capsys.readouterr().out
-    assert main(["init", "--yes", "--app", "Google Chrome", "--out", str(tmp_path / "c.py")]) == 2   # refused
-    assert not (tmp_path / "c.py").exists() and "Safari and Firefox, not Google Chrome" in capsys.readouterr().err
+    assert "tested on Safari, Firefox, Google Chrome, TextEdit" in capsys.readouterr().out
+    assert main(["init", "--yes", "--app", "Brave Browser", "--out", str(tmp_path / "c.py")]) == 2   # refused
+    assert not (tmp_path / "c.py").exists() and "Safari, Firefox and Chrome, not Brave Browser" in capsys.readouterr().err
     assert main(["init", "--yes", "--app", "Firefox", "--out", str(tmp_path / "f.py")]) == 0     # its own Firefox
 
 

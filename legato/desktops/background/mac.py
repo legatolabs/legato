@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from legato.desktops.background.common import own_browser
 from legato.desktops.background.stall import _note_stall, _stall_left, _within
 from legato.desktops.env import DesktopError, DesktopStartError
 
@@ -96,17 +97,27 @@ FIREFOX_PREFS = {"browser.shell.checkDefaultBrowser": False, "browser.aboutwelco
                  "browser.tabs.warnOnClose": False, "browser.warnOnQuit": False}
 
 
-def firefox_profile() -> Path:
-    """The Firefox profile Legato runs its own Firefox with, next to the saved config, kept between runs so a site
-    signed in to there once stays signed in. Its prefs are written each time."""
+def browser_profile(browser: str) -> Path:
+    """The profile Legato runs its own `browser` ("firefox" or "chrome") with, next to the saved config, kept between
+    runs so a site signed in to there once stays signed in. Firefox's prefs are written each time."""
     import json
 
     from legato.config import path
-    d = path().parent / "browsers" / "firefox"
+    d = path().parent / "browsers" / browser
     d.mkdir(parents=True, exist_ok=True)
-    (d / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n"
-                                       for k, v in FIREFOX_PREFS.items()), encoding="utf-8")
+    if browser == "firefox":
+        (d / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n"
+                                           for k, v in FIREFOX_PREFS.items()), encoding="utf-8")
     return d
+
+
+def own_args(browser: str, profile: Path) -> list[str]:
+    """The arguments that start `browser` as a process of its own with `profile`. The first one names the profile
+    (it finds the process again). Chrome also opens its DevTools socket on a free port of 127.0.0.1."""
+    if browser == "chrome":
+        return [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                "--remote-debugging-port=0"]
+    return ["-profile", str(profile), "--no-remote"]
 
 
 def bundle_id_for_name(name: str) -> str | None:
@@ -123,13 +134,15 @@ class MacApp:
 
     Coordinates here are screen points, origin at the top left of the main display. Elements are AXUIElements."""
 
-    profile: Path | None = None               # a Firefox of its own, run with this profile
+    profile: Path | None = None               # a browser of its own, run with this profile
     launched = False                          # started here (its first window is then this desktop's)
+    devtools: Any = None                      # Chrome's DevTools socket (legato.desktops.background.cdp)
 
     def __init__(self, app: str, launch_s: float = 30.0, profile: Path | None = None):
         """launch_s: how long to wait for the app to start when it is not running (DesktopStartError after it).
-        profile (Firefox): run a Firefox of its own with this profile, a process apart from the person's Firefox, so
-        the keys posted to it can't reach their windows. It is found by its profile, never by the app's name."""
+        profile (Firefox, Chrome): run a copy of its own with this profile, a process apart from the person's, so the
+        keys posted to it can't reach their windows. It is found by its profile, never by the app's name. Chrome's
+        copy is then driven over its DevTools socket (`devtools`)."""
         try:
             import ApplicationServices as AS
             import Quartz
@@ -141,6 +154,9 @@ class MacApp:
         self.profile = profile
         self.flag = "-b" if re.fullmatch(r"[\w-]+(\.[\w-]+)+", app) else "-a"     # a bundle id, or a name
         self.pid = self._find() or self._launch(launch_s)
+        if profile is not None and own_browser(app) == "chrome":
+            from legato.desktops.background.cdp import DevTools
+            self.devtools = DevTools(profile)
         self.app = AS.AXUIElementCreateApplication(self.pid)
         # Chromium and Electron build their Accessibility tree only when asked: without it a click finds nothing
         AS.AXUIElementSetAttributeValue(self.app, "AXManualAccessibility", True)
@@ -162,10 +178,12 @@ class MacApp:
         return None
 
     def _find_own(self) -> int | None:
-        """The Firefox running with this profile, or None: the person's Firefox, under the same name, never."""
+        """The browser running with this profile, or None: the person's, under the same name, never."""
         from AppKit import NSRunningApplication
         bid = self._bundle_id()
         apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(bid) if bid else []
+        first = self._own_args()
+        marker = " ".join(first[:2]) if first[0] == "-profile" else first[0]      # the argument naming the profile
         for a in apps or []:
             pid = int(a.processIdentifier())
             try:
@@ -173,9 +191,12 @@ class MacApp:
                                       timeout=5).stdout
             except (OSError, subprocess.SubprocessError):
                 continue
-            if f"-profile {self.profile}" in args:
+            if marker in args:
                 return pid
         return None
+
+    def _own_args(self) -> list[str]:
+        return own_args(own_browser(self.name) or "firefox", Path(self.profile))
 
     def _bundle_id(self) -> str | None:
         if self.flag == "-b":
@@ -188,7 +209,8 @@ class MacApp:
         end = time.monotonic() + wait_s
         cmd = ["open", "-g", self.flag, self.name]                           # -g: not in front
         if self.profile is not None:                                         # -n: a new process, not the person's
-            cmd = ["open", "-n", "-g", self.flag, self.name, "--args", "-profile", str(self.profile), "--no-remote"]
+            cmd = ["open", "-n", "-g", self.flag, self.name, "--args", *self._own_args()]
+            (Path(self.profile) / "DevToolsActivePort").unlink(missing_ok=True)       # Chrome's, from a past run
         try:
             r = subprocess.run(cmd, capture_output=True, text=True,
                                timeout=max(0.5, min(30.0, wait_s)))
@@ -216,7 +238,7 @@ class MacApp:
 
     def reopen(self) -> None:
         """Ask the app for a window, as clicking its Dock icon would, without bringing it to the front. Not for a
-        Firefox of its own: `open` would ask the person's."""
+        browser of its own: `open` would ask the person's."""
         if self.profile is not None:
             return
         subprocess.run(["open", "-g", self.flag, self.name], capture_output=True,

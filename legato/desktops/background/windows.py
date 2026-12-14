@@ -377,7 +377,11 @@ class Windows:
     def _load(self, win: Any, url: str, previous: str, deadline: float) -> bool:
         """Type `url` into `win`'s address field and confirm it; True once its page has loaded and has the focus (so
         clicks and keys reach the page at once, not the address field). Firefox's address field is a combo box with
-        no AXConfirm: it gets a Return key, posted to a Firefox whose windows are all Legato's."""
+        no AXConfirm: it gets a Return key, posted to a Firefox whose windows are all Legato's. Chrome's has none
+        either, and takes no posted keys from the back: its own Chrome navigates the tab over DevTools."""
+        if (devtools := getattr(self.m, "devtools", None)) is not None:
+            devtools.navigate(previous, url)
+            return self._wait_page(win, url, previous, deadline, allow_fallback=True)
         firefox = bool(FIREFOX.match(self.app.strip()))
         field = self._find_role(win, "AXComboBox" if firefox else "AXTextField", limit=500)
         if field is None:

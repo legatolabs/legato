@@ -142,7 +142,7 @@ A cancelled visual wait stops polling when its in-flight read returns on server 
   only, so a chat or video animating elsewhere doesn't hold every action to the wait's cap.
 - **In the background on your Mac:** `legato mcp --background` forces it whatever was saved. It takes no app name:
   the app is `desktop_open(app=...)`'s, else the one `legato setup --app` saved, else your default browser if it is
-  Safari or Firefox (the browsers background mode works in), else Safari.
+  Safari, Firefox or Chrome (the browsers background mode works in), else Safari.
 - **Each background desktop gets a window of its own.** `desktop_open(app="Safari", url=...)` opens a new Safari
   window through its menu and address field (no Apple Events permission), so your tabs stay as they were and out of
   the agent's sight, and returns once the page has loaded and has the keyboard focus. TextEdit and other document apps
