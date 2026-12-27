@@ -28,7 +28,7 @@ jobs:
   dmg:
     # pull requests from forks get no secrets, so they cannot sign
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: macos-15
+    runs-on: macos-latest
     permissions:
       contents: write
     env:
