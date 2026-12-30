@@ -53,8 +53,8 @@ saving it: `legato run --provider claude-code "..."`. To use Anthropic's API wit
 - When Claude Code says a call used extra usage, which is billed, Legato stops the run.
 - If `claude` is installed somewhere unusual, set `LEGATO_CLAUDE_PATH` to it. `legato doctor` says whether it was
   found and is logged in.
-- The Mac app's Settings do not list it yet, but an app with no model of its own follows this setup. Choose a model
-  in its Settings: an app from before this feature can't use this one.
+- In the Mac app, choose **Use my Claude plan** when it asks for a model, or **Claude Code** in Settings, and sign in
+  there. Claude Code does the sign-in, in your browser: Legato sees neither your password nor the token.
 
 ## On your own GPU
 
