@@ -15,6 +15,9 @@ final class AppController: NSObject {
     let hotkey = HotKey()
     lazy var ghost = GhostCursor()
     lazy var history = HistoryState(base: settings.runsDir)
+    lazy var permissionCard = PermissionCardController(perms: perms, end: { [weak self] in self?.showOnboarding() },
+                                                       later: { [weak self] in self?.finishOnboarding() },
+                                                       relaunch: { [weak self] in self?.relaunch() })
     let updater = Updater()
     var hud: HUDController!
     var bar: CommandBarController!
@@ -102,10 +105,13 @@ final class AppController: NSObject {
 
         perms.onChange = { [weak self] in
             self?.monitor.install()                 // Input Monitoring may just have been allowed
+            self?.permissionCard.changed()
             if let c = self?.capturer { Task { await c.invalidate() } }
         }
         // after the first time, only a missing permission brings it back: a task without a model says so itself
-        if !settings.onboarded || !Permission.missing.isEmpty {
+        if PermissionCardController.wasInterrupted() && !Permission.missing.isEmpty {
+            guidePermissions()                      // reopened by macOS part way through the permissions: carry on
+        } else if !settings.onboarded || !Permission.missing.isEmpty {
             showOnboarding()
         }
     }

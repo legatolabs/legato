@@ -41,14 +41,14 @@ enum Permission: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The first time, macOS's own prompt (it adds Legato to the list and offers System Settings); after that, the
-    /// right pane of System Settings. Never both at once.
+    /// For someone who can't drag Legato into the list: the first time, macOS's own prompt (it adds Legato to the list,
+    /// off, and offers System Settings); after that, the right pane of System Settings. Never both at once.
     func request() {
         if self == .screen && Signing.team == nil { Signing.restartScreenPrompt() }
         // on recent macOS only a ScreenCaptureKit call puts Legato in the Screen Recording list (and asks)
         if self == .screen { Task { _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) } }
         let key = "asked.\(rawValue)"
-        if UserDefaults.standard.bool(forKey: key) { open(); return }
+        if UserDefaults.standard.bool(forKey: key) { open(reload: self == .screen); return }
         UserDefaults.standard.set(true, forKey: key)
         switch self {
         case .accessibility:
@@ -60,8 +60,6 @@ enum Permission: String, CaseIterable, Identifiable {
             _ = CGRequestListenEventAccess()
         }
     }
-
-    var asked: Bool { UserDefaults.standard.bool(forKey: "asked.\(rawValue)") }
 
     var symbol: String {
         switch self {
@@ -79,12 +77,21 @@ enum Permission: String, CaseIterable, Identifiable {
         }
     }
 
-    func open() {
+    /// In the welcome's list of what macOS will ask for.
+    var short: String {
+        switch self {
+        case .accessibility: return "Click and type"
+        case .screen: return "See the screen"
+        case .input: return "Notice when you take over"
+        }
+    }
+
+    func open(reload: Bool = false) {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") else { return }
-        // System Settings doesn't reload the Screen Recording list while it's open, so a new entry stays hidden: quit it
-        // and open it again on the pane
+        // System Settings doesn't reload the Screen Recording list while it's open, so an entry macOS's prompt added stays
+        // hidden: quit it and open it again on the pane
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences")
-        guard self == .screen, !running.isEmpty else { NSWorkspace.shared.open(url); return }
+        guard reload, !running.isEmpty else { NSWorkspace.shared.open(url); return }
         running.forEach { $0.terminate() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSWorkspace.shared.open(url) }
     }
@@ -119,11 +126,13 @@ enum Signing {
 
 final class PermissionState: ObservableObject {
     @Published var granted: [Permission: Bool] = [:]
-    @Published var asked: Set<Permission> = Set(Permission.allCases.filter(\.asked))   // redraws the step after a click
     @Published var hotkeyTried = false              // Fn or ⌥⇧Space opened the command bar during onboarding
     private var timer: Timer?
     var onChange: (() -> Void)?
     let launchedWithScreen = CGPreflightScreenCaptureAccess()
+
+    /// The first permission still off. Unlike `Permission.missing`, it sees Screen Recording go on before a reopen.
+    var next: Permission? { Permission.allCases.first { granted[$0] != true } }
 
     func startPolling() {
         refresh()
@@ -168,22 +177,25 @@ final class PermissionState: ObservableObject {
     var needsRelaunch: Bool { !launchedWithScreen && (granted[.screen] ?? false) }
 }
 
-/// First run, one thing at a time: welcome, each missing permission, try Fn, done. Each step moves on by itself once
-/// it's done; after the reopen Screen Recording needs, it picks up at "try it".
+/// First run, one thing at a time: welcome, the missing permissions, try Fn, done. The card beside System Settings
+/// (PermissionCard) walks through the permissions while this window is closed; it comes back at the step left if System
+/// Settings is closed, and at "try it" after the reopen Screen Recording needs.
 struct OnboardingView: View {
     enum Step: Equatable { case welcome, permission(Permission), tryIt, done }
 
     @ObservedObject var perms: PermissionState
     @ObservedObject var settings: AppSettings
+    let allow: () -> Void                           // the card, from the first missing permission
     let openSettings: () -> Void
     let relaunch: () -> Void
     let done: () -> Void
     @State private var step: Step
 
-    init(perms: PermissionState, settings: AppSettings, openSettings: @escaping () -> Void,
+    init(perms: PermissionState, settings: AppSettings, allow: @escaping () -> Void, openSettings: @escaping () -> Void,
          relaunch: @escaping () -> Void, done: @escaping () -> Void) {
         self.perms = perms
         self.settings = settings
+        self.allow = allow
         self.openSettings = openSettings
         self.relaunch = relaunch
         self.done = done
@@ -241,18 +253,20 @@ struct OnboardingView: View {
         switch step {
         case .welcome:
             header(mark: true, "Legato uses your Mac for you",
-                   "Tell it a task and it clicks and types in your apps. Move the mouse to take over at any moment. Esc stops it.")
+                   "Tell it a task and it clicks and types in your apps. macOS needs your OK for three things first.")
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Permission.allCases) { p in
+                    Label { Text(p.short) } icon: { Image(systemName: p.symbol).frame(width: 20) }.font(.system(size: 13))
+                }
+            }
         case .permission(let p):
             header(symbol: p.symbol, p.ask, p.why)
             if p == .screen && perms.needsRelaunch {
                 note("arrow.clockwise", "Turned on. Legato reopens to start using it.")
             } else {
-                if perms.asked.contains(p) { DragApp().padding(.bottom, 8) }
-                note("info.circle", perms.asked.contains(p)
-                     ? "Switch on \(Self.appName) in the list System Settings shows. Not there? Drag the icon above into the list, or click + and choose it. This window moves on by itself."
-                     : "macOS asks next: choose Open System Settings and switch on \(Self.appName).")
-                if p == .screen && Signing.adhoc && perms.asked.contains(p) {
-                    note("hammer", "This copy has no signing certificate, so each new build needs this again. On but stuck? Remove it with − and click Open System Settings.")
+                note("info.circle", "System Settings opens with a card next to it. Drag \(Self.appName) from the card into the list.")
+                if p == .screen && Signing.adhoc {
+                    note("hammer", "This copy has no signing certificate, so each new build needs this again. On but stuck? Remove it with − first.")
                 }
             }
         case .tryIt:
@@ -284,14 +298,13 @@ struct OnboardingView: View {
             Spacer()
             switch step {
             case .welcome:
-                Button("Get started") { withAnimation { step = Self.after(Permission.missing) } }
+                Button("Get started", action: allow)
                     .keyboardShortcut(.defaultAction)
             case .permission(let p):
                 if p == .screen && perms.needsRelaunch {
                     Button("Reopen Legato", action: relaunch).keyboardShortcut(.defaultAction)
                 } else {
-                    Button(perms.asked.contains(p) ? "Open System Settings" : "Allow…") { p.request(); perms.asked.insert(p) }
-                        .keyboardShortcut(.defaultAction)
+                    Button("Open System Settings", action: allow).keyboardShortcut(.defaultAction)
                 }
             case .tryIt:
                 Button("Skip") { withAnimation { step = .done } }
@@ -324,18 +337,5 @@ struct OnboardingView: View {
             Text(text).fixedSize(horizontal: false, vertical: true)
         }
         .font(.system(size: 11)).foregroundColor(.secondary)
-    }
-}
-
-/// Legato's icon, to drag into a System Settings list that doesn't show it.
-struct DragApp: View {
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                .resizable().frame(width: 32, height: 32)
-                .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
-            Text(OnboardingView.appName).font(.system(size: 12, weight: .medium))
-        }
-        .help("Drag into the list in System Settings")
     }
 }

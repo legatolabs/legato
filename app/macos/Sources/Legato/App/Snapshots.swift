@@ -47,8 +47,22 @@ enum Snapshots {
 
         let perms = PermissionState()
         perms.granted = [.accessibility: true, .screen: false, .input: false]
-        save(OnboardingView(perms: perms, settings: AppSettings.shared, openSettings: {}, relaunch: {}, done: {})
+        save(OnboardingView(perms: perms, settings: AppSettings.shared, allow: {}, openSettings: {}, relaunch: {}, done: {})
             .background(Color(nsColor: .windowBackgroundColor)), "onboarding")
+
+        func card(_ name: String, _ permission: Permission, _ phase: PermissionCardState.Phase, _ side: PermissionCard.Side = .below) {
+            let s = PermissionCardState()
+            s.permission = permission; s.phase = phase; s.side = side
+            s.granted = Set(Permission.allCases.prefix { $0 != permission })
+            if phase == .on || phase == .reopen { s.granted.insert(permission) }
+            save(PermissionCardView(state: s, later: {}, relaunch: {}), name)
+        }
+        card("permission-drag", .accessibility, .drag)
+        card("permission-dropped", .accessibility, .dropped)
+        card("permission-on", .accessibility, .on)
+        card("permission-beside", .input, .drag, .right)
+        card("permission-left", .screen, .drag, .left)
+        card("permission-reopen", .screen, .reopen)
     }
 
     @MainActor
