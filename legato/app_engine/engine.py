@@ -11,7 +11,8 @@ import threading
 from legato._version import __version__
 from legato.app_engine.link import Link
 from legato.app_engine.run import Run
-from legato.model import PolicyClient, PolicyConfig, PolicyError
+from legato.claude_code import make_client, using
+from legato.model import PolicyConfig, PolicyError
 
 
 def _test_png() -> bytes:
@@ -25,12 +26,13 @@ def test_connection(msg: dict) -> dict:
     """One small vision call: does the endpoint answer, does the model take images, and how long a turn takes."""
     import base64
     try:
-        client = PolicyClient(PolicyConfig(base_url=msg["base_url"], model=msg["model"], api_key=msg.get("api_key") or "",
-                                           timeout_s=30.0, retries=0, logprobs=False, token_ids=False))
+        client = make_client(PolicyConfig(base_url=msg["base_url"], model=msg["model"], api_key=msg.get("api_key") or "",
+                                          timeout_s=30.0, retries=0, logprobs=False, token_ids=False))
         img = "data:image/png;base64," + base64.b64encode(_test_png()).decode()
-        rec = client.chat([{"role": "user", "content": [
-            {"type": "text", "text": "What colour is this image? Answer with one word."},
-            {"type": "image_url", "image_url": {"url": img}}]}], max_tokens=128, temperature=0.0)
+        with using(client):
+            rec = client.chat([{"role": "user", "content": [
+                {"type": "text", "text": "What colour is this image? Answer with one word."},
+                {"type": "image_url", "image_url": {"url": img}}]}], max_tokens=128, temperature=0.0)
         reply = (rec.get("content") or "").strip()
         return {"ok": True, "reply": reply[:80], "seconds": round(rec.get("s", 0.0), 2),
                 "sees_images": reply.casefold().strip(" .!\"'") == "red"}

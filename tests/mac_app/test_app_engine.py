@@ -1072,7 +1072,7 @@ def test_model_connection_requires_a_visible_color_answer(monkeypatch):
 
         def chat(self, *args, **kwargs):
             return {"content": content}
-    monkeypatch.setattr(app_engine.engine, "PolicyClient", Client)
+    monkeypatch.setattr(app_engine.engine, "make_client", Client)
     for content, expected in [("Red.", True), ("", False), ("infrared", False), ("not red", False)]:
         result = app_engine.test_connection({"model": "m", "base_url": "http://localhost/v1"})
         assert result["ok"] and result["sees_images"] == expected
