@@ -79,6 +79,10 @@ do it another way."""
 
 FOCUS_LINE = '- {"focus": "<window title or app name>"}: brings that window to the front, faster than the taskbar or dock.\n'
 
+ACT_JSON_NOTE = ("\nThis model has no tool calling here, so write the `act` call as one JSON object in your reply instead, for "
+                 'example {"status": "continue", "actions": [{"click": "..."}, {"key": "ctrl+s"}]} or {"status": "done", '
+                 '"actions": [], "answer": "..."}. Its other fields go in the same object. Write nothing after it.')
+
 ACT_TOOL = {"type": "function", "function": {
     "name": "act", "description": "The next actions to run, or the task's end.",
     "parameters": {"type": "object", "properties": {
@@ -366,11 +370,12 @@ class Pointing:
         if not self.focus:
             system = system.replace(FOCUS_LINE, "")
         system += REQUIREMENTS_NOTE.format(action='{"type_value": "R1.ticker"}')
-        msgs = [{"role": "system", "content": system + (PROGRESS_NOTE if h.progress_note else "")},
+        system += PROGRESS_NOTE if h.progress_note else ""
+        tools = {"tools": [act_tool(h.progress_note, self.shell, p.notes)],
+                 "tool_choice": {"type": "function", "function": {"name": "act"}}} if p.native_tools else {}
+        msgs = [{"role": "system", "content": system + ("" if p.native_tools else ACT_JSON_NOTE)},
                 {"role": "user", "content": content}]
-        rec = p.client.chat(msgs, max_tokens=p.max_tokens, temperature=p.temperature,
-                            tools=[act_tool(h.progress_note, self.shell, p.notes)],
-                            tool_choice={"type": "function", "function": {"name": "act"}})
+        rec = p.client.chat(msgs, max_tokens=p.max_tokens, temperature=p.temperature, **tools)
         self.calls.append(({"messages": msgs, "max_tokens": p.max_tokens, "temperature": p.temperature}, rec))
         a = _args(rec)
         status = str(a.get("status") or "").lower()

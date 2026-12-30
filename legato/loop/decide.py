@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 
 from legato.actions import Action, parse
+from legato.claude_code import ClaudeCodeClient
 from legato.loop import plan as plans
 from legato.loop.requirements import Requirements
 from legato.model import PolicyClient, PolicyError
@@ -57,8 +58,14 @@ class Decide:
 
     def decide(self, ep: Episode) -> Plan:
         """One model call: the actions to run next. Raises PolicyError when the call fails."""
-        msgs = self._messages(ep.task, ep.mw, ep.mh, ep.turns,
-                              pinned=ep.requirements.pinned() if self.plan_mode else "")
+        pinned = ep.requirements.pinned() if self.plan_mode else ""
+        if isinstance(self.client, ClaudeCodeClient):
+            # beside the task, a new status would change the first turn, and Claude Code would have to start again:
+            # the list goes in the turn where it changed
+            if pinned != ep.pinned:
+                ep.turns[-1]["pinned"] = ep.pinned = pinned
+            pinned = ""
+        msgs = self._messages(ep.task, ep.mw, ep.mh, ep.turns, pinned=pinned)
         names = CLAUDE_STYLE_ACTIONS + (["screenshot"] if self.screenshot_action else [])
         if self.plan_mode:
             extra = {n: t.parameters for n, t in self.tools.items() if n not in ("bash", "applescript")}
