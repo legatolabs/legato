@@ -11,11 +11,13 @@ App to engine:
     {"type": "stop"}
     {"type": "amend", "id", "text"}                    the person adds to the running task (merged as a new instruction)
     {"type": "test", "model", "base_url", "api_key"}
+    {"type": "claude", "do": "status" | "sign_in" | "cancel"}   the Claude Code login (legato.claude_code)
     {"type": "reply", "id", ...}                      the answer to a request
 
 Engine to app:
     {"type": "ready", "version", "pid", "screen": [w, h]}
-    {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "requirements" | "finished" | "test_result", ...}
+    {"type": "event", "event": "run_started" | "thinking" | "plan" | "step" | "requirements" | "finished" | "test_result" |
+     "claude", ...}
     {"type": "request", "id", "method": "capture" | "will_act" | "confirm" | "auth_handoff", ...}   the engine waits for the reply
     {"type": "notify", "method": "acted"}             the action's input events have all been posted
 
@@ -25,6 +27,9 @@ it. Only providers that report a cost (OpenRouter) count toward it.
 A "requirements" event ({"id", "items": [Requirement as a dict, ...]}) comes whenever the run's requirements list
 changes. A requirement the plan marks verified right after an applescript step with a `check` gets that check's output
 as its evidence, and stays unverified while its values are not all in it.
+
+A "claude" event ({"state": "missing" | "signed_out" | "signing_in" | "signed_in" | "error", "plan", "error", "url"})
+answers each "claude" message, and comes again as the sign-in goes on.
 
 `will_act` is asked before every action, with the action in screen points (origin top left of the main display).
 The app answers {"go": true}, {"stop": why}, {"deny": why} or {"replan": note}: replan drops the rest of the turn and

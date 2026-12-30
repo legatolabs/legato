@@ -1233,3 +1233,46 @@ def test_a_failed_check_does_not_let_a_later_unrelated_check_verify_its_items(tm
     r._verified_by_check(plan(False, True))
     r._checked(args, "ran (exit 0).\n\ncheck (exit 0):\nKSTL")
     assert r.reqs.items["R1"].status != "verified"
+
+
+# ------------------------------------------------------------------ the Claude sign-in
+def _until(check, seconds=5.0):
+    import time
+    end = time.monotonic() + seconds
+    while not check() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert check()
+
+
+def test_the_app_starts_and_cancels_the_claude_sign_in(monkeypatch):
+    from legato.app_engine import engine as mod
+    starts = []
+
+    def sign_in(cancel, on_url):
+        starts.append(cancel)
+        on_url("https://claude.ai/page")
+        cancel.wait(5)
+        return {"state": "signed_out", "plan": "", "error": ""}
+    monkeypatch.setattr(mod, "sign_in", sign_in)
+    monkeypatch.setattr(mod, "login_status", lambda: {"state": "signed_in", "plan": "max", "error": ""})
+    link = FakeLink()
+    eng = Engine(link)
+    states = lambda: [e["state"] for e in link.events("claude")]  # noqa: E731
+    eng.handle({"type": "claude"})
+    _until(lambda: states() == ["signed_in"])
+    eng.handle({"type": "claude", "do": "sign_in"})
+    _until(lambda: len(states()) == 3)
+    assert link.events("claude")[-1]["url"] == "https://claude.ai/page"
+    eng.handle({"type": "claude", "do": "status"})          # does not hide the sign-in under way
+    eng.handle({"type": "claude", "do": "sign_in"})         # pressed again: the first ends without a word
+    _until(lambda: len(starts) == 2 and len(states()) == 5)
+    assert starts[0].is_set() and not starts[1].is_set()
+    eng.handle({"type": "claude", "do": "cancel"})
+    _until(lambda: states()[-1] == "signed_out" and eng.signing_in is None)
+    assert states().count("signed_out") == 1
+
+
+def test_the_sign_in_ends_when_the_app_goes():
+    eng = Engine(Link(out=io.StringIO(), inp=io.StringIO("")))
+    under_way = eng.signing_in = threading.Event()
+    assert eng.serve() == 0 and under_way.is_set()

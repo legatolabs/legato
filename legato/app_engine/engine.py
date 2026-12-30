@@ -11,7 +11,7 @@ import threading
 from legato._version import __version__
 from legato.app_engine.link import Link
 from legato.app_engine.run import Run
-from legato.claude_code import make_client, using
+from legato.claude_code import login_status, make_client, sign_in, using
 from legato.model import PolicyConfig, PolicyError
 
 
@@ -45,6 +45,31 @@ class Engine:
         self.link, self.env_factory = link, env_factory
         self.run: Run | None = None
         self.thread: threading.Thread | None = None
+        self.signing_in: threading.Event | None = None      # set to end the Claude sign-in that is under way
+
+    def claude(self, do: str) -> None:
+        """The app's Claude Code login: tell it the state, start the sign-in, or cancel it."""
+        if do == "cancel":
+            if self.signing_in:
+                self.signing_in.set()
+        elif do == "sign_in":
+            if self.signing_in:                 # pressed again, say after closing the browser's page: start over
+                self.signing_in.set()
+            mine = self.signing_in = threading.Event()
+
+            def tell(**now) -> None:
+                if self.signing_in is mine:
+                    self.link.event("claude", **now)
+
+            def go() -> None:
+                tell(state="signing_in", plan="", error="")
+                now = sign_in(mine, lambda url: tell(state="signing_in", plan="", error="", url=url))
+                tell(**now)
+                if self.signing_in is mine:
+                    self.signing_in = None
+            threading.Thread(target=go).start()
+        elif not self.signing_in:
+            threading.Thread(target=lambda: self.link.event("claude", **login_status()), daemon=True).start()
 
     def handle(self, msg: dict) -> None:
         t = msg.get("type")
@@ -66,6 +91,8 @@ class Engine:
         elif t == "amend":
             if self.run and self.thread and self.thread.is_alive() and msg.get("id") in (None, self.run.id):
                 self.run.amend(msg.get("text") or "")
+        elif t == "claude":
+            self.claude(msg.get("do") or "status")
         elif t == "test":
             threading.Thread(target=lambda: self.link.event("test_result", test_id=msg.get("test_id"), **test_connection(msg)), daemon=True).start()
 
@@ -90,6 +117,8 @@ class Engine:
         # the app has gone: stop any run where it stands and release whatever it waits on
         if self.run:
             self.run.stopping = True
+        if self.signing_in:
+            self.signing_in.set()
         self.link.close()
         if self.thread:
             self.thread.join(5.0)
