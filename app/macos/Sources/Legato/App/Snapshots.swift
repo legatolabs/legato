@@ -50,6 +50,22 @@ enum Snapshots {
         save(OnboardingView(perms: perms, settings: AppSettings.shared, allow: {}, openSettings: {}, relaunch: {}, claude: { _ in }, done: {})
             .background(Color(nsColor: .windowBackgroundColor)), "onboarding")
 
+        // the last step, where a model is connected: before one is, and at each point of the Claude sign-in
+        let s = AppSettings.shared, was = (s.providerID, s.baseURL, s.model, s.onboarded, s.claude)
+        perms.granted = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, true) })
+        s.onboarded = true
+        func model(_ name: String, _ provider: String, _ login: [String: Any]) {
+            s.choose(ProviderPreset.find(provider))
+            s.claude = ClaudeLogin(login)
+            save(OnboardingView(perms: perms, settings: s, step: .done).background(Color(nsColor: .windowBackgroundColor)), name)
+        }
+        model("model-none", "openai", [:])
+        model("model-claude-missing", "claude-code", ["state": "missing"])
+        model("model-claude-signed-out", "claude-code", ["state": "signed_out"])
+        model("model-claude-signing-in", "claude-code", ["state": "signing_in", "url": "https://claude.ai/oauth/authorize"])
+        model("model-claude-signed-in", "claude-code", ["state": "signed_in", "plan": "max"])
+        (s.providerID, s.baseURL, s.model, s.onboarded, s.claude) = was
+
         func card(_ name: String, _ permission: Permission, _ phase: PermissionCardState.Phase, _ side: PermissionCard.Side = .below) {
             let s = PermissionCardState()
             s.permission = permission; s.phase = phase; s.side = side
