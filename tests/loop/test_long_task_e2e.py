@@ -38,9 +38,10 @@ class Desk:
         self.text, self.front, self.selected = {SHEET: "", DECK: ""}, SHEET, False
         self.files = {NAMES["deal"]: DEAL}
         self.saves = 0
+        self.shades: dict[tuple[str, str], int] = {}        # one per screen seen: hash() can give two the same
 
     def screenshot(self) -> bytes:
-        png = tiny_png(hash((self.front, self.text[self.front])) % 200, w=8, h=8)
+        png = tiny_png(self.shades.setdefault((self.front, self.text[self.front]), len(self.shades)), w=8, h=8)
         return png[:16] + struct.pack(">II", 1000, 500) + png[24:]
 
     def execute(self, a) -> None:
