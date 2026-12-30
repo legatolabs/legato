@@ -14,6 +14,9 @@ A key pasted into `legato setup` is kept in the file as "api_key", readable only
 the environment variable named by "api_key_env". These environment variables win over the file: LEGATO_MODEL,
 LEGATO_BASE_URL, LEGATO_API_KEY, LEGATO_DESKTOP, LEGATO_APP.
 
+"provider": "claude-code" has no server and no key: the model is asked through the `claude` command on this computer,
+with the login Claude Code already has. LEGATO_CLAUDE_PATH names the command when it is not where Legato looks.
+
 Desktops:
     background   macOS: one app's window, worked without your mouse or keyboard, so you keep using the Mac.
                  The app is named in the task ("... in Notes") or with `app`; otherwise Safari.
@@ -28,12 +31,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import NamedTuple
-
 
 
 def env_name(var: str) -> str:
@@ -62,12 +65,19 @@ class Provider(NamedTuple):
     keys_url: str           # where to get a key ("" for none)
 
 
-# The same providers, in the same order, as the Mac app's Settings (app/macos/Sources/Legato/Settings.swift).
+CLAUDE_CODE_URL = "claude-code://local"     # stands where a server's address does: the `claude` command, not HTTP
+
+CLAUDE_CODE_NO_KEY = ("claude-code uses your Claude Code login and takes no key: leave the key out, or name the provider "
+                      'it is for, such as provider="anthropic"')
+
+# The Mac app's Settings (app/macos/Sources/Legato/App/Settings.swift) offers these too, except claude-code.
 PROVIDERS: dict[str, Provider] = {
     "openrouter": Provider("OpenRouter: one key for Qwen, Claude, GPT, Gemini and more", "https://openrouter.ai/api/v1",
                            "OPENROUTER_API_KEY", "qwen/qwen3.8-27b", "https://openrouter.ai/keys"),
     "anthropic": Provider("Claude (Anthropic)", "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY",
                           "claude-sonnet-5-5", "https://console.anthropic.com/settings/keys"),
+    "claude-code": Provider("Claude Code: your own Claude Code login on this computer, for your own use, no API key",
+                            CLAUDE_CODE_URL, "", "claude-sonnet-5-5", ""),
     "openai": Provider("OpenAI", "https://api.openai.com/v1", "OPENAI_API_KEY", "",
                        "https://platform.openai.com/api-keys"),
     "gemini": Provider("Gemini (Google)", "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY",
@@ -88,7 +98,8 @@ KEYED = [p for p, v in PROVIDERS.items() if v.key_env]       # the providers a k
 # Anthropic's name for it; anthropic/claude-sonnet-5.5 is OpenRouter's)
 OWN_PROVIDER = (("claude-", "anthropic"), ("gpt-", "openai"), ("chatgpt-", "openai"), ("computer-use-", "openai"),
                 ("gemini-", "gemini"), ("grok-", "xai"))
-OWN_APIS = ("anthropic", "openai", "gemini", "xai")   # a provider's own API: it serves only its own models' names
+# a provider's own API (or Claude Code): it serves only its own models' names
+OWN_APIS = ("anthropic", "openai", "gemini", "xai", "claude-code")
 LOCAL_SERVERS = ("http://localhost:8000/v1", "http://localhost:11434/v1", "http://localhost:1234/v1")  # vLLM, Ollama, LM Studio
 
 DESKTOPS: dict[str, str] = {
@@ -144,7 +155,10 @@ class Config:
 
     @property
     def key(self) -> str:
-        """The model key: LEGATO_API_KEY, else the one saved by setup, else the variable named by api_key_env."""
+        """The model key: LEGATO_API_KEY, else the one saved by setup, else the variable named by api_key_env. Always
+        "" for Claude Code, which uses its own login."""
+        if is_claude_code(self.base_url):
+            return ""
         return (os.environ.get("LEGATO_API_KEY") or self.api_key
                 or (_env(self.api_key_env) if self.api_key_env else ""))
 
@@ -152,6 +166,8 @@ class Config:
     def key_source(self) -> str:
         """Where `key` comes from, by name and never by value: "the key in $LEGATO_API_KEY", "the key legato setup
         saved in <file>", "the key in $OPENROUTER_API_KEY"..., or "" when there is no key."""
+        if is_claude_code(self.base_url):
+            return ""
         if os.environ.get("LEGATO_API_KEY"):
             return f"the key in {env_name('LEGATO_API_KEY')}"
         if self.api_key:
@@ -185,14 +201,18 @@ class Config:
 
     @property
     def ready(self) -> bool:
-        """A model is chosen and, unless it runs on this machine, has a key."""
-        return bool(self.model and self.base_url and (self.key or is_local_url(self.base_url)))
+        """A model is chosen and has what it needs: a key, unless it runs on this machine; for Claude Code, the
+        `claude` command."""
+        return self.missing() is None
 
     def missing(self) -> str | None:
         """What is missing before a model call can work, as one line with the fix, or None."""
         if not self.model or not self.base_url:
-            return ("no model is set up yet. Run: legato setup, and choose a model (a key, or a model server on this "
-                    "machine). A coding agent needs none: it drives Legato with its own model")
+            return ("no model is set up yet. Run: legato setup, and choose a model (a key, your Claude Code "
+                    "login, or a model server on this machine). A coding agent needs none: it drives Legato with its "
+                    "own model")
+        if is_claude_code(self.base_url):
+            return claude_missing()
         if not self.key and not is_local_url(self.base_url):
             env = self.api_key_env or "LEGATO_API_KEY"
             return f"no key for {self.base_url}: {set_env(env)}, or run legato setup"
@@ -204,6 +224,38 @@ def path() -> Path:
         return Path(os.environ["LEGATO_CONFIG"]).expanduser()
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return base / "legato" / "config.json"
+
+
+def is_claude_code(url: str) -> bool:
+    """True for Claude Code's stand-in address (CLAUDE_CODE_URL): no server, and nothing to send HTTP to."""
+    return (url or "").strip().lower().startswith("claude-code://")
+
+
+def find_claude() -> str | None:
+    """The full path of the `claude` command, or None: LEGATO_CLAUDE_PATH when it is set (and nowhere else then), else
+    PATH, else the usual install places, which an app or MCP client started outside a shell does not have on PATH."""
+    named = _env("LEGATO_CLAUDE_PATH")
+    if named:
+        found = shutil.which(str(Path(named).expanduser()))
+        return os.path.abspath(found) if found else None
+    home = Path.home()
+    nvm = sorted((home / ".nvm/versions/node").glob("*/bin"), reverse=True,
+                 key=lambda p: [int(n) for n in re.findall(r"\d+", p.parent.name)])       # v22 before v9
+    places = [home / ".local/bin", home / ".claude/local", Path("/opt/homebrew/bin"), Path("/usr/local/bin"), *nvm]
+    found = shutil.which("claude") or shutil.which("claude", path=os.pathsep.join(map(str, places)))
+    return os.path.abspath(found) if found else None
+
+
+def claude_missing() -> str | None:
+    """Why Claude Code can't be used as the model here, as one line with the fix, or None when `claude` is found."""
+    if find_claude():
+        return None
+    named = _env("LEGATO_CLAUDE_PATH")
+    if named:
+        return (f"no `claude` command at {named} (LEGATO_CLAUDE_PATH): correct it, or unset it to look in the usual "
+                "places")
+    return ("Claude Code is not installed here (no `claude` command found): install it (https://claude.com/claude-code) "
+            "and run claude auth login, set LEGATO_CLAUDE_PATH to it, or run legato setup to choose another model")
 
 
 def is_local_url(url: str) -> bool:
@@ -255,6 +307,8 @@ def load(use_env: bool = True) -> Config:
         # the saved key is the saved provider's: it is never sent to another server. LEGATO_API_KEY is the key for
         # a server named by LEGATO_BASE_URL.
         cfg.api_key, cfg.api_key_env, cfg.provider = "", "", ""
+        if is_claude_code(saved_url):                      # setup saves "json" for it whatever the model
+            cfg.tool_calls = ""
     if use_env:
         for name, attr in (("LEGATO_MODEL", "model"), ("LEGATO_BASE_URL", "base_url"), ("LEGATO_DESKTOP", "desktop"),
                            ("LEGATO_APP", "app")):
@@ -269,6 +323,8 @@ def load(use_env: bool = True) -> Config:
                 break
     if cfg.provider in PROVIDERS and not cfg.base_url:
         cfg.base_url = PROVIDERS[cfg.provider].base_url
+    if is_claude_code(cfg.base_url):                       # named by LEGATO_BASE_URL too: it takes no key
+        cfg.provider, cfg.base_url, cfg.api_key, cfg.api_key_env = "claude-code", CLAUDE_CODE_URL, "", ""
     if cfg.provider in PROVIDERS and not cfg.api_key_env:
         cfg.api_key_env = PROVIDERS[cfg.provider].key_env
     cfg.desktop = ALIASES.get(cfg.desktop, cfg.desktop)
@@ -289,6 +345,8 @@ class Choice:
 
     def missing(self) -> str | None:
         """What is missing before a model call can work, as one line with the fix, or None."""
+        if is_claude_code(self.base_url):
+            return claude_missing()
         if self.key or is_local_url(self.base_url):
             return None
         if self.saved and self.key_env == self.cfg.api_key_env:
@@ -307,11 +365,15 @@ def resolve(model: str | None = None, provider: str | None = None, base_url: str
     which may serve them under those names), and a vendor/model name on the saved server, or on OpenRouter when the
     saved one is a provider's own API. The key: api_key_env's, else for the saved server its saved key, else the
     provider's own (`legato setup --add-key`, else its usual environment variable); a key goes only to the provider
-    it is for. A server of your own gets LEGATO_API_KEY. ValueError when there is no model or server to run."""
+    it is for. A server of your own gets LEGATO_API_KEY. With Claude Code saved, claude-... stays on it; it is used
+    only when saved or named, and never gets a key. ValueError when there is no model or server to run, or for an
+    api_key_env with Claude Code."""
     cfg = cfg or load()
     saved_url = (cfg.base_url or "").rstrip("/")
     if provider and provider not in PROVIDERS:
         raise ValueError(f"unknown provider {provider!r}: one of {', '.join(PROVIDERS)}")
+    if provider == "claude-code" and base_url and not is_claude_code(base_url):
+        raise ValueError("claude-code runs the `claude` command on this computer: leave out base_url")
     if not (model or provider or base_url):
         if not cfg.model or not saved_url:
             raise ValueError(cfg.missing() or "pass model= and base_url=")
@@ -328,18 +390,26 @@ def resolve(model: str | None = None, provider: str | None = None, base_url: str
     else:
         own = provider_for_model(model or "")
         yours = cfg.provider in ("custom", "local") or (saved_url and cfg.provider not in PROVIDERS)
-        if own and not yours:
+        if own == "anthropic" and is_claude_code(saved_url):
+            prov, url = "claude-code", saved_url
+        elif own and not yours:
             prov, url = own, PROVIDERS[own].base_url
         elif saved_url and not (own == "" and "/" in (model or "") and cfg.provider in OWN_APIS):
             prov, url = cfg.provider or "custom", saved_url
         else:                                   # nothing saved, or a vendor/model name and a provider's own API saved
             prov, url = "openrouter", PROVIDERS["openrouter"].base_url
+    if is_claude_code(url):
+        prov, url = "claude-code", CLAUDE_CODE_URL
     same = url == saved_url
     model = model or (cfg.model if same else PROVIDERS[prov].model if prov in PROVIDERS else "")
     if not model:
         where = provider_name(prov) if prov in PROVIDERS and prov not in ("custom", "local") else url
         raise ValueError(f"pass model: the model's name at {where}")
-    if api_key_env:
+    if prov == "claude-code":                   # its own login: no key is looked up, whatever is set or saved
+        if api_key_env:
+            raise ValueError(CLAUDE_CODE_NO_KEY)
+        key, source, var = "", "", ""
+    elif api_key_env:
         key, source, var = _env(api_key_env), f"the key in {env_name(api_key_env)}", api_key_env
     elif same and cfg.key:
         key, source, var = cfg.key, cfg.key_source, cfg.api_key_env
@@ -525,7 +595,10 @@ def check_lines(r: dict) -> list[str]:
 
 
 def list_models(base_url: str, api_key: str = "", timeout_s: float = 10.0) -> list[str]:
-    """The model ids an OpenAI-compatible server lists at /models ([] when it lists none or can't be reached)."""
+    """The model ids an OpenAI-compatible server lists at /models ([] when it lists none or can't be reached).
+    Claude Code has no server to ask: []."""
+    if is_claude_code(base_url):
+        return []
     import httpx
     try:
         r = httpx.get(base_url.rstrip("/") + "/models", timeout=timeout_s,
