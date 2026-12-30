@@ -23,7 +23,8 @@ extension AppController {
     func showSettings() {
         let w = window("settings", title: "Legato Settings", view: SettingsView(settings: settings, test: test, runTest: { [weak self] in
             self?.runTest()
-        }))
+        }, claude: { [weak self] in self?.claude($0) }))
+        if settings.preset.usesLogin { claude(.status) }        // it may have changed in a terminal since
         present(w)
     }
 
