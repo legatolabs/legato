@@ -142,39 +142,44 @@ final class PermissionState: ObservableObject {
 
     func stopPolling() { timer?.invalidate(); timer = nil }
 
-    private var screenAllowed = false
-    private var screenProbing = false
+    /// Allowed according to a fresh copy of Legato, though this one doesn't see it yet.
+    private var allowed: Set<Permission> = []
+    private var probing = false
 
     func refresh() {
         var g: [Permission: Bool] = [:]
-        for p in Permission.allCases { g[p] = p.granted }
-        if g[.screen] == false { g[.screen] = screenAllowed; probeScreen() }
+        for p in Permission.allCases { g[p] = p.granted || allowed.contains(p) }
         if g != granted {
             granted = g
             onChange?()
         }
+        if let p = next, p != .accessibility { probe(p) }
     }
 
-    /// CGPreflightScreenCaptureAccess keeps its first answer until Legato restarts, so the step would never see the
-    /// switch go on. A fresh copy of Legato (`--screen-allowed`) asks macOS again, and never brings up a prompt.
-    private func probeScreen() {
-        guard !screenProbing, !screenAllowed, let exe = Bundle.main.executableURL else { return }
-        screenProbing = true
+    /// macOS keeps giving a running app its first answer about Input Monitoring and Screen Recording, so the step would
+    /// never see the switch go on. A fresh copy of Legato (`--allowed NAME`) asks again, and never brings up a prompt.
+    private func probe(_ permission: Permission) {
+        guard !probing, let exe = Bundle.main.executableURL else { return }
+        probing = true
         let p = Process()
         p.executableURL = exe
-        p.arguments = ["--screen-allowed"]
+        p.arguments = ["--allowed", permission.rawValue]
         p.terminationHandler = { p in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.screenProbing = false
-                if p.terminationStatus == 0 { self.screenAllowed = true; self.refresh() }
+                self.probing = false
+                if p.terminationReason == .exit && p.terminationStatus == 0 { self.allowed.insert(permission); self.refresh() }
             }
         }
-        if (try? p.run()) == nil { screenProbing = false }
+        if (try? p.run()) == nil { probing = false }
     }
 
-    /// Screen Recording takes effect only after Legato is reopened.
-    var needsRelaunch: Bool { !launchedWithScreen && (granted[.screen] ?? false) }
+    /// The permission that is on but takes effect only after Legato is reopened, if any.
+    var reopenFor: Permission? {
+        if !launchedWithScreen && granted[.screen] == true { return .screen }
+        return granted[.input] == true && !Permission.input.granted ? .input : nil
+    }
+    var needsRelaunch: Bool { reopenFor != nil }
 }
 
 /// First run, one thing at a time: welcome, the missing permissions, try Fn, done. The card beside System Settings
@@ -199,21 +204,21 @@ struct OnboardingView: View {
         self.openSettings = openSettings
         self.relaunch = relaunch
         self.done = done
-        let missing = Permission.missing
-        if missing.count == Permission.allCases.count && !settings.onboarded {
+        let on = perms.granted.values.filter { $0 }.count
+        if on == 0 && !settings.onboarded {
             _step = State(initialValue: .welcome)
-        } else if missing.isEmpty && settings.onboarded {
+        } else if perms.next == nil && !perms.needsRelaunch && settings.onboarded {
             _step = State(initialValue: .done)      // Permissions… from the menu with nothing missing
         } else {
-            _step = State(initialValue: Self.after(missing))
+            _step = State(initialValue: Self.step(perms))
         }
     }
 
     /// The name System Settings lists ("Legato", or a test copy's own name).
     static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Legato"
 
-    /// The next step: the first missing permission, or trying Fn.
-    static func after(_ missing: [Permission]) -> Step { missing.first.map { .permission($0) } ?? .tryIt }
+    /// The next step: the first missing permission, then the reopen one needs, then trying Fn.
+    static func step(_ perms: PermissionState) -> Step { (perms.next ?? perms.reopenFor).map { .permission($0) } ?? .tryIt }
 
     /// Fn tapped on its own also opens the emoji picker or switches input source unless set to Do Nothing (0).
     private var fnDoesSomethingElse: Bool {
@@ -230,14 +235,14 @@ struct OnboardingView: View {
         .padding(28)
         .frame(width: 440, height: 380)
         .onChange(of: perms.granted) { _, g in
-            if case .permission(let p) = step, g[p] == true, !(p == .screen && perms.needsRelaunch) {
-                withAnimation { step = Self.after(Permission.missing) }
-            }
+            if case .permission(let p) = step, g[p] == true { withAnimation { step = Self.step(perms) } }
         }
         .onChange(of: perms.hotkeyTried) { _, tried in
             if tried && step == .tryIt { withAnimation { step = .done } }
         }
     }
+
+    private func isReopen(_ p: Permission) -> Bool { perms.next == nil && p == perms.reopenFor }
 
     private var progress: some View {
         HStack(spacing: 6) {
@@ -261,7 +266,7 @@ struct OnboardingView: View {
             }
         case .permission(let p):
             header(symbol: p.symbol, p.ask, p.why)
-            if p == .screen && perms.needsRelaunch {
+            if isReopen(p) {
                 note("arrow.clockwise", "Turned on. Legato reopens to start using it.")
             } else {
                 note("info.circle", "System Settings opens with a card next to it. Drag \(Self.appName) from the card into the list.")
@@ -301,7 +306,7 @@ struct OnboardingView: View {
                 Button("Get started", action: allow)
                     .keyboardShortcut(.defaultAction)
             case .permission(let p):
-                if p == .screen && perms.needsRelaunch {
+                if isReopen(p) {
                     Button("Reopen Legato", action: relaunch).keyboardShortcut(.defaultAction)
                 } else {
                     Button("Open System Settings", action: allow).keyboardShortcut(.defaultAction)

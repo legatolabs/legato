@@ -29,9 +29,9 @@ final class PermissionCardState: ObservableObject {
         case .drag, .over, .missed:
             // an ad-hoc copy's old entry looks on, but is for the build before this one
             return "\(permission.why) " + (Signing.adhoc ? "Listed but stuck? Remove it with − first." : "Already listed? Just switch it on.")
-        case .dropped: return "macOS may ask for Touch ID or your password first."
+        case .dropped: return "macOS may ask for Touch ID or your password. Not in the list? Drag it in again."
         case .on: return next.map { "Next: \($0.title)" } ?? ""
-        case .reopen: return "Legato reopens to start using Screen Recording."
+        case .reopen: return "Legato reopens to start using them."
         }
     }
 }
@@ -67,6 +67,12 @@ enum PermissionCard {
             return (NSRect(origin: NSPoint(x: s.minX - gap - beside.width, y: y), size: beside), .left)
         }
         return (NSRect(origin: NSPoint(x: x, y: v.minY), size: below), .below)
+    }
+
+    /// The part of a System Settings window right of its sidebar, where the list is.
+    static func pane(settings s: NSRect) -> NSRect {
+        let sidebar = min(230, s.width * 0.35)
+        return NSRect(x: s.minX + sidebar, y: s.minY, width: s.width - sidebar, height: s.height)
     }
 
     /// About the middle of the app list in a System Settings window, right of its sidebar.
@@ -127,13 +133,14 @@ final class PermissionCardController {
         icon.onBegin = { [weak self] in self?.dragging = true; self?.hint.hide() }
         icon.onMove = { [weak self] p in
             guard let self else { return }
-            let phase: PermissionCardState.Phase = self.settingsFrame?.contains(p) == true ? .over : .drag
+            let phase: PermissionCardState.Phase = self.settingsFrame.map { PermissionCard.pane(settings: $0).contains(p) } == true ? .over : .drag
             if self.state.phase != phase { self.state.phase = phase }
         }
-        icon.onEnd = { [weak self] p, taken in
+        icon.onEnd = { [weak self] p in
             guard let self else { return }
             self.dragging = false
-            self.state.phase = taken && self.settingsFrame?.contains(p) == true ? .dropped : .missed
+            // where it landed, not what System Settings answers
+            self.state.phase = self.settingsFrame.map { PermissionCard.pane(settings: $0).contains(p) } == true ? .dropped : .missed
             self.changed()
         }
         icon.onClick = { [weak self] in self?.state.phase = .missed }
@@ -242,7 +249,7 @@ final class PermissionCardController {
 final class AppDragView: NSView, NSDraggingSource {
     var onBegin: () -> Void = {}
     var onMove: (NSPoint) -> Void = { _ in }
-    var onEnd: (NSPoint, Bool) -> Void = { _, _ in }
+    var onEnd: (NSPoint) -> Void = { _ in }
     var onClick: () -> Void = {}
     var onPress: () -> Void = {}
     private var dragged = false
@@ -283,7 +290,7 @@ final class AppDragView: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
     func draggingSession(_ session: NSDraggingSession, willBeginAt p: NSPoint) { onBegin() }
     func draggingSession(_ session: NSDraggingSession, movedTo p: NSPoint) { onMove(p) }
-    func draggingSession(_ session: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { onEnd(p, operation != []) }
+    func draggingSession(_ session: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { onEnd(p) }
 }
 
 /// A faint icon that glides from the card to the list, over and over: what to do, without reading. Clicks go through it.
@@ -425,7 +432,7 @@ struct PermissionCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 ForEach(Permission.allCases) { p in
-                    Capsule().fill(state.granted.contains(p) ? Color.green : p == state.permission ? Theme.neon : Color.white.opacity(0.18))
+                    Capsule().fill(state.granted.contains(p) ? Color.green : p == state.permission ? Color.white : Color.white.opacity(0.18))
                         .frame(height: 3)
                 }
             }

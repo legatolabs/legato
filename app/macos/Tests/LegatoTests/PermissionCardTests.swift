@@ -32,6 +32,13 @@ final class PermissionCardTests: XCTestCase {
         }
     }
 
+    func testADropCountsOnTheListAndNotOnTheSidebar() {
+        let settings = NSRect(x: 400, y: 300, width: 720, height: 600)
+        let pane = PermissionCard.pane(settings: settings)
+        XCTAssertTrue(pane.contains(PermissionCard.listPoint(settings: settings)))
+        XCTAssertFalse(pane.contains(NSPoint(x: 500, y: 600)))
+    }
+
     func testNextPermissionFollowsTheOrderAndSkipsWhatIsOn() {
         let perms = PermissionState()
         perms.granted = [:]
