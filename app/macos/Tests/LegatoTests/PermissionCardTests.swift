@@ -42,6 +42,18 @@ final class PermissionCardTests: XCTestCase {
         XCTAssertNil(perms.next)
     }
 
+    /// macOS may ask for the login password when Legato reads its key: not at launch, over the permission steps.
+    @MainActor func testTheCommandBarReadsNoKeyUntilItOpens() {
+        let before = Keychain.reads
+        let bar = CommandBarController(model: RunModel(), settings: AppSettings(), prior: { nil },
+                                       submit: { _, _, _ in }, stop: {}, openSettings: {})
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertFalse(bar.isVisible)
+        XCTAssertEqual(Keychain.reads, before)
+        bar.load()
+        XCTAssertGreaterThan(bar.panel.contentView?.fittingSize.height ?? 0, 40)
+    }
+
     func testAnInterruptedSetupIsResumedOnce() {
         UserDefaults.standard.set(true, forKey: "guidingPermissions")
         XCTAssertTrue(PermissionCardController.wasInterrupted())
