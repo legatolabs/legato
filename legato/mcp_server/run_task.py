@@ -63,6 +63,8 @@ def no_key(choice: Any = None) -> str:
     environment, often without the shell's keys, so "run legato setup" alone misleads. With the model that was
     chosen (a legato.config.Choice): the key it needs, and the providers this server has a key for, by name."""
     direct = "To use this desktop with your own model, call desktop_open (or reuse its desktop_id) and desktop_act."
+    if choice is not None and config.is_claude_code(choice.base_url):
+        return f"{direct} No model for desktop_run_task: {choice.missing()}"
     if choice is None or not choice.key_env:
         return (f"{direct} No model for desktop_run_task: no model key in this server's environment: add it (OPENROUTER_API_KEY, "
                 "ANTHROPIC_API_KEY, OPENAI_API_KEY or another provider's) to your MCP client's `env` for this server, "
@@ -91,8 +93,9 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         Pass the task in plain language and an existing desktop_id to continue there. Without one, a successful
         sandbox run returns a new desktop_id. Use it to collect files or continue working, then call desktop_close.
         Local desktops opened for the task close automatically. The reply includes status, answer, report and final screen.
-        Uses the configured model by default. To name one, claude-... uses Anthropic, gpt-... uses OpenAI and
-        vendor/model uses OpenRouter. provider, base_url and api_key_env override the connection.
+        Uses the configured model by default. To name one, claude-... uses Anthropic (Claude Code when that is
+        configured), gpt-... uses OpenAI and vendor/model uses OpenRouter. provider, base_url and api_key_env
+        override the connection.
         timeout_s includes desktop startup. max_requests limits model HTTP attempts including retries.
         requirements: what must be true at the end, as strings or {id, text, values} with the exact strings it turns
         on (a name, a figure, a file name). The agent keeps them (with a planner or plan mode it cannot finish while one
