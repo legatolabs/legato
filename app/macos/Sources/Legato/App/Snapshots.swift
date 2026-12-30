@@ -47,7 +47,7 @@ enum Snapshots {
 
         let perms = PermissionState()
         perms.granted = [.accessibility: true, .screen: false, .input: false]
-        save(OnboardingView(perms: perms, settings: AppSettings.shared, allow: {}, openSettings: {}, relaunch: {}, done: {})
+        save(OnboardingView(perms: perms, settings: AppSettings.shared, allow: {}, openSettings: {}, relaunch: {}, claude: { _ in }, done: {})
             .background(Color(nsColor: .windowBackgroundColor)), "onboarding")
 
         func card(_ name: String, _ permission: Permission, _ phase: PermissionCardState.Phase, _ side: PermissionCard.Side = .below) {

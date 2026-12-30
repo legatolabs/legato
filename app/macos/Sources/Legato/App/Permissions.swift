@@ -194,16 +194,18 @@ struct OnboardingView: View {
     let allow: () -> Void                           // the card, from the first missing permission
     let openSettings: () -> Void
     let relaunch: () -> Void
+    let claude: (AppController.ClaudeAction) -> Void
     let done: () -> Void
     @State private var step: Step
 
     init(perms: PermissionState, settings: AppSettings, allow: @escaping () -> Void, openSettings: @escaping () -> Void,
-         relaunch: @escaping () -> Void, done: @escaping () -> Void) {
+         relaunch: @escaping () -> Void, claude: @escaping (AppController.ClaudeAction) -> Void, done: @escaping () -> Void) {
         self.perms = perms
         self.settings = settings
         self.allow = allow
         self.openSettings = openSettings
         self.relaunch = relaunch
+        self.claude = claude
         self.done = done
         let on = perms.granted.values.filter { $0 }.count
         if on == 0 && !settings.onboarded {
@@ -213,6 +215,12 @@ struct OnboardingView: View {
         } else {
             _step = State(initialValue: Self.step(perms))
         }
+    }
+
+    /// For the snapshots: one step, with nothing behind its buttons.
+    init(perms: PermissionState, settings: AppSettings, step: Step) {
+        self.init(perms: perms, settings: settings, allow: {}, openSettings: {}, relaunch: {}, claude: { _ in }, done: {})
+        _step = State(initialValue: step)
     }
 
     /// The name System Settings lists ("Legato", or a test copy's own name).
@@ -241,6 +249,13 @@ struct OnboardingView: View {
         .onChange(of: perms.hotkeyTried) { _, tried in
             if tried && step == .tryIt { withAnimation { step = .done } }
         }
+    }
+
+    /// Claude Code as the model: signed in already, that is all; otherwise its sign-in starts.
+    private func useClaude() {
+        let state = settings.claude.state
+        settings.choose(ProviderPreset.find("claude-code"))
+        claude(state == .signedOut ? .signIn : .status)
     }
 
     private func isReopen(_ p: Permission) -> Bool { perms.next == nil && p == perms.reopenFor }
@@ -291,8 +306,13 @@ struct OnboardingView: View {
             }
         case .done:
             header(symbol: settings.problem == nil ? "checkmark.circle" : "cpu", settings.problem == nil ? "You're set" : "Connect a model",
-                   settings.problem.map { "\($0) Your key stays in your Keychain." }
+                   settings.problem.map { settings.preset.usesLogin ? $0 : "\($0) Your key stays in your Keychain. Or use your own Claude plan, with no key." }
                    ?? "Legato uses \(settings.model) on \(settings.preset.name). Change it any time in Settings.")
+            if settings.preset.usesLogin {
+                ClaudeLoginRow(settings: settings, act: claude)
+            } else if settings.problem != nil {
+                Button("Use my Claude plan") { useClaude() }
+            }
         }
     }
 
