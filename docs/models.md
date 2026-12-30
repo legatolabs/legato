@@ -30,6 +30,32 @@ each with its fix: the model answers, accepts images, makes tool calls, and wher
 - **Clicks in the other convention:** saved as `"coords"`. Set it by hand with `legato setup --coords pixels`.
 - **No images:** refused. Legato needs a vision model.
 
+## With your Claude Code login
+
+If [Claude Code](https://claude.com/claude-code) is installed and logged in to a Claude plan (`claude auth login`),
+Legato can ask Claude through it, with no API key:
+
+```bash
+legato setup --provider claude-code                    # --model claude-opus-5-5 for another Claude model
+```
+
+`legato run`, Python and `desktop_run_task` then use it, and `claude-...` names stay on it. For one run without
+saving it: `legato run --provider claude-code "..."`. To use Anthropic's API with its key instead:
+`--provider anthropic`.
+
+- It is your own login, for your own use: your plan's limits and Anthropic's terms apply, and the task and
+  screenshots go to Anthropic. It is Legato's feature, not one Anthropic offers or endorses.
+- Claude Code is only the model. It gets no tools; Legato runs the actions, with its own safety checks. Its process
+  ends with the run.
+- `legato run`, `legato.run` and `desktop_run_task` keep up to 20 screenshots and drop 10 at a time (`image_max`,
+  `fold`), as each drop starts Claude Code again. `legato.Harness` keeps its own defaults.
+- Legato never gives it an API key, `LEGATO_API_KEY` included. A run that names a key with it is refused.
+- When Claude Code says a call used extra usage, which is billed, Legato stops the run.
+- If `claude` is installed somewhere unusual, set `LEGATO_CLAUDE_PATH` to it. `legato doctor` says whether it was
+  found and is logged in.
+- The Mac app's Settings do not list it yet, but an app with no model of its own follows this setup. Choose a model
+  in its Settings: an app from before this feature can't use this one.
+
 ## On your own GPU
 
 Serve an open vision model with vLLM and point Legato at it. A local server needs no API key, and nothing leaves the

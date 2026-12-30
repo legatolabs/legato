@@ -32,7 +32,7 @@ You should see a Legato tool call and the answer **Example Domain**. When Legato
 legato setup
 ```
 
-Choose a vision model, a desktop, and the clients that should get it. Setup checks the model with a test image and offers a first task. You can use a provider key or a local model server. The task and screenshots go to the model that drives the desktop. Run setup again to change your choices and reconnect your MCP client to pick them up. [Models and providers](models.md).
+Choose a vision model, a desktop, and the clients that should get it. Setup checks the model with a test image and offers a first task. You can use a provider key, [your Claude Code login](models.md#with-your-claude-code-login) or a local model server. The task and screenshots go to the model that drives the desktop. Run setup again to change your choices and reconnect your MCP client to pick them up. [Models and providers](models.md).
 
 For the menu bar app, [download Legato for Mac](https://github.com/legatolabs/legato/releases/latest/download/Legato.dmg) and follow [first launch](mac.md#first-launch).
 
