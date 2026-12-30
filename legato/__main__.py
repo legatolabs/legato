@@ -106,9 +106,11 @@ def run_main(argv) -> int:
     where.add_argument("--sandbox", "--desktop", help="docker (a desktop container), e2b (a cloud desktop), local (= --screen), or "
                                          "your own: path/to/file.py:function or module:function (docs/sandboxes.md)")
     ap.add_argument("--model", help="default: the one legato setup saved. Its name says where it runs: claude-... on "
-                                     "Anthropic's API, gpt-... on OpenAI's, vendor/model on OpenRouter, each with "
-                                     "that provider's key (legato setup --add-key PROVIDER, or its usual variable)")
-    ap.add_argument("--provider", choices=list(config.PROVIDERS), help="run the model at this provider")
+                                     "Anthropic's API (or your Claude Code login, when setup saved that), gpt-... on "
+                                     "OpenAI's, vendor/model on OpenRouter, each with that provider's key "
+                                     "(legato setup --add-key PROVIDER, or its usual variable)")
+    ap.add_argument("--provider", choices=list(config.PROVIDERS), help="run the model at this provider "
+                    "(claude-code: your own Claude Code login, with no key)")
     ap.add_argument("--base-url", help="OpenAI-compatible root, e.g. https://openrouter.ai/api/v1")
     ap.add_argument("--api-key-env", help="the environment variable holding the key for --base-url")
     ap.add_argument("--preset", choices=["planner"],
