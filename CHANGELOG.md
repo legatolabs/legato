@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.13
+
 - **Run Legato on your own Claude plan, with no API key.** `legato setup --provider claude-code` asks the
   [Claude Code](https://claude.com/claude-code) installed on your computer for each step, on the login it already has.
   It works in `legato run`, Python and `desktop_run_task`, cloud desktops included. Claude Code gets no tools: Legato
