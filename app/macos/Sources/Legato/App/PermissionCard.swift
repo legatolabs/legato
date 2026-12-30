@@ -18,7 +18,7 @@ final class PermissionCardState: ObservableObject {
         case .drag: return side == .below ? "Drag \(app) into the list above" : "Drag \(app) into the list"
         case .over: return "Let go"
         case .missed: return "Drop it on the list of apps"
-        case .dropped: return "Switch on \(app) in the list"
+        case .dropped: return "Adding \(app) to the list"       // it comes on by itself, after macOS has asked
         case .on: return "\(permission.title) is on"
         case .reopen: return "All three are on"
         }
@@ -29,7 +29,7 @@ final class PermissionCardState: ObservableObject {
         case .drag, .over, .missed:
             // an ad-hoc copy's old entry looks on, but is for the build before this one
             return "\(permission.why) " + (Signing.adhoc ? "Listed but stuck? Remove it with − first." : "Already listed? Just switch it on.")
-        case .dropped: return "macOS may ask for Touch ID or your password. Not in the list? Drag it in again."
+        case .dropped: return "macOS may ask for Touch ID or your password. Still off? Switch it on, or drag it in again."
         case .on: return next.map { "Next: \($0.title)" } ?? ""
         case .reopen: return "Legato reopens to start using them."
         }

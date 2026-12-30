@@ -9,8 +9,8 @@ macOS 14 or later · signed and notarized, and it updates itself.
 
 1. Drag Legato into Applications and open it. It lives in the menu bar.
 2. Allow what it asks for: **Accessibility** (to click and type), **Screen Recording** (to see the screen) and
-   **Input Monitoring** (for the Fn key and for noticing when you take over). System Settings opens on each list with
-   a card next to it: drag the Legato icon from the card into the list.
+   **Input Monitoring** (for the Fn key and for noticing when you take over). System Settings opens on each list that
+   still needs it, with a card next to it: drag the Legato icon from the card into the list.
 3. If you used `legato setup`, the app starts with that model. You can choose another in Settings: OpenAI, Claude, Gemini, Grok, OpenRouter, Together, Fireworks, Groq, Cerebras, or any
    OpenAI-compatible server, including one on your own Mac. The key is kept in your Keychain.
 

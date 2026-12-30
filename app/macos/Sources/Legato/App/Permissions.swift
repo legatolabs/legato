@@ -158,6 +158,7 @@ final class PermissionState: ObservableObject {
 
     /// macOS keeps giving a running app its first answer about Input Monitoring and Screen Recording, so the step would
     /// never see the switch go on. A fresh copy of Legato (`--allowed NAME`) asks again, and never brings up a prompt.
+    /// macOS counts Accessibility for Input Monitoring too, so that step usually passes without its own list.
     private func probe(_ permission: Permission) {
         guard !probing, let exe = Bundle.main.executableURL else { return }
         probing = true
