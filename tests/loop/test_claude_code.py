@@ -35,7 +35,17 @@ def log(**k):
 def say(e):
     print(json.dumps(e), flush=True)
 if "auth" in sys.argv:
-    log(auth=sys.argv[1:], env=dict(os.environ))
+    log(auth=sys.argv[1:], env=dict(os.environ), pid=os.getpid())
+    if "login" in sys.argv:
+        login = json.load(open(home + "/login.json"))
+        sys.stdout.write("Opening browser to sign in...\nIf the browser didn't open, visit:\n"
+                         "https://claude.ai/oauth/authorize?state=abc\nPaste code here if prompted > ")
+        sys.stdout.flush()
+        if login.get("hang"):
+            time.sleep(60)
+        if login.get("then"):
+            open(home + "/auth.json", "w").write(json.dumps(login["then"]))
+        sys.exit(login.get("exit", 0))
     print(open(home + "/auth.json").read())
     sys.exit(0)
 log(start=sys.argv[1:], env=dict(os.environ), cwd=os.getcwd(), pid=os.getpid(),
@@ -84,6 +94,9 @@ class Fake:
 
     def auth(self, **status) -> None:
         (self.home / "auth.json").write_text(json.dumps(status))
+
+    def login(self, **how) -> None:
+        (self.home / "login.json").write_text(json.dumps(how))
 
     def log(self, kind: str) -> list[dict]:
         p = self.home / "log.jsonl"
@@ -608,3 +621,62 @@ def test_interpreter_exit_ends_the_process(fake):
     assert (r.stdout.strip(), r.stderr) == ("reply 1", "")
     start = fake.starts[0]
     assert gone(start["pid"]) and removed(start["cwd"])
+
+
+# ------------------------------------------------------------------ signing in from an app
+OUT = {"loggedIn": False, "authMethod": "none", "apiProvider": "firstParty"}
+
+
+@pytest.mark.parametrize("auth, state, plan", [
+    (LOGGED_IN, "signed_in", "max"), (OUT, "signed_out", ""),
+    ({"loggedIn": True, "authMethod": "console", "apiProvider": "firstParty"}, "signed_out", ""),
+    ({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "bedrock"}, "signed_out", "")])
+def test_login_status_counts_only_a_claude_plan(fake, auth, state, plan):
+    fake.auth(**auth)
+    now = claude_code.login_status()
+    assert (now["state"], now["plan"]) == (state, plan)
+    assert ("bills each call" in now["error"]) == (auth["loggedIn"] and state == "signed_out")
+
+
+def test_login_status_without_claude(monkeypatch, tmp_path):
+    monkeypatch.setenv("LEGATO_CLAUDE_PATH", str(tmp_path / "none"))
+    assert claude_code.login_status()["state"] == "missing"
+    assert claude_code.sign_in(threading.Event(), lambda url: None)["state"] == "missing"
+
+
+def test_sign_in_gives_the_page_and_ends_signed_in(fake, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-secret")
+    fake.auth(**OUT)
+    fake.login(then=LOGGED_IN)
+    urls = []
+    assert claude_code.sign_in(threading.Event(), urls.append) == {"state": "signed_in", "plan": "max", "error": ""}
+    assert urls == ["https://claude.ai/oauth/authorize?state=abc"]
+    login = next(e for e in fake.log("auth") if "login" in e["auth"])
+    assert login["auth"] == ["auth", "login"] and "ANTHROPIC_API_KEY" not in login["env"]
+
+
+@pytest.mark.parametrize("how, cancelled, timeout, error", [
+    ({"exit": 1}, False, 20, "did not finish"), ({"hang": True}, True, 20, ""), ({"hang": True}, False, 1.0, "too long")])
+def test_a_sign_in_that_does_not_finish_leaves_nothing_running(fake, how, cancelled, timeout, error):
+    fake.auth(**OUT)
+    fake.login(**how)
+    cancel = threading.Event()
+    now = claude_code.sign_in(cancel, lambda url: cancel.set() if cancelled else None, timeout)
+    assert now["state"] == "signed_out" and error in now["error"] and bool(error) == bool(now["error"])
+    pid = next(e["pid"] for e in fake.log("auth") if "login" in e["auth"])
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+def test_a_sign_in_started_as_python_exits_leaves_nothing_running(fake, monkeypatch):
+    fake.auth(**OUT)
+    fake.login(hang=True)
+    started = []
+    real = claude_code.subprocess.Popen
+    monkeypatch.setattr(claude_code.subprocess, "Popen", lambda *a, **k: started.append(real(*a, **k)) or started[-1])
+
+    def no_threads(self):
+        raise RuntimeError("can't create new thread at interpreter shutdown")
+    monkeypatch.setattr(threading.Thread, "start", no_threads)
+    assert claude_code.sign_in(threading.Event(), lambda url: None)["state"] == "signed_out"
+    assert started[0].returncode is not None

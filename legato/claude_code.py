@@ -28,7 +28,7 @@ import threading
 import time
 import weakref
 from datetime import datetime
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from legato.config import find_claude, is_claude_code
 from legato.model import PolicyClient, PolicyConfig, PolicyError, RequestBudget, _failed
@@ -412,8 +412,8 @@ class ClaudeCodeClient(PolicyClient):
         super().close()
 
 
-def _check_login(path: str, timeout: float) -> None:
-    """PolicyError with the fix unless `claude` is logged in to a claude.ai account."""
+def _auth_status(path: str, timeout: float) -> tuple[Any, Any, Any, Any]:
+    """(logged in, login method, provider, plan) as `claude auth status` gives them; no model is called."""
     with tempfile.TemporaryDirectory(prefix="legato-claude-") as folder:
         try:
             r = subprocess.run([path, "--setting-sources", "", "auth", "status"], cwd=folder, env=_environment(path),
@@ -425,15 +425,83 @@ def _check_login(path: str, timeout: float) -> None:
             raise PolicyError(f"could not start Claude Code: {e.strerror or type(e).__name__}") from None
     try:
         said = json.loads(r.stdout)
-        logged_in, method, provider = said.get("loggedIn"), said.get("authMethod"), said.get("apiProvider")
+        return said.get("loggedIn"), said.get("authMethod"), said.get("apiProvider"), said.get("subscriptionType")
     except (ValueError, AttributeError):
         raise PolicyError("could not read claude auth status: run claude update") from None
+
+
+def _on_a_plan(method: Any, provider: Any) -> bool:
+    # "oauth_token": CLAUDE_CODE_OAUTH_TOKEN, which claude setup-token makes for a Claude plan
+    return method in ("claude.ai", "oauth_token") and provider in (None, "firstParty")
+
+
+def _check_login(path: str, timeout: float) -> None:
+    """PolicyError with the fix unless `claude` is logged in to a claude.ai account."""
+    logged_in, method, provider, _ = _auth_status(path, timeout)
     if not logged_in:
         raise PolicyError(f"Claude Code is not logged in: {LOGIN}")
-    # "oauth_token": CLAUDE_CODE_OAUTH_TOKEN, which claude setup-token makes for a Claude plan
-    if method not in ("claude.ai", "oauth_token") or provider not in (None, "firstParty"):
+    if not _on_a_plan(method, provider):
         raise PolicyError(f"Claude Code is not using a Claude plan (its login is {str(method)[:40]}, "
                           f"{str(provider)[:40]}), so its calls would be billed: {LOGIN}")
+
+
+def login_status(timeout_s: float = 10.0) -> dict:
+    """The login as an app shows it: {"state": "missing" (no `claude` command) | "signed_out" | "signed_in" | "error",
+    "plan": "max", "pro", ... or "", "error": what is wrong, in words for a person with no terminal, or ""}."""
+    path = find_claude()
+    if not path:
+        return {"state": "missing", "plan": "", "error": ""}
+    try:
+        logged_in, method, provider, plan = _auth_status(path, timeout_s)
+    except (PolicyError, _Lost) as e:
+        return {"state": "error", "plan": "", "error": str(e)}
+    if logged_in and _on_a_plan(method, provider):
+        return {"state": "signed_in", "plan": str(plan or ""), "error": ""}
+    return {"state": "signed_out", "plan": "",
+            "error": "Claude Code is signed in to an account that bills each call, not to a Claude plan." if logged_in
+            else ""}
+
+
+def sign_in(cancel: threading.Event, on_url: Callable[[str], None], timeout_s: float = 600.0) -> dict:
+    """Claude Code's own sign-in (`claude auth login`): it opens the browser and ends by itself once the person has
+    finished there. Legato sees neither the password nor the token. on_url gets the page's address, for when no browser
+    opened. Returns `login_status` afterwards, with an error when the sign-in did not finish; cancel ends it."""
+    path = find_claude()
+    if not path:
+        return login_status()
+    folder = tempfile.mkdtemp(prefix="legato-claude-")
+    try:
+        proc = subprocess.Popen([path, "auth", "login"], cwd=folder, env=_environment(path),
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                start_new_session=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError as e:
+        shutil.rmtree(folder, ignore_errors=True)
+        return {"state": "error", "plan": "", "error": f"could not start Claude Code: {e.strerror or type(e).__name__}"}
+
+    def read() -> None:
+        with proc.stdout as out:
+            for line in out:
+                m = re.search(rb"https://[^\s\x1b\x07]+", line)
+                if m:
+                    on_url(m.group().decode("ascii", "ignore"))
+
+    until, why = time.monotonic() + timeout_s, ""
+    try:
+        threading.Thread(target=read, daemon=True).start()
+        while proc.poll() is None:
+            if cancel.wait(0.1):
+                break
+            if time.monotonic() > until:
+                why = "The sign-in took too long. Try again."
+                break
+        else:
+            why = "" if proc.returncode == 0 else "The sign-in did not finish. Try again."
+    except RuntimeError:                               # no new threads: Python is on its way out
+        pass
+    finally:
+        _end(proc, folder)
+    now = login_status()
+    return now if now["state"] != "signed_out" else {**now, "error": now["error"] or why}
 
 
 def _not_only_the_model(init: dict) -> str:
