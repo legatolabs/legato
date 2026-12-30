@@ -78,6 +78,8 @@ def preset_harness(preset: str, env: Env | None, cfg: cfgmod.Config, *, model: s
         raise ValueError('the "planner" preset needs the whole screen or a sandbox, not background mode '
                          "(it was measured on a whole screen)")
     plan = planner_choice(cfg, model=model, provider=provider, base_url=base_url, api_key_env=api_key_env)
+    if api_key and cfgmod.is_claude_code(plan.base_url):
+        raise ValueError(cfgmod.CLAUDE_CODE_NO_KEY)
     plan_key = plan.key if api_key is None else api_key
     if not plan_key and api_key is None and plan.missing():
         raise ValueError(f'the "planner" preset\'s planner ({plan.model}): {plan.missing()}')
@@ -118,8 +120,8 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
     (one plan per turn, a shell and checked AppleScript beside the screen, 4 screenshots kept, the ending fix). In
     one app's window in the background: one action at a time, with no shell, so nothing it runs takes the screen
     from you (4 screenshots kept, the ending fix). Elsewhere: Harness's defaults. For the saved model, what setup's
-    check found it needs: its coordinates, and JSON actions when it takes no tool calls. `options` go to Harness and
-    win over these.
+    check found it needs: its coordinates, and JSON actions when it takes no tool calls. With Claude Code: up to 20
+    screenshots kept on any desktop, dropped 10 at a time. `options` go to Harness and win over these.
 
     A model named without a provider or server runs where its name says (legato.config.resolve): claude-... on
     Anthropic's API with your Anthropic key, gpt-... on OpenAI's, a vendor/model name on OpenRouter; `provider`
@@ -137,6 +139,8 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
                               api_key_env=api_key_env, confirm=confirm)
     choice = cfgmod.resolve(model, provider=provider, base_url=base_url, api_key_env=api_key_env, cfg=cfg)
     model, base_url = choice.model, choice.base_url
+    if api_key and cfgmod.is_claude_code(base_url):
+        raise ValueError(cfgmod.CLAUDE_CODE_NO_KEY)
     source = "the api_key you passed"
     if api_key is None:
         api_key, source = choice.key, choice.key_source
@@ -150,6 +154,9 @@ def agent_for(env: Env | None = None, *, model: str | None = None, base_url: str
         # the loop background mode is tested with (tests/desktops/test_background_live.py), with the Mac's ending fix and 4
         # screenshots; plans in the background are unmeasured (two small runs on 24 Nov were inconclusive)
         setup = dict(end_fix=True, image_max=4)
+    if cfgmod.is_claude_code(base_url):
+        # dropping old screenshots starts a new `claude` with the whole history, so it is done seldom
+        setup.update(image_max=20, fold=10)
     if model == cfg.model and base_url.rstrip("/") == cfg.base_url.rstrip("/"):
         # what `legato setup` found this model needs (legato.config.check_model)
         if cfg.coords in ("pixels", "norm1000"):

@@ -27,6 +27,8 @@ PROVIDERS = {
     "local": ("http://localhost:8000/v1", "", "Qwen/Qwen3.5-9B",
               "a model server on this machine (vLLM, Ollama, LM Studio): no key, nothing leaves the machine"),
     "custom": ("", "", "", "any other OpenAI-compatible URL"),
+    "claude-code": (config.CLAUDE_CODE_URL, "", config.PROVIDERS["claude-code"].model,
+                    "your own Claude Code login on this computer, for your own use: no key"),
 }
 DESKTOPS = {
     "background": "one app's window on this Mac, worked without your mouse, so you keep using the Mac (macOS)",
@@ -172,18 +174,28 @@ def _init(argv) -> int:
             print(f"Using {saved.default_from} from the environment with the default model ({saved.model}); "
                   "legato setup saves another choice.")
     use_saved = saved.ready and not (a.provider or a.base_url or a.model)
-    provider = a.provider or ("custom" if a.base_url else "openrouter")
+    provider = ("claude-code" if config.is_claude_code(a.base_url) else
+                a.provider or ("custom" if a.base_url else "openrouter"))
     if asking and not (a.provider or a.base_url or use_saved):
         provider = _ask("Which model?", list(PROVIDERS), "openrouter", lambda p: PROVIDERS[p][3])
     base_url, key_env, model, _ = PROVIDERS[provider]
     if use_saved:                                   # what legato setup chose
         base_url, model = saved.base_url, saved.model
         key_env = None if saved.api_key else saved.api_key_env
+    if provider == "claude-code" and a.base_url and not config.is_claude_code(a.base_url):
+        print("legato init: claude-code runs the `claude` command on this computer: leave out --base-url",
+              file=sys.stderr)
+        return 2
     base_url = a.base_url or base_url
-    key_env = a.api_key_env if a.api_key_env is not None else key_env
+    claude_code = config.is_claude_code(base_url)
+    if claude_code and a.api_key_env:
+        print("legato init: claude-code uses your Claude Code login and takes no key: leave out --api-key-env, or name "
+              "the --provider it is for", file=sys.stderr)
+        return 2
+    key_env = "" if claude_code else a.api_key_env if a.api_key_env is not None else key_env
     model = a.model or model
     if asking and not use_saved:
-        if not a.base_url and provider != "openrouter":
+        if not a.base_url and provider not in ("openrouter", "claude-code"):
             base_url = _text("Base URL (OpenAI-compatible, ends in /v1)", base_url)
         if not a.model:
             model = _text("Model name", model)
@@ -224,15 +236,16 @@ def _init(argv) -> int:
 
     same = use_saved and (model, base_url) == (saved.model, saved.base_url)
     source = agent_source(model, base_url, key_env, desktop, app, coords=saved.coords if same else "",
-                          native_tools=not (same and saved.tool_calls == "json"))
+                          native_tools=not (claude_code or (same and saved.tool_calls == "json")))
     try:
         with out.open("w" if a.force else "x", encoding="utf-8") as generated:
             generated.write(source)
     except OSError as e:
         print(f"legato init: could not write {out}: {e}", file=sys.stderr)
         return 2
-    print(f"\nWrote {out}: {model} at {base_url}, " + (f"working in {app}'s window" if app else f"desktop: {desktop}"))
-    todo = missing(desktop, key_env)
+    where = "with your Claude Code login" if claude_code else f"at {base_url}"
+    print(f"\nWrote {out}: {model} {where}, " + (f"working in {app}'s window" if app else f"desktop: {desktop}"))
+    todo = [t for t in [config.claude_missing() if claude_code else None] if t] + missing(desktop, key_env)
     if todo:
         print("\nBefore it runs:")
         for t in todo:

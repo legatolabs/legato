@@ -19,7 +19,8 @@ ALLOWED_UP: set[tuple[str, str]] = set()
 # The layers, lowest first (AGENTS.md). A module imports from its own layer or a lower one, never a higher one. Each
 # entry is a module or a package (and everything in it); the longest that matches places a module.
 LAYERS = [
-    ("base", ["legato._version", "legato.actions", "legato.model", "legato.safety", "legato.config", "legato.tools"]),
+    ("base", ["legato._version", "legato.actions", "legato.model", "legato.claude_code", "legato.safety", "legato.config",
+              "legato.tools"]),
     ("desktops", ["legato.desktops", "legato.providers", "legato.env", "legato.winread"]),
     ("loop", ["legato.loop", "legato.requirements"]),
     ("agent", ["legato.agent", "legato.app_engine"]),

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Run Legato on your own Claude plan, with no API key.** `legato setup --provider claude-code` asks the
+  [Claude Code](https://claude.com/claude-code) installed on your computer for each step, on the login it already has.
+  It works in `legato run`, Python and `desktop_run_task`, cloud desktops included. Claude Code gets no tools: Legato
+  runs the actions, with its own safety checks, and stops a run whose calls are billed as extra usage. Your plan's
+  limits and Anthropic's terms apply ([how](docs/models.md#with-your-claude-code-login)).
+- **Mac app: sign in with Claude.** Choose **Use my Claude plan** at setup, or Claude Code in Settings. Claude Code does
+  the sign-in in your browser; Legato sees neither the password nor the token.
+- **Mac app: drag Legato into the permission lists.** A card beside System Settings holds the icon to drag, and moves on
+  by itself. The model key is read from the Keychain when the command bar first opens, not at launch.
+
 ## 0.3.12
 
 - **Cloud tasks from a coding agent.** `desktop_run_task(cloud=True)` runs a task in a fresh cloud desktop (E2B by

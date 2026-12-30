@@ -185,8 +185,9 @@ runs, each with that provider's own key:
 | `qwen/qwen3.8-27b`, `anthropic/claude-sonnet-5.5` (vendor/model) | OpenRouter | `OPENROUTER_API_KEY` |
 
 `provider` names one instead (`together`, `fireworks`, `groq`, `cerebras` too), and `base_url` with `api_key_env`
-any other OpenAI-compatible server. A server of your own saved with `legato setup` (a gateway, a proxy) keeps every
-model name.
+any other OpenAI-compatible server. With [Claude Code](models.md#with-your-claude-code-login) as the saved model,
+`claude-...` runs through it, on your own login. A server of your own saved with `legato setup` (a gateway, a
+proxy) keeps every model name.
 
 Give the server a key in either of two ways:
 

@@ -7,7 +7,7 @@ enum ModelCatalog {
 
     /// Refresh every usable provider whose list is missing or older than a day (in the background).
     static func refreshStale(_ s: AppSettings) {
-        for p in ProviderPreset.all where s.usable(p.id) {
+        for p in ProviderPreset.all where !p.usesLogin && s.usable(p.id) {
             let fresh = s.catalogDate[p.id].map { Date().timeIntervalSince($0) < maxAge } ?? false
             if !fresh { refresh(p.id, s) }
         }

@@ -35,6 +35,7 @@ extension AppController {
             }
             return
         }
+        if name == "claude" { claudeChanged(m); return }
         guard (m["id"] as? String) == model.runID || name == "finished" else { return }
         switch name {
         case "run_started":
@@ -84,6 +85,7 @@ extension AppController {
         model.turn = m["steps"] as? Int ?? model.turn
         model.wall = m["wall_s"] as? Double ?? model.started.map { Date().timeIntervalSince($0) } ?? 0
         if let u = m["usage"] as? [String: Any] { model.cost = u["cost_usd"] as? Double ?? model.cost }
+        if model.status == "error" && settings.preset.usesLogin { claude(.status) }     // signed out since, perhaps
         ghost.hide()
         hud.show()
         if ["done", "failed"].contains(model.status) && !model.message.isEmpty {
@@ -97,6 +99,7 @@ extension AppController {
 
     func engineExited(_ why: String) {
         monitor.enginePid = 0
+        if [.checking, .signingIn].contains(settings.claude.state) { settings.claude = ClaudeLogin() }
         let hung = engineHung
         engineHung = nil
         if model.active {

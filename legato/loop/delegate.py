@@ -12,7 +12,8 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from legato.model import PolicyClient, PolicyConfig
+from legato.claude_code import ClaudeCodeClient, make_client
+from legato.model import PolicyConfig
 
 
 @dataclass
@@ -33,16 +34,19 @@ class Planner:
     #                                      (on by default: it does not slow short tasks)
     shell_name: str = ""                 # what the harness's shell tool runs, as the planner is told ("":
     #                                      what the tool says it runs: bash, or PowerShell on Windows)
+    native_tools: bool = True            # False: it is asked for JSON in its reply instead (always, for Claude Code)
 
     def __post_init__(self) -> None:
         if self.style != "point":
             raise ValueError(f'Planner style {self.style!r} was removed: "point" (the default) is the only one. In our '
                              'runs the executor-does-each-step style was slower and passed fewer tasks.')
         if self.client is None:
-            self.client = PolicyClient(PolicyConfig(base_url=self.base_url, model=self.model, api_key=self.api_key,
-                                                    version="planner", timeout_s=self.timeout_s, retries=self.retries,
-                                                    logprobs=False, token_ids=False,
-                                                    extra_body=dict(self.extra_body or {})))
+            self.client = make_client(PolicyConfig(base_url=self.base_url, model=self.model, api_key=self.api_key,
+                                                   version="planner", timeout_s=self.timeout_s, retries=self.retries,
+                                                   logprobs=False, token_ids=False,
+                                                   extra_body=dict(self.extra_body or {})))
+        if isinstance(self.client, ClaudeCodeClient):
+            self.native_tools = False
 
 
 def _plan_args(rec: dict) -> dict:

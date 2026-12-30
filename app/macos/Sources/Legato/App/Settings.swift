@@ -9,6 +9,8 @@ struct ProviderPreset: Identifiable, Hashable {
     let models: [String]
     let needsKey: Bool
     let keyHint: String
+    /// Claude Code: the login it has on this Mac in place of a key, and no server to ask for its models.
+    var usesLogin: Bool { id == "claude-code" }
 
     /// The model makers first, then the inference providers and routers (OpenRouter, Together, Fireworks, Groq,
     /// Cerebras), then any OpenAI-compatible server (Legato Cloud, a server of your own).
@@ -18,6 +20,9 @@ struct ProviderPreset: Identifiable, Hashable {
         ProviderPreset(id: "anthropic", name: "Claude (Anthropic)", baseURL: "https://api.anthropic.com/v1",
                        models: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
                        needsKey: true, keyHint: "sk-ant-…"),
+        ProviderPreset(id: "claude-code", name: "Claude Code (your Claude plan)", baseURL: "claude-code://local",
+                       models: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
+                       needsKey: false, keyHint: ""),
         ProviderPreset(id: "gemini", name: "Gemini (Google)", baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
                        models: [], needsKey: true, keyHint: "AIza…"),
         ProviderPreset(id: "xai", name: "Grok (xAI)", baseURL: "https://api.x.ai/v1",
@@ -121,6 +126,7 @@ final class AppSettings: ObservableObject {
     /// A task done before is started with the steps that finished it then (app_engine.known_routine).
     @Published var repeats: Bool { didSet { d.set(repeats, forKey: "repeats") } }
     @Published var enginePython: String { didSet { d.set(enginePython, forKey: "enginePython") } }
+    @Published var claude = ClaudeLogin()
     @Published var onboarded: Bool { didSet { d.set(onboarded, forKey: "onboarded") } }
 
     /// What `legato setup` saved, when the app has no model of its own yet (nothing chosen in the app).
@@ -188,6 +194,7 @@ final class AppSettings: ObservableObject {
     var apiKey: String {
         get { key(for: providerID) }
         set {
+            if preset.usesLogin { return }
             objectWillChange.send()
             if newValue.isEmpty { Keychain.delete(account: providerID) } else { Keychain.write(newValue, account: providerID) }
         }
@@ -195,6 +202,7 @@ final class AppSettings: ObservableObject {
 
     /// The provider's key from the Keychain; without one, the key `legato setup` saved for that provider.
     func key(for provider: String) -> String {
+        if ProviderPreset.find(provider).usesLogin { return "" }        // and no Keychain prompt for it
         if let k = Keychain.read(account: provider), !k.isEmpty { return k }
         if let s = shared, s.provider == provider { return s.apiKey }
         return ""
@@ -208,6 +216,7 @@ final class AppSettings: ObservableObject {
     /// Ready to use without a trip to Settings: a URL, and a key unless it needs none.
     func usable(_ provider: String) -> Bool {
         let p = ProviderPreset.find(provider)
+        if p.usesLogin { return claude.state == .signedIn }
         return !baseURL(for: provider).isEmpty && (!p.needsKey || !key(for: provider).isEmpty)
     }
 
@@ -256,6 +265,7 @@ final class AppSettings: ObservableObject {
     var problem: String? {
         if baseURL.trimmingCharacters(in: .whitespaces).isEmpty { return "Set the model's base URL in Settings." }
         if model.trimmingCharacters(in: .whitespaces).isEmpty { return "Choose a model in Settings." }
+        if preset.usesLogin { return claude.problem }
         let local = ["localhost", "127.0.0.1", "0.0.0.0"].contains { baseURL.contains($0) }
         if !local && preset.needsKey && apiKey.isEmpty { return "Add your \(preset.name) API key in Settings." }
         return nil

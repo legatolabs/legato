@@ -115,6 +115,7 @@ class Episode:
     mh: int
     turns: list = field(default_factory=list)   # {"role": "user", "pngs": [b64...]} / {"role": "assistant", "text"}
     requirements: Requirements = field(default_factory=Requirements)   # plan mode: kept and shown at every call
+    pinned: str = ""        # Claude Code: the requirements as last shown, in the turn they changed (Decide.decide)
 
 
 class History:
@@ -123,7 +124,7 @@ class History:
     # ------------------------------------------------------------ prompt
     def _size(self, w: int, h: int) -> tuple[int, int]:
         if self.model_size == "auto":
-            return claude_size(w, h) if is_claude(self.model) else (w, h)
+            return claude_size(w, h) if self.claude else (w, h)
         if self.model_size:
             return tuple(self.model_size)
         return w, h
@@ -195,6 +196,8 @@ class History:
                     parts.append({"type": "text", "text": t["note"]})
                 for text in t.get("results") or []:
                     parts.append({"type": "text", "text": text})
+                if t.get("pinned"):
+                    parts.append({"type": "text", "text": t["pinned"]})
                 pngs = t.get("pngs") or [t["png_b64"]]
                 for j, b64 in enumerate(pngs):
                     seen += 1

@@ -23,7 +23,8 @@ extension AppController {
     func showSettings() {
         let w = window("settings", title: "Legato Settings", view: SettingsView(settings: settings, test: test, runTest: { [weak self] in
             self?.runTest()
-        }))
+        }, claude: { [weak self] in self?.claude($0) }))
+        if settings.preset.usesLogin { claude(.status) }        // it may have changed in a terminal since
         present(w)
     }
 
@@ -67,7 +68,9 @@ extension AppController {
             allow: { [weak self] in self?.guidePermissions() },
             openSettings: { [weak self] in self?.showSettings() },
             relaunch: { [weak self] in self?.relaunch() },
+            claude: { [weak self] in self?.claude($0) },
             done: { [weak self] in self?.windows["onboarding"]?.close() }))
+        if settings.preset.usesLogin || settings.problem != nil { claude(.status) }      // for "Connect a model"
         w.delegate = self                           // the red button is Later too
         present(w)
         // macOS asks once more ("bypass the system private window picker") on the first capture: ask here, where the

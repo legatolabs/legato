@@ -46,6 +46,9 @@ under the Mac app epic (#93) with the case id.
 | B3 | Paste a key for a second provider, then quit and reopen | At most one Keychain prompt in all, none after Always Allow (#81) | `check.sh keychain` |
 | B4 | Test connection | "Answered in N s and reads images." | look |
 | B5 | Refresh models (↻) | "N models from …" and the ▾ menu lists them | look |
+| B6 | Provider: Claude Code, already signed in | "Signed in to your Claude … plan."; no key field, no Keychain prompt; Test connection answers | look |
+| B7 | Signed out (`claude auth logout`): Sign in with Claude | The browser opens; after finishing there the row turns to signed in by itself, and a task runs | look |
+| B8 | Sign in with Claude, then Cancel; again, then quit Legato | "Not signed in."; no `claude auth login` is left (`pgrep -fl "claude auth login"`) | look |
 
 ## C. Tasks
 

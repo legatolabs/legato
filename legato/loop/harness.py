@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Callable
 
 from legato import config
 from legato.actions import Action
+from legato.claude_code import make_client, using
 from legato.desktops.env import Env, awake_for_run
 from legato.loop import plan as plans
 from legato.loop.bounce import Bounce, batch_seconds
@@ -103,7 +104,8 @@ class Harness(History, Decide, Dispatch):
         screen actions, and done comes in a turn of its own.
         on_auth_handoff: in plan mode, a synchronous callback for a login or verification challenge the model
         recognizes. Earlier steps run first. Return True to resume from the current screen or False to stop.
-        The host controls how long it waits for the person."""
+        The host controls how long it waits for the person.
+        With Claude Code (legato.config.CLAUDE_CODE_URL) native_tools and hedge_after_s are always off."""
         if on_auth_handoff is not None and (not plan or planner is not None):
             raise ValueError("on_auth_handoff requires plan=True without a separate planner")
         self.on_auth_handoff = on_auth_handoff
@@ -116,18 +118,24 @@ class Harness(History, Decide, Dispatch):
                 base_url = cfg.base_url or None
             if not model or not base_url:
                 raise ValueError(cfg.missing() or "pass model= and base_url=, or run legato setup")
+            if api_key and config.is_claude_code(base_url):
+                raise ValueError(config.CLAUDE_CODE_NO_KEY)
             if api_key is None:                     # the saved key goes only to the saved server
                 same = base_url.rstrip("/") == cfg.base_url.rstrip("/")
                 api_key, key_source = (cfg.key, cfg.key_source) if same else ("", "")
         if image_format not in ("png", "jpeg"):
             raise ValueError("image_format must be 'png' or 'jpeg'")
-        coords = coords or ("pixels" if is_claude(model) else "norm1000")
+        claude_code = config.is_claude_code(base_url)
+        self.claude = claude_code or is_claude(model)      # Claude Code also takes short names, such as "opus"
+        if claude_code:                             # it takes no tool calls, and one call at a time
+            native_tools, hedge_after_s = False, None
+        coords = coords or ("pixels" if self.claude else "norm1000")
         if coords not in COORDS:
             raise ValueError(f"coords must be one of {list(COORDS)}")
         self.model, self.profile = model, profile
-        self.client = PolicyClient(PolicyConfig(base_url=base_url, model=model, api_key=api_key, version=profile,
-                                                timeout_s=step_timeout_s, retries=retries, logprobs=False,
-                                                token_ids=False, extra_body=dict(extra_body or {})))
+        self.client = make_client(PolicyConfig(base_url=base_url, model=model, api_key=api_key, version=profile,
+                                               timeout_s=step_timeout_s, retries=retries, logprobs=False,
+                                               token_ids=False, extra_body=dict(extra_body or {})))
         self.client.key_source = key_source        # named if the server refuses the key
         self.coords, self.image_max, self.fold = coords, image_max, max(1, fold)
         self.plan_mode, self.plan_max = plan, max(1, plan_max_steps)
@@ -160,7 +168,7 @@ class Harness(History, Decide, Dispatch):
         self.screenshot_each_action, self.end_on_text, self.screenshot_action = (screenshot_each_action, end_on_text,
                                                                                  screenshot_action)
         self.model_size = model_size
-        self.cache = is_claude(model) if cache_breakpoints is None else cache_breakpoints
+        self.cache = self.claude if cache_breakpoints is None else cache_breakpoints
         self.tools: dict[str, Tool] = {}
         for t in tools or []:
             if t.name == "computer" or t.name in self.tools:
@@ -229,7 +237,7 @@ class Harness(History, Decide, Dispatch):
                 raise
         step = guarded if on_step is not None and not raise_desktop_errors else on_step
         try:
-            with awake_for_run(env):
+            with using(*clients), awake_for_run(env):
                 if lim.hit(res):                        # cancelled or out of time before it started
                     pass
                 elif self.planner is not None:

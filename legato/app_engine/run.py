@@ -16,6 +16,7 @@ from typing import Any
 
 from legato import safety
 from legato.actions import Action
+from legato.claude_code import ClaudeCodeClient, using
 from legato.app_engine.link import REPLAN_NOTE, Link
 from legato.app_engine.mac_tools import applescript_tool, quit_apps_tool, shell_tool
 from legato.desktops.env import awake_for_run, decoded
@@ -252,6 +253,7 @@ class Run:
         self.last_check: str | None = None   # the output of the latest applescript check, this turn or the last
         self.held: set[str] = set()          # marked verified in a plan whose applescript check has not run yet
         self._sent: list = []
+        self._client: Any = None             # the harness's model client
 
     def amend(self, text: str) -> None:
         """The person's addition to the running task; the model sees it at its next call."""
@@ -350,12 +352,14 @@ class Run:
             return None
 
     def _think(self, fn):
-        """Run the model call in a thread so a stop from the app ends the run without waiting for the reply."""
+        """Run the model call in a thread so a stop from the app ends the run without waiting for the reply. A Claude
+        Code call is cut off then, and its process ends even when the call only starts after the stop."""
         box: dict = {}
 
         def go():
             try:
-                box["r"] = fn()
+                with using(self._client):
+                    box["r"] = fn()
             except BaseException as e:  # noqa: BLE001
                 box["e"] = e
         t = threading.Thread(target=go, daemon=True)
@@ -363,6 +367,8 @@ class Run:
         while t.is_alive():
             t.join(0.1)
             if self.stopping:
+                if isinstance(self._client, ClaudeCodeClient):
+                    self._client.close()
                 raise StopNow()
         if "e" in box:
             raise box["e"]
@@ -418,6 +424,8 @@ class Run:
                                         system=plans.app_plan_system() if use_plans else None,
                                         end_fix=m.get("end_fix", True) is not False,
                                         image_format=m.get("image_format") or "jpeg")
+            self._client = getattr(h, "client", None)
+            activity.enter_context(using(self._client))
             # a question (the person's own words; the notes added to them say "where"): the answer is asked for in
             # done's text, and a done without one gets one more turn with the screen as it is then (Harness._loop)
             ask = h._asks(task)

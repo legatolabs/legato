@@ -91,6 +91,7 @@ final class AppController: NSObject {
         engine.onMessage = { [weak self] msg in self?.handle(msg) }
         engine.onExit = { [weak self] why in self?.engineExited(why) }
         try? engine.start()
+        if settings.preset.usesLogin { claude(.status) }
         watchdog = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.checkEngine() }
 
         // the Mac sleeping or the screen locking mid-run: pause, so nothing is clicked on a screen no one sees
