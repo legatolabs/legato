@@ -13,8 +13,9 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
 - Site: `cd site && npm ci && node build.mjs`. It renders `docs/*.md` into `site/dist`.
 - Layout (`legato/`, by layer, lowest first):
   - Base: `actions.py`, `model.py` (the model client: timeouts, retries, a busy server; `legato.rl.policy` is the
-    same module), `safety/` (`rules.py`: what needs the person's yes; `confirm.py`: asking for it), `config.py` (the
-    saved model and desktop), `tools.py` (`bash`, `applescript`).
+    same module), `claude_code.py` (that client answered by the installed `claude` in place of HTTP), `safety/`
+    (`rules.py`: what needs the person's yes; `confirm.py`: asking for it), `config.py` (the saved model and
+    desktop), `tools.py` (`bash`, `applescript`).
   - `desktops/`: `env.py` (`attach`: E2B, `shell=`, screenshot/execute), `local.py` (this computer; `oses/` holds what
     differs by OS), `background/` (one Mac app's window in the background, and `legato.local()`), `settle.py` and
     `visual_wait.py` (waiting for the screen); `providers.py`: `--sandbox` choices (e2b, local, docker, yours).
