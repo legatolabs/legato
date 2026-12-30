@@ -3,6 +3,7 @@
     legato setup                       # asks a few questions (about two minutes), then offers a first task
     legato setup --yes                 # no questions: keys already in the environment and the defaults
     legato setup --yes --provider anthropic --api-key - < key.txt --desktop screen --mcp claude,codex
+    legato setup --provider claude-code    # your own Claude Code login: no key
     legato setup --json                # what is set up, as one JSON object (for coding agents)
     legato setup --cloud               # save an E2B key for cloud desktops
 
@@ -350,8 +351,11 @@ def add_key(a, cfg: C.Config, say, asking: bool) -> int:
         cfg.keys[p] = key
     where = C.save(cfg)
     example = model or "MODEL"
+    # with Claude Code as the default, a claude-... name alone stays on it: say how to reach the key's own API
+    at = f" --provider {p}" if model and C.resolve(model, cfg=cfg).provider != p else ""
+    arg = f', provider="{p}"' if at else ""
     say(f"Saved your {name} key in {where}, readable by you only. A run that names one of its models uses it:\n"
-        f'  legato run --model {example} "..."     desktop_run_task(model="{example}")\n'
+        f'  legato run --model {example}{at} "..."     desktop_run_task(model="{example}"{arg})\n'
         + (f"Your default model is still {cfg.model}." if cfg.model and p != cfg.provider
            else "" if cfg.model else "No default model yet: run legato setup to choose one."))
     if a.json:
@@ -420,7 +424,7 @@ def main(argv=None) -> int:
 USES = {"agent": "With my coding agent (Claude Code, Codex, opencode, Cursor...): it drives the desktop with its "
                   "own model. No key needed",
         "model": "From the terminal or Python (legato run): Legato runs a model of yours. Needs a key (OpenRouter, "
-                  "Anthropic, OpenAI...) or a model server on this machine"}
+                  "Anthropic, OpenAI...), your Claude Code login, or a model server on this machine"}
 FIRST_ASK = "Open example.com in a browser window and tell me the page's title."
 
 
@@ -576,14 +580,20 @@ def _main(argv) -> int:
         say("")
 
     # 1. the model
-    provider = a.provider or ("custom" if a.base_url and not a.provider else "")
+    provider = "claude-code" if C.is_claude_code(a.base_url) else a.provider or ("custom" if a.base_url else "")
     if not provider:
         found = next((p for p, v in C.PROVIDERS.items() if v.key_env and os.environ.get(v.key_env)), None)
         provider = cfg.provider or found or "openrouter"
         if asking:
             provider = _ask("1. Which model provider?", list(C.PROVIDERS), provider, lambda p: C.PROVIDERS[p].name)
     pv = C.PROVIDERS[provider]
-    base_url = a.base_url or (cfg.base_url if provider == cfg.provider and cfg.base_url else pv.base_url)
+    claude_code = provider == "claude-code"
+    if claude_code and (a.api_key or a.api_key_env or (a.base_url and not C.is_claude_code(a.base_url))):
+        print("legato setup: claude-code uses your Claude Code login, so it takes no key and no URL: leave out "
+              "--api-key, --api-key-env and --base-url, or name the --provider they are for", file=sys.stderr)
+        return 2
+    base_url = pv.base_url if claude_code else a.base_url or (
+        cfg.base_url if provider == cfg.provider and cfg.base_url else pv.base_url)
     models: list[str] = []
     if provider == "local" and not a.base_url:
         hit = C.find_local_server()
@@ -600,11 +610,14 @@ def _main(argv) -> int:
                              guess)
     elif provider == "custom" and asking and not base_url:
         base_url = _text("   Base URL (OpenAI-compatible, ends in /v1)")
+    if claude_code:
+        say("   Claude Code answers with your own login on this computer, for your own use: no key")
     if not base_url:
         print("legato setup: pass --base-url (any OpenAI-compatible server)", file=sys.stderr)
         return 2
 
-    key_env = a.api_key_env if a.api_key_env is not None else (pv.key_env or (cfg.api_key_env if provider == cfg.provider else ""))
+    key_env = "" if claude_code else a.api_key_env if a.api_key_env is not None else (
+        pv.key_env or (cfg.api_key_env if provider == cfg.provider else ""))
     key = ""
     if a.api_key == "-":
         key = sys.stdin.readline().strip()
@@ -616,7 +629,7 @@ def _main(argv) -> int:
     elif a.api_key_env is None and cfg.keys.get(provider) and (base_url or "").rstrip("/") == pv.base_url:
         key = cfg.keys[provider]                # the key --add-key saved for this provider
     in_env = bool(key_env and os.environ.get(key_env))
-    needs_key = not C.is_local_url(base_url) and (provider != "custom" or asking)
+    needs_key = not C.is_local_url(base_url) and not claude_code and (provider != "custom" or asking)
     if not key and needs_key and not in_env:
         if asking:
             where = f" (get one at {pv.keys_url})" if pv.keys_url else ""
@@ -648,13 +661,15 @@ def _main(argv) -> int:
         cfg.keys.pop(provider, None)            # it is the default's own key now
     cfg.provider, cfg.model, cfg.base_url = provider, model, base_url
     cfg.api_key, cfg.api_key_env = key, ("" if key else key_env)
+    if claude_code:
+        cfg.tool_calls = "json"                 # always: Legato's tools are never handed to the command
     if a.coords:
         cfg.coords = a.coords
 
     only_mcp = one and not a.coords and a.api_key_env is None     # the model is as it was: not tried again
-    if not a.no_check and not only_mcp and (cfg.key or C.is_local_url(base_url)):
+    if not a.no_check and not only_mcp and (cfg.key or C.is_local_url(base_url) or claude_code):
         say(f"   checking {model} ...", end=" ", flush=True)
-        r = check.check_model(model, base_url, cfg.key)
+        r = doctor.try_model(model, base_url, cfg.key)
         if not r["ok"]:
             fix = r.get("fix") or "check the key, the model name and the URL"
             if C.is_local_url(base_url) and not r.get("answers"):
@@ -669,8 +684,8 @@ def _main(argv) -> int:
                 return 1
         else:
             notes = []
-            cfg.tool_calls = "json" if r.get("tool_calls") == "json" else ""
-            if cfg.tool_calls:
+            cfg.tool_calls = "json" if claude_code or r.get("tool_calls") == "json" else ""
+            if cfg.tool_calls and not claude_code:
                 notes.append("it takes no tool calls here, so Legato will ask it for its actions as JSON (saved)")
             found = r.get("coords")
             if a.coords and found and found != a.coords:

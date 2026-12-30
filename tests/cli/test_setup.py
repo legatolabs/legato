@@ -865,8 +865,8 @@ def test_with_a_key_and_no_coding_agent_setup_offers_the_model_first(no_machine,
     at_a_terminal(monkeypatch, lambda prompt="": "")
     assert main(["setup", "--no-check"]) == 0
     out = capsys.readouterr().out
-    assert "Needs a key (OpenRouter, Anthropic, OpenAI...) or a model server on this machine (found your " \
-           "OpenRouter key)  (default)" in out and "Which model provider" in out
+    assert "Needs a key (OpenRouter, Anthropic, OpenAI...), your Claude Code login, or a model server on this " \
+           "machine (found your OpenRouter key)  (default)" in out and "Which model provider" in out
 
 
 def test_setup_adds_legato_to_opencode_from_home(monkeypatch, tmp_path):
