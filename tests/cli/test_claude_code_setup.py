@@ -97,6 +97,30 @@ def test_find_claude_takes_the_named_one_then_path_then_the_usual_places(tmp_pat
     assert config.find_claude() is None and "LEGATO_CLAUDE_PATH" in config.claude_missing()
 
 
+@posix
+def test_find_claude_passes_over_an_old_copy_left_in_the_usual_places(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setattr(config.Path, "home", lambda: home)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.delenv("LEGATO_CLAUDE_PATH", raising=False)
+    which = config.shutil.which
+    monkeypatch.setattr(config.shutil, "which", lambda cmd, path=None:
+                        None if path and not path.startswith(str(tmp_path)) else which(cmd, path=path))
+    (home / ".local/bin").mkdir(parents=True)
+    old = home / ".local/bin/claude"                                             # the native install
+    old.symlink_to(script(home / ".local/share/claude/versions/2.1.52"))
+    assert config.find_claude() == str(old)
+    package = home / ".nvm/versions/node/v20.20.0/lib/node_modules/@anthropic-ai/claude-code"
+    new = home / ".nvm/versions/node/v20.20.0/bin/claude"                        # npm's
+    new.parent.mkdir(parents=True)
+    new.symlink_to(script(package / "bin/claude.exe"))
+    assert config.find_claude() == str(old)                                      # its version is not known
+    (package / "package.json").write_text('{"version": "2.1.358"}')
+    assert config.find_claude() == str(new)
+    (package / "package.json").write_text('{"version": "2.1.9"}')                # as numbers, not as text
+    assert config.find_claude() == str(old)
+
+
 # ------------------------------------------------------------ choosing it
 def test_it_is_ready_without_a_key_and_never_gets_one(claude, own_config):
     saved(api_key="sk-old", api_key_env="ANTHROPIC_API_KEY", keys={"openrouter": "sk-or"})

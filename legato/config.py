@@ -70,7 +70,7 @@ CLAUDE_CODE_URL = "claude-code://local"     # stands where a server's address do
 CLAUDE_CODE_NO_KEY = ("claude-code uses your Claude Code login and takes no key: leave the key out, or name the provider "
                       'it is for, such as provider="anthropic"')
 
-# The Mac app's Settings (app/macos/Sources/Legato/App/Settings.swift) offers these too, except claude-code.
+# The Mac app's Settings (app/macos/Sources/Legato/App/Settings.swift) offers these too.
 PROVIDERS: dict[str, Provider] = {
     "openrouter": Provider("OpenRouter: one key for Qwen, Claude, GPT, Gemini and more", "https://openrouter.ai/api/v1",
                            "OPENROUTER_API_KEY", "qwen/qwen3.8-27b", "https://openrouter.ai/keys"),
@@ -233,7 +233,8 @@ def is_claude_code(url: str) -> bool:
 
 def find_claude() -> str | None:
     """The full path of the `claude` command, or None: LEGATO_CLAUDE_PATH when it is set (and nowhere else then), else
-    PATH, else the usual install places, which an app or MCP client started outside a shell does not have on PATH."""
+    PATH, else the newest in the usual install places, which an app or MCP client started outside a shell does not have
+    on PATH: an old copy often stays behind in one of them."""
     named = _env("LEGATO_CLAUDE_PATH")
     if named:
         found = shutil.which(str(Path(named).expanduser()))
@@ -242,8 +243,23 @@ def find_claude() -> str | None:
     nvm = sorted((home / ".nvm/versions/node").glob("*/bin"), reverse=True,
                  key=lambda p: [int(n) for n in re.findall(r"\d+", p.parent.name)])       # v22 before v9
     places = [home / ".local/bin", home / ".claude/local", Path("/opt/homebrew/bin"), Path("/usr/local/bin"), *nvm]
-    found = shutil.which("claude") or shutil.which("claude", path=os.pathsep.join(map(str, places)))
-    return os.path.abspath(found) if found else None
+    found = [shutil.which("claude")]
+    if not found[0]:
+        found = [f for f in (shutil.which("claude", path=str(p)) for p in places) if f]
+    return os.path.abspath(max(found, key=_claude_version)) if found else None     # the first of equals
+
+
+def _claude_version(path: str) -> list[int]:
+    """The version of an installed `claude` by where its files are, without running it; [] when that does not say."""
+    real = Path(path).resolve()
+    said = real.name                                    # the native install: .../claude/versions/2.1.198
+    for folder in real.parents[:2]:                     # npm: .../claude-code/cli.js or .../claude-code/bin/claude.exe
+        if folder.name == "claude-code":
+            try:
+                said = str(json.loads((folder / "package.json").read_text(encoding="utf-8"))["version"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+    return [int(n) for n in said.split(".")] if re.fullmatch(r"\d+(\.\d+)+", said) else []
 
 
 def claude_missing() -> str | None:
