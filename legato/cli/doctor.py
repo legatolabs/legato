@@ -7,7 +7,8 @@
     legato doctor --model NAME [--provider P | --base-url URL]    # another model, with that provider's key
 
 Besides what is installed, it tries the two things that fail at run time: on a Mac, one real window capture, as
-background mode takes it (it can stall); and with a model on this machine, whether its server answers.
+background mode takes it (it can stall); and with a model on this machine, whether its server answers, or with
+Claude Code, whether its `claude` command is here and logged in.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ import time
 from typing import Any, Callable
 
 from legato.desktops import background as bgmod
-from legato import config, safety
+from legato import claude_code, config, safety
 from legato.loop import check
 from legato._version import __version__
 from legato.config import check_lines, dot
@@ -73,6 +74,35 @@ def model_server(base_url: str, model: str = "", timeout_s: float = 1.5) -> dict
     if model and ids and model not in ids:
         out["note"] = f"it does not list {model}; it lists {', '.join(ids[:5])}"
     return out
+
+
+def claude_login(timeout_s: float = 10.0) -> dict:
+    """Is the `claude` command here and logged in to a Claude plan? {"ok", "path", "error"}: ok is None when it did not
+    say in time. Asks `claude auth status`; no model is called."""
+    path = config.find_claude()
+    if not path:
+        return {"ok": False, "path": None, "error": config.claude_missing()}
+    try:
+        claude_code._check_login(path, timeout_s)
+    except claude_code.PolicyError as e:
+        return {"ok": False, "path": path, "error": str(e)}
+    except claude_code._Lost as e:
+        return {"ok": None, "path": path, "error": str(e)}
+    return {"ok": True, "path": path, "error": None}
+
+
+def try_model(model: str, base_url: str, key: str) -> dict:
+    """legato.config.check_model, with a fix that fits Claude Code when that is the model's provider: it has no key
+    and no URL to check."""
+    gone = config.claude_missing() if config.is_claude_code(base_url) else None
+    if gone:
+        return {"ok": False, "model": model, "base_url": base_url, "answers": False, "error": "no Claude Code",
+                "fix": gone}
+    r = check.check_model(model, base_url, key)
+    if config.is_claude_code(base_url) and not r["ok"] and not r.get("answers"):
+        r["fix"] = ("check that Claude Code is logged in (claude auth login), the model's name, and your Claude plan's "
+                    "usage limit")
+    return r
 
 
 def _windows() -> list[dict]:
@@ -198,7 +228,11 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
     out["model_note"] = ("a local model server (--base-url http://localhost:8000/v1) needs no key"
                          if not out["model_keys"] else None)
     cfg = config.load()
-    ok, fix, server = cfg.ready, cfg.missing(), None
+    ok, fix, server, login = cfg.ready, cfg.missing(), None, None
+    if ok and config.is_claude_code(cfg.base_url):
+        login = claude_login()
+        if login["ok"] is False:
+            ok, fix = False, login["error"]
     if cfg.base_url and config.is_local_url(cfg.base_url):
         server = model_server(cfg.base_url, cfg.model)
         if not server["ok"]:
@@ -207,7 +241,7 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
                           "ollama serve, or LM Studio's server), or run legato setup to choose another model")
     out["setup"] = {"ok": ok, "model": cfg.model or None, "base_url": cfg.base_url or None,
                     "desktop": cfg.desktop or config.default_desktop(), "app": cfg.app or None,
-                    "config": str(config.path()), "fix": fix, "server": server,
+                    "config": str(config.path()), "fix": fix, "server": server, "claude_code": login,
                     "saved": config.path().exists(), "default_from": cfg.default_from or None,
                     "coords": cfg.coords or None, "tool_calls": cfg.tool_calls or None,
                     "keys": cfg.keys_found()}          # the providers it has a key for, by name
@@ -219,10 +253,11 @@ def checks(capture: bool = False, model: str | None = None, base_url: str | None
                                   "error": "no model to try", "fix": fix or str(e)}
         else:
             if choice.missing():
-                out["model_check"] = {"ok": False, "model": choice.model, "answers": False, "error": "no key",
+                out["model_check"] = {"ok": False, "model": choice.model, "answers": False,
+                                      "error": "no Claude Code" if config.is_claude_code(choice.base_url) else "no key",
                                       "fix": choice.missing()}
             else:
-                out["model_check"] = check.check_model(choice.model, choice.base_url, choice.key)
+                out["model_check"] = try_model(choice.model, choice.base_url, choice.key)
     if capture and sys.platform == "darwin":
         cap = out["window_capture"] = window_capture(cfg.app, perms)
         local = out["sandboxes"]["local"]
@@ -263,6 +298,10 @@ def main(argv=None) -> int:
         sv = st["server"]
         print(f"      ok  model server answers at {st['base_url']} ({sv['seconds']} s)"
               + (f"; {sv['note']}" if sv.get("note") else ""))
+    if st.get("claude_code") and st["claude_code"]["ok"] is not False:
+        cc = st["claude_code"]
+        print(f"      ok  Claude Code is logged in ({cc['path']})" if cc["ok"] else
+              f"      ?   Claude Code's login: {cc['error']} ({cc['path']})")
     if mc is not None:
         print(f"  {'ok ' if mc['ok'] else 'no '} model: {mc.get('model') or 'none'}")
         for line in check_lines(mc):
