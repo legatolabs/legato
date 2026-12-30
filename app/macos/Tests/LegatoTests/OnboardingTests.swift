@@ -90,6 +90,7 @@ extension OnboardingTests {
         model.phase = .idle
         let command = CommandBarController(model: model, settings: AppSettings(), prior: { nil },
                                            submit: { _, _, _ in }, stop: {}, openSettings: {})
+        command.load()
         command.panel.makeKeyAndOrderFront(nil)
         defer { command.panel.orderOut(nil) }
         let commandStatus = try await read("command")

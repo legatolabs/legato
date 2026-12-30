@@ -51,11 +51,20 @@ extension AppController {
         present(w)
     }
 
+    /// The card beside System Settings takes over from the setup window until every permission is on.
+    func guidePermissions() {
+        windows.removeValue(forKey: "onboarding")?.orderOut(nil)
+        perms.startPolling()
+        permissionCard.start()
+    }
+
     func showOnboarding() {
+        if permissionCard.running { permissionCard.start(); return }     // Permissions… from the menu: back to its list
         perms.startPolling()
         perms.hotkeyTried = false
         let w = window("onboarding", title: "Welcome to Legato", view: OnboardingView(
             perms: perms, settings: settings,
+            allow: { [weak self] in self?.guidePermissions() },
             openSettings: { [weak self] in self?.showSettings() },
             relaunch: { [weak self] in self?.relaunch() },
             done: { [weak self] in self?.windows["onboarding"]?.close() }))
@@ -71,6 +80,7 @@ extension AppController {
 
     func finishOnboarding() {
         windows["onboarding"] = nil                 // the next Permissions… starts from the steps left then
+        permissionCard.stop()
         settings.onboarded = true
         perms.stopPolling()
         refreshMenu()

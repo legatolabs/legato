@@ -14,6 +14,7 @@ final class CommandBarController: NSObject, NSWindowDelegate {
 
     private let prior: () -> PriorResult?
     private var submitTask: ((String) -> Void)!
+    private var makeView: (() -> CommandBarView)!
 
     init(model: RunModel, settings: AppSettings, prior: @escaping () -> PriorResult?,
          submit: @escaping (String, AX.Context, PriorResult?) -> Void, stop: @escaping () -> Void,
@@ -39,24 +40,32 @@ final class CommandBarController: NSObject, NSWindowDelegate {
             self.hide()
             submit(text, ctx, fu)
         }
-        let view = CommandBarView(state: state, model: model, settings: settings,
-                                  submit: { [weak self] text in self?.submitTask(text) },
-                                  cancel: { [weak self] in self?.hide() },
-                                  stop: stop,
-                                  openSettings: { [weak self] in self?.hide(); openSettings() })
-        let host = NSHostingView(rootView: view)
+        makeView = { [weak self, state] in
+            CommandBarView(state: state, model: model, settings: settings,
+                           submit: { text in self?.submitTask(text) },
+                           cancel: { self?.hide() },
+                           stop: stop,
+                           openSettings: { self?.hide(); openSettings() })
+        }
         panel.setAccessibilityElement(true)
         panel.setAccessibilityRole(.window)
         panel.setAccessibilitySubrole(.floatingWindow)
         panel.setAccessibilityLabel("Legato command bar")
+        watch = state.objectWillChange.merge(with: settings.objectWillChange)
+            .debounce(for: .milliseconds(10), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.fit() }
+    }
+
+    /// The bar's view, made the first time it opens: it looks up each model's key, and macOS may ask for the login
+    /// password at that. At launch the question would come up over the permission steps.
+    func load() {
+        guard !(panel.contentView is NSHostingView<CommandBarView>) else { return }
+        let host = NSHostingView(rootView: makeView())
         host.setAccessibilityRole(.group)
         host.setAccessibilityElement(true)
         host.setAccessibilityLabel("Legato command bar")
         host.sizingOptions = [.intrinsicContentSize]
         panel.contentView = host
-        watch = state.objectWillChange.merge(with: settings.objectWillChange)
-            .debounce(for: .milliseconds(10), scheduler: RunLoop.main)
-            .sink { [weak self] _ in self?.fit() }
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -64,6 +73,7 @@ final class CommandBarController: NSObject, NSWindowDelegate {
     func toggle() { panel.isVisible ? hide() : show() }
 
     func show() {
+        load()
         state.context = AX.frontContext()
         state.text = ""
         state.mode = .task

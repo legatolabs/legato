@@ -24,7 +24,8 @@ replan.
 
 `Sources/Legato/`:
 
-- `App/`: start-up (`Main`), `AppController` and its menu bar and windows, settings, permissions and onboarding.
+- `App/`: start-up (`Main`), `AppController` and its menu bar and windows, settings, permissions and onboarding
+  (`PermissionCard`: the card beside System Settings).
 - `Run/`: a run (`RunSession`), the engine's messages (`EngineProtocol`), the engine process (`Engine`), the HUD's
   model, captions and history.
 - `UI/`: the command bar, the HUD, the ghost cursor, the theme and panels.

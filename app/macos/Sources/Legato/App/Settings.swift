@@ -277,9 +277,11 @@ enum Keychain {
 
     private static let lock = NSLock()
     private static var cache: [String: String]?
+    private(set) static var reads = 0               // for tests: macOS may ask for a password at the first one
 
     static func read(account provider: String) -> String? {
         lock.lock(); defer { lock.unlock() }
+        reads += 1
         return loaded()[provider]
     }
 

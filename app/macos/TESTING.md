@@ -27,9 +27,11 @@ under the Mac app epic (#93) with the case id.
 
 | Id | Do | Should happen | Check |
 |---|---|---|---|
-| A1 | Open Legato Test | "Set up Legato" opens; the menu bar shows the Legato icon | look |
-| A2 | Allow… for each permission, switch it on in System Settings | Each row turns green within about 1 s | look |
-| A3 | Reopen when asked (Screen Recording) | The app comes back; all three rows green; the menu says "Permissions…" with no "(N missing)" | look |
+| A1 | Open Legato Test | "Welcome to Legato" opens; the menu bar shows the Legato icon | look |
+| A2 | Get started, then drag the icon from the card into the list for each permission | The card sits next to System Settings and follows it. A drop adds Legato Test switched on (macOS may ask for Touch ID or the password first); a check shows within about 1 s, then the next list opens. Input Monitoring usually passes by itself: macOS counts Accessibility for it | look |
+| A2b | Drop the icon outside the list; switch to another app; close System Settings | The icon flies back and the card says where to drop it; the card hides; the setup window comes back at the step left | look |
+| A2c | Choose Quit & Reopen when macOS offers it (after the Screen Recording drop) | Legato comes back at "Tap Fn"; had a permission still been off, at its list, with the card | look |
+| A3 | Reopen when asked (Screen Recording) | The app comes back at "Tap Fn"; the menu says "Permissions…" with no "(N missing)" | look |
 | A4 | Read the model line | `legato setup`'s model and provider, ready (green) | look |
 | A5 | "Open Keyboard Settings" | Keyboard settings open | look |
 | A6 | Done | The window closes and stays closed on the next launch | `check.sh onboarded` |
