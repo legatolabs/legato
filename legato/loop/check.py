@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+from legato.claude_code import using
 from legato.config import TEST_TARGET, TEST_TASK, check_image, click_convention, vision_models
 from legato.loop.harness import Harness, _named_calls
 from legato.model import PolicyError
@@ -26,19 +27,20 @@ def check_model(model: str, base_url: str, api_key: str = "", timeout_s: float =
     try:
         h = Harness(model, base_url, api_key or "", step_timeout_s=timeout_s, retries=0, max_batch=1)
         out["coords_default"] = h.coords
-        ep = h.begin(TEST_TASK, check_image())
-        try:
-            plan = h.decide(ep)                  # falls back to JSON actions by itself when tool calls are refused
-            calls = _named_calls(plan.rec)
-            if not calls and h.native_tools:     # it answered in words: ask once more, for JSON in the reply
-                h.native_tools = False
-                again = h.decide(ep)
-                if _named_calls(again.rec):
-                    plan, calls = again, _named_calls(again.rec)
-                else:
-                    h.native_tools = True
-        except PolicyError as e:
-            return _why_not(h, out, str(e))
+        with using(h.client):
+            ep = h.begin(TEST_TASK, check_image())
+            try:
+                plan = h.decide(ep)              # falls back to JSON actions by itself when tool calls are refused
+                calls = _named_calls(plan.rec)
+                if not calls and h.native_tools:     # it answered in words: ask once more, for JSON in the reply
+                    h.native_tools = False
+                    again = h.decide(ep)
+                    if _named_calls(again.rec):
+                        plan, calls = again, _named_calls(again.rec)
+                    else:
+                        h.native_tools = True
+            except PolicyError as e:
+                return _why_not(h, out, str(e))
     except (KeyError, ValueError) as e:
         return {**out, "error": str(e)[:300], "fix": "check the model name and the URL"}
     rec = plan.rec
