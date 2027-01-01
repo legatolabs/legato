@@ -122,6 +122,9 @@ needs no sign-in can run with `cloud=True`; a site you are signed in to, a Mac a
 you ask for wins. The agent then starts cloud desktops by itself, and your E2B account pays for them. With no model
 set up, or with `--allow-app`, it is told nothing about the cloud.
 
+If a cloud task fails, Legato runs nothing on this computer in its place until you agree: the client shows a question
+with the reason, and one yes lets one task run. A client that can't show it is told to ask you in the chat.
+
 `desktop_screenshot` on a running task's `desktop_id` shows how it is going. A cloud task's desktop closes when
 the task ends; `keep=True` keeps it after a successful run. At most 5 tasks run at once (`legato mcp --max-tasks N`).
 The tasks live as long as the server: when it exits, they stop and their desktops close.

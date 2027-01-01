@@ -27,7 +27,7 @@ def status_of(reply: Any) -> str:
     return first.removeprefix("status: ") if first.startswith("status: ") else "error"
 
 
-def _said(reply: Any) -> tuple[str, str]:
+def outcome(reply: Any) -> tuple[str, str]:
     """The answer and the error of a desktop_run_task reply, "" where it has none (mcp 1: the answer only)."""
     if NEW_MCP:
         out = getattr(reply, "structured_content", None) or getattr(reply, "structuredContent", None) or {}
@@ -63,7 +63,7 @@ def _tell(t: "Task") -> None:
     end in an error when its desktop closes under it."""
     if t.status == "cancelled" or t.cancel.is_set():
         return
-    answer, error = _said(t.reply)
+    answer, error = outcome(t.reply)
     if t.status == "done":
         banner("Legato: done", _first_line(answer) or _first_line(t.task))
     else:

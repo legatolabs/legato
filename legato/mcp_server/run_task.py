@@ -18,7 +18,7 @@ from legato.loop.harness import RunResult, _Limits
 from legato.mcp_server.base import (_LOOKS, NEW_MCP, RUN_RETURN, Image, TasksOutput, ToolError, _cancellable_tool,
                                     _said, run_result, to_image)
 from legato.mcp_server.state import Desktops
-from legato.mcp_server.tasks import RUNNING, Task
+from legato.mcp_server.tasks import RUNNING, Task, outcome, status_of
 
 
 def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any:
@@ -88,7 +88,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                          provider: str | None = None, base_url: str | None = None, api_key_env: str | None = None,
                          max_steps: int = 40, timeout_s: float | None = None, max_requests: int | None = None,
                          requirements: list[str | dict] | None = None, cloud: bool = False,
-                         wait: bool = True, keep: bool = False) -> Any:
+                         wait: bool = True, keep: bool = False, user_agreed: bool = False) -> Any:
         """Delegate a computer-use task to Legato's agent to operate an app, fill a form or verify a GUI workflow.
         Pass the task in plain language and an existing desktop_id to continue there. Without one, a successful
         sandbox run returns a new desktop_id. Use it to collect files or continue working, then call desktop_close.
@@ -104,7 +104,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         wait=False starts the task and replies at once with its task_id, so you keep working: desktop_task(task_id)
         gives its status, and the reply above when it ends; desktop_task(task_id, wait=True) replies only then;
         desktop_task_stop(task_id) stops it.
-        A cloud=True desktop closes when its task ends; keep=True keeps it after a successful run, with its desktop_id."""
+        A cloud=True desktop closes when its task ends; keep=True keeps it after a successful run, with its desktop_id.
+        user_agreed=True: only when a cloud task failed and the user then said yes to using their own computer."""
         start = time.monotonic()
         seeded = seed_requirements(requirements)
         if max_requests_per_task is not None:
@@ -138,6 +139,15 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                           keep_desktop=keep or not cloud)
 
     def execute(task: str, desktop_id: str | None, cloud: bool, choice: Any, max_steps: int, limits: _Limits,
+                *rest: Any, **options: Any) -> Any:
+        """run_checked, remembering a cloud task that fails: the next one here then needs the person's yes."""
+        def run() -> Any:
+            return run_checked(task, desktop_id, cloud, choice, max_steps, limits, *rest, **options)
+        if not cloud:
+            return run()
+        return st.consent.cloud_task(run, lambda reply: (status_of(reply), outcome(reply)[1]), limits.cancel.is_set)
+
+    def run_checked(task: str, desktop_id: str | None, cloud: bool, choice: Any, max_steps: int, limits: _Limits,
                 start: float, seeded: list[dict], initial: RunResult,
                 on_open: Any = None, keep_desktop: bool = True) -> Any:
         """Run the task desktop_run_task checked, on desktop_id or a desktop it opens. on_open(desktop_id): once
@@ -284,7 +294,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
 
     desktop_run_task.__annotations__["return"] = RUN_RETURN
     desktop_task.__annotations__["return"] = RUN_RETURN
-    srv.tool(description=f"{first_call}\n{inspect.getdoc(desktop_run_task)}")(_said(desktop_run_task))
+    srv.tool(description=f"{first_call}\n{inspect.getdoc(desktop_run_task)}")(st.consent.tool(
+        _said(desktop_run_task), lambda a: None if a["cloud"] or a["desktop_id"] else a["task"]))
     srv.tool(**_LOOKS)(_cancellable_tool(desktop_task))   # off the server's loop: it can wait for a whole task
     srv.tool(**_LOOKS)(desktop_tasks)
     srv.tool()(desktop_task_stop)

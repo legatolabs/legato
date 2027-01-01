@@ -177,7 +177,8 @@ def main(argv=None) -> int:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None,
-                              cloud_factory=cloud, max_tasks=a.max_tasks, cloud_about=cloud_about)
+                              cloud_factory=cloud, max_tasks=a.max_tasks, cloud_about=cloud_about,
+                              own_screen=selected == "screen")
     except ValueError as e:
         ap.error(str(e))
     _exit_on_hangup(getattr(server, "close_left", lambda: None))

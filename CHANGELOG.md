@@ -26,6 +26,9 @@ unless you choose a sandbox.
 - **MCP: the coding agent knows when to use the cloud.** A background-mode server with a cloud to use now tells it which
   tasks can run with `cloud=True` (a public website with no sign-in) and which must stay on the Mac (a signed-in site,
   a Mac app, localhost). Expect it to start cloud desktops without being asked; your E2B account pays for them (#221).
+- **MCP: a failed cloud task asks before it uses your computer.** When a cloud task fails (no credit, no network), the
+  coding agent could run it again on your Mac unasked, and a window opened. Now Legato asks you first, and opens nothing
+  without a yes (#230).
 - **A cloud task without the E2B package says how to install it.** It failed with `No module named 'e2b_desktop'`;
   it now says to run `pip install "legatolabs[e2b]"`.
 
