@@ -103,8 +103,13 @@ When the tool opens its own **local screen or background window**, it releases i
 desktop_run_task(task="...", cloud=True, wait=False)   -> task_id
 desktop_tasks()                                        -> each task's status
 desktop_task(task_id)                                  -> running, or the result
+desktop_task(task_id, wait=True)                       -> the result, when the task ends
 desktop_task_stop(task_id)                             -> stops it
 ```
+
+The reply that starts a task tells the coding agent to start a background agent that calls
+`desktop_task(task_id, wait=True)`, so the result arrives in the chat when the task ends, without polling and
+without being asked. A client with no background agents calls `desktop_task(task_id)` when it wants the result.
 
 `desktop_screenshot` on a running task's `desktop_id` shows how it is going. A cloud task's desktop closes when
 the task ends; `keep=True` keeps it after a successful run. At most 5 tasks run at once (`legato mcp --max-tasks N`).
@@ -125,7 +130,7 @@ A cancelled visual wait stops polling when its in-flight read returns on server 
 | `desktop_verify(desktop_id, expect, file=None)` | read-only: which of the exact strings in `expect` are in the window's text (what `desktop_read` reads) or, with `file`, in a file on the desktop's computer (text, `.docx`, `.xlsx`, `.pptx` or OpenDocument, read through its shell). A missing one is listed with the close miss found instead (`KSTR` where `KSTL` was expected) |
 | `desktop_shell(desktop_id, command, timeout_s=30)` | runs a shell command on the desktop's computer (the container, the sandbox, or yours with `--local` or `--background`, where it is not sandboxed); returns its output and exit code |
 | `desktop_run_task(task, desktop_id=None, model=None, provider=None, base_url=None, api_key_env=None, max_steps=40, timeout_s=None, max_requests=None, requirements=None, cloud=False, wait=True, keep=False)` | delegates a GUI task to the configured model or [one you name](#any-model-your-keys). Returns the report, final screen when available, and structured `status`, `answer`, `seconds`, `steps`, `error` and `cost_usd` (where reported). `requirements` (strings, or `{id, text, values}` with the exact strings each turns on) are kept by the agent, which with a planner or plan mode cannot finish while one is unverified; the reply then adds each one's `status` and `evidence`, `refused_done` and the `unverified` ids. An implicitly opened sandbox that completed the task also returns a [desktop ID for follow-up](#retrieve-a-sandbox-export). `cloud=True` runs the task in a fresh E2B desktop, whatever desktop the server was started with (the key comes from `legato setup --cloud`); `legato mcp --cloud SPEC` starts another sandbox instead: `docker`, `docker:IMAGE`, or your own, such as Daytona, as `path/to/file.py:function` ([sandboxes](sandboxes.md)); its desktop closes when the task ends, unless `keep=True` keeps it after a successful run and returns its `desktop_id`. `wait=False` replies at once with a `task_id` ([tasks that run while you work](#run-tasks-while-you-work)). Failed, timed-out or errored runs set `isError` in clients with structured results. `timeout_s` includes startup. Opening a desktop or taking a screenshot can finish after the deadline. |
-| `desktop_task(task_id)` | a `wait=False` task: `status` `running`, its seconds and `desktop_id` while it runs; when it has ended, the reply `desktop_run_task` gives |
+| `desktop_task(task_id, wait=False)` | a `wait=False` task: `status` `running`, its seconds and `desktop_id` while it runs; when it has ended, the reply `desktop_run_task` gives. `wait=True` replies only when the task has ended |
 | `desktop_tasks()` | every `wait=False` task on this server: `task_id`, `task`, `status`, `seconds`, `desktop_id`, `error` |
 | `desktop_task_stop(task_id)` | stops a `wait=False` task before its next model call (`status` `cancelled`) and closes a desktop it opened |
 | `desktop_close(desktop_id)` | stops the desktop (a container or sandbox is deleted; in the background, the browser window the desktop opened is closed, a new document stays open, and the app stays open). A normal server exit releases any desktops it still owns |

@@ -27,7 +27,7 @@ def status_of(reply: Any) -> str:
 @dataclass
 class Task:
     """One task: what it was asked, when it started, its cancel event, the desktop it runs on once that is open, and
-    at the end its status and desktop_run_task's reply."""
+    at the end its status and desktop_run_task's reply, with `done` set once they are stored."""
     id: str
     task: str
     started: float = field(default_factory=time.monotonic)
@@ -37,6 +37,7 @@ class Task:
     reply: Any = None
     error: str | None = None
     ended: float | None = None
+    done: threading.Event = field(default_factory=threading.Event)
 
     @property
     def seconds(self) -> float:
@@ -76,6 +77,7 @@ class Tasks:
             status = status_of(reply)
             with self.lock:
                 t.reply, t.status, t.ended = reply, status, time.monotonic()
+            t.done.set()
         with self.lock:
             running = [x.id for x in self.items.values() if x.status == RUNNING]
             if self.limit is not None and len(running) >= self.limit:

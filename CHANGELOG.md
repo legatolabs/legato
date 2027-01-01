@@ -5,6 +5,9 @@
 - **Two background desktops opened at the same moment no longer lose one.** One of them could fail at once with a
   bare `'CGWindowListCopyWindowInfo'`: two threads were loading the macOS libraries for the first time together. They
   are now loaded once, one thread at a time (#212).
+- **MCP: a task's result comes back by itself.** `desktop_task(task_id, wait=True)` replies when the task ends, and the
+  reply to `desktop_run_task(wait=False)` tells the coding agent to start a background agent that makes that call. The
+  result then arrives in the chat without polling and without being asked (#217).
 
 ## 0.3.13
 

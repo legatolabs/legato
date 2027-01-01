@@ -15,8 +15,8 @@ from legato import config
 from legato.agent import ANSWER_NOTE
 from legato.desktops.local import LocalEnv
 from legato.loop.harness import RunResult, _Limits
-from legato.mcp_server.base import (_LOOKS, NEW_MCP, RUN_RETURN, Image, TasksOutput, ToolError, _said, run_result,
-                                    to_image)
+from legato.mcp_server.base import (_LOOKS, NEW_MCP, RUN_RETURN, Image, TasksOutput, ToolError, _cancellable_tool,
+                                    _said, run_result, to_image)
 from legato.mcp_server.state import Desktops
 from legato.mcp_server.tasks import RUNNING, Task
 
@@ -102,7 +102,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         is unverified), and the reply gives each one's status and evidence, refused_done and the unverified ids.
         cloud=True runs the task in a fresh cloud desktop (E2B, or the sandbox legato mcp --cloud names) whatever this server's desktop is, without a desktop_id.
         wait=False starts the task and replies at once with its task_id, so you keep working: desktop_task(task_id)
-        gives its status, and the reply above when it ends; desktop_task_stop(task_id) stops it.
+        gives its status, and the reply above when it ends (with wait=True, only then); desktop_task_stop(task_id)
+        stops it.
         A cloud=True desktop closes when its task ends; keep=True keeps it after a successful run, with its desktop_id."""
         start = time.monotonic()
         seeded = seed_requirements(requirements)
@@ -235,23 +236,36 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
             res = RunResult(task, status="error", error=t.error, wall_s=time.monotonic() - start)
             return _task_result(res, None)
         t = tasks.start(task, run, failed, cancel=limits.cancel, desktop_id=desktop_id)
-        return running(t)
+        return running(t, started=True)
 
-    def running(t: Task) -> Any:
+    def running(t: Task, started: bool = False) -> Any:
+        """The reply for a task that has not ended. started: the reply that starts it, which alone says how to be
+        told its result: a client that asks again has its own way."""
         out = {"status": RUNNING, "answer": "", "seconds": t.seconds, "steps": 0, "error": None, "cost_usd": None,
                "stats": {}, "task_id": t.id}
         desk = ""
         if t.desktop_id:
             out["desktop_id"] = t.desktop_id
             desk = f"desktop_id: {t.desktop_id} (desktop_screenshot shows it as the task runs)\n"
-        return run_result(f"status: {RUNNING}\ntask_id: {t.id}\n{desk}It runs while you work: desktop_task gives its "
-                          "status, and its result when it ends; desktop_task_stop stops it.", None, out)
+        how = ("It runs while you work: desktop_task gives its status, and its result when it ends; desktop_task_stop "
+               "stops it.")
+        if started:
+            how = (f"Task {t.id} started. It runs while you work. To get its result without being asked, start a "
+                   f'background agent now whose only job is to call desktop_task(task_id="{t.id}", wait=true) and '
+                   "report what it returns, then go back to what you were doing. With no background agents, "
+                   "desktop_task(task_id) gives its status, and its result when it ends. desktop_task_stop stops it.")
+        return run_result(f"status: {RUNNING}\ntask_id: {t.id}\n{desk}{how}", None, out)
 
-    def desktop_task(task_id: str) -> Any:
+    def desktop_task(task_id: str, wait: bool = False) -> Any:
         """A task desktop_run_task(wait=False) started. While it runs: status running, its seconds so far and, once
         its desktop is open, the desktop_id (desktop_screenshot shows it). When it has ended: the reply
-        desktop_run_task gives."""
+        desktop_run_task gives. wait=True replies only when the task has ended, with that reply: a background agent
+        that makes this call brings the result back without polling."""
         t = tasks.get(task_id)
+        if wait:
+            from anyio.from_thread import check_cancelled
+            while not t.done.wait(0.25):
+                check_cancelled()                  # the client gave up on this call; the task runs on
         return running(t) if t.status == RUNNING else t.reply
 
     def desktop_tasks() -> TasksOutput:
@@ -271,6 +285,6 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
     desktop_run_task.__annotations__["return"] = RUN_RETURN
     desktop_task.__annotations__["return"] = RUN_RETURN
     srv.tool(description=f"{first_call}\n{inspect.getdoc(desktop_run_task)}")(_said(desktop_run_task))
-    srv.tool(**_LOOKS)(desktop_task)
+    srv.tool(**_LOOKS)(_cancellable_tool(desktop_task))   # off the server's loop: it can wait for a whole task
     srv.tool(**_LOOKS)(desktop_tasks)
     srv.tool()(desktop_task_stop)

@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 pytest.importorskip("mcp")
+import anyio  # noqa: E402
 import legato  # noqa: E402
 from legato.loop.harness import RunResult  # noqa: E402
 from legato.mcp_server import build_server  # noqa: E402
@@ -212,3 +213,59 @@ def test_keep_leaves_a_done_tasks_desktop_open_for_follow_up(monkeypatch):
         await srv.call_tool("desktop_close", {"desktop_id": r["desktop_id"]})
     asyncio.run(run())
     assert cloud.running == []
+
+
+def test_desktop_task_wait_replies_when_the_task_ends_and_other_calls_are_answered_meanwhile(monkeypatch):
+    a_model(monkeypatch)
+    go, _ = gated(monkeypatch)
+    srv = build_server(own_desktop, cloud_factory=Cloud())
+
+    async def run():
+        t = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"]
+        waiting = asyncio.ensure_future(srv.call_tool("desktop_task", {"task_id": t, "wait": True}))
+        await asyncio.sleep(0.4)
+        assert not waiting.done()                  # no "running" reply: it answers once, at the end
+        listed = out(await srv.call_tool("desktop_tasks", {}))["tasks"]
+        assert [x["status"] for x in listed] == ["running"]
+        go.set()
+        r = out(await asyncio.wait_for(waiting, 5))
+        again = out(await srv.call_tool("desktop_task", {"task_id": t, "wait": True}))   # ended: at once
+        return r, again
+    r, again = asyncio.run(run())
+    assert r["status"] == "done" and r["answer"].startswith("t on cloud-") and r == again
+    srv.close_left()
+
+
+def test_a_wait_the_client_gives_up_on_ends_and_the_task_runs_on(monkeypatch):
+    a_model(monkeypatch)
+    go, _ = gated(monkeypatch)
+    srv = build_server(own_desktop, cloud_factory=Cloud())
+
+    async def run():
+        t = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"]
+        with anyio.move_on_after(0.3) as scope:    # as the server cancels a request: through its cancel scope
+            await srv.call_tool("desktop_task", {"task_id": t, "wait": True})
+        assert scope.cancelled_caught
+        still = out(await srv.call_tool("desktop_task", {"task_id": t}))["status"]
+        go.set()
+        return still, out(await ended(srv, t))["status"]
+    assert asyncio.run(run()) == ("running", "done")
+    srv.close_left()
+
+
+def test_only_the_reply_that_starts_a_task_says_how_to_be_told_its_result(monkeypatch):
+    a_model(monkeypatch)
+    go, _ = gated(monkeypatch)
+    srv = build_server(own_desktop, cloud_factory=Cloud())
+
+    async def run():
+        first = await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False})
+        t = out(first)["task_id"]
+        later = await srv.call_tool("desktop_task", {"task_id": t})
+        go.set()
+        await ended(srv, t)
+        return t, first.content[0].text, later.content[0].text
+    t, first, later = asyncio.run(run())
+    assert f'start a background agent now whose only job is to call desktop_task(task_id="{t}", wait=true)' in first
+    assert "background agent" not in later and "status: running" in later
+    srv.close_left()
