@@ -2,8 +2,10 @@
 window's pixels captured even when other windows cover it."""
 from __future__ import annotations
 
+import importlib
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -129,6 +131,43 @@ def bundle_id_for_name(name: str) -> str | None:
     return bundle.bundleIdentifier() if bundle else None
 
 
+# Every name this module reads from the macOS frameworks. pyobjc resolves a name on its first use by popping it from a
+# table, so two threads using one for the first time together raise KeyError: one of two desktops opened at the same
+# moment failed with KeyError('CGWindowListCopyWindowInfo'). _preload reads them all, one thread at a time. A test
+# holds this list to what the module reads.
+_FRAMEWORK_NAMES: dict[str, tuple[str, ...]] = {
+    "Quartz": ("CGDisplayCopyDisplayMode", "CGDisplayModeGetPixelWidth", "CGDisplayModeGetWidth", "CGEventCreate",
+               "CGEventCreateKeyboardEvent", "CGEventGetLocation", "CGEventKeyboardSetUnicodeString",
+               "CGEventPostToPid", "CGEventSetFlags", "CGGetDisplaysWithPoint", "CGPointMake", "CGRectMake",
+               "CGWindowListCopyWindowInfo", "CGWindowListCreateImageFromArray", "kCGNullWindowID",
+               "kCGWindowImageBoundsIgnoreFraming", "kCGWindowImageNominalResolution",
+               "kCGWindowListOptionOnScreenOnly"),
+    "ApplicationServices": ("AXUIElementCopyActionNames", "AXUIElementCopyAttributeValue",
+                            "AXUIElementCopyElementAtPosition", "AXUIElementCopyMultipleAttributeValues",
+                            "AXUIElementCopyParameterizedAttributeValue", "AXUIElementCreateApplication",
+                            "AXUIElementIsAttributeSettable", "AXUIElementPerformAction",
+                            "AXUIElementSetAttributeValue", "AXValueCreate", "AXValueGetType", "AXValueGetValue",
+                            "AXValueRef", "kAXValueAXErrorType", "kAXValueCFRangeType", "kAXValueCGPointType",
+                            "kAXValueCGSizeType"),
+    "CoreFoundation": ("CFRangeMake",),
+}
+_frameworks_lock = threading.Lock()
+_frameworks_loaded = False
+
+
+def _preload() -> None:
+    """Read every name in _FRAMEWORK_NAMES once, so no later use of one is a first use."""
+    global _frameworks_loaded
+    with _frameworks_lock:
+        if _frameworks_loaded:
+            return
+        for module, names in _FRAMEWORK_NAMES.items():
+            framework = importlib.import_module(module)
+            for name in names:
+                getattr(framework, name, None)    # a name this pyobjc lacks fails where it is used, as before
+        _frameworks_loaded = True
+
+
 class MacApp:
     """The few macOS calls background mode needs, for one app. Tests swap in a fake with the same methods.
 
@@ -147,6 +186,7 @@ class MacApp:
             import ApplicationServices as AS
             import Quartz
             from AppKit import NSWorkspace
+            _preload()
         except ImportError as e:
             raise ImportError('background mode needs the Mac extras: pip install "legatolabs[local]"') from e
         self.AS, self.Q, self.ws = AS, Quartz, NSWorkspace.sharedWorkspace()
