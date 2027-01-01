@@ -1942,6 +1942,25 @@ def test_every_framework_name_the_mac_layer_reads_is_loaded_up_front():
     assert {m: set(names) for m, names in mac._FRAMEWORK_NAMES.items()} == _framework_names_read(inspect.getsource(mac))
 
 
+def test_a_mac_app_loads_the_frameworks_before_it_uses_one(monkeypatch):
+    import sys
+    import types
+
+    from legato.desktops.background import mac
+    for m in ("ApplicationServices", "Quartz", "AppKit"):        # so it runs off a Mac too
+        monkeypatch.setitem(sys.modules, m, types.SimpleNamespace(NSWorkspace=None))
+
+    class Loaded(Exception):
+        pass
+
+    def preload():
+        raise Loaded
+    monkeypatch.setattr(mac, "_preload", preload)
+    monkeypatch.setattr(mac.MacApp, "_find", lambda self: pytest.fail("used the app before loading the frameworks"))
+    with pytest.raises(Loaded):
+        mac.MacApp("Finder")
+
+
 def test_two_desktops_opened_at_once_load_the_mac_frameworks_one_at_a_time(monkeypatch):
     """pyobjc resolves a framework name on first use by popping it from a table. Two threads doing that together
     raised KeyError('CGWindowListCopyWindowInfo') in one of two desktops opened at the same moment."""

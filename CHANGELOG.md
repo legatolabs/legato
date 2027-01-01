@@ -6,14 +6,14 @@
   bare `'CGWindowListCopyWindowInfo'`: two threads were loading the macOS libraries for the first time together. They
   are now loaded once, one thread at a time (#212).
 - **MCP: a task's result comes back by itself.** `desktop_task(task_id, wait=True)` replies when the task ends, and the
-  reply to `desktop_run_task(wait=False)` tells the coding agent to start a background agent that makes that call. The
-  result then arrives in the chat without polling and without being asked (#217).
+  reply to `desktop_run_task(wait=False)` tells the coding agent to start a background agent that makes that call. In
+  a client with background agents, such as Claude Code, the result then arrives in the chat without being asked (#217).
 - **MCP: a notification when a background task ends.** On a Mac, a `wait=False` task that ends shows **Legato: done**
   with the first line of its answer, or **Legato: could not finish** with the reason, so you learn of it in whatever
   app you are in (#218).
-- **MCP: public websites go to the cloud by themselves.** A background-mode server with a cloud key now tells the coding
-  agent which tasks can run with `cloud=True` (a public website with no sign-in) and which must stay on the Mac (a
-  signed-in site, a Mac app, localhost). Before, every task ran on the Mac unless you said "cloud" (#221).
+- **MCP: the coding agent knows when to use the cloud.** A background-mode server with a cloud to use now tells it which
+  tasks can run with `cloud=True` (a public website with no sign-in) and which must stay on the Mac (a signed-in site,
+  a Mac app, localhost). Expect it to start cloud desktops without being asked; your E2B account pays for them (#221).
 - **A cloud task without the E2B package says how to install it.** It failed with `No module named 'e2b_desktop'`;
   it now says to run `pip install "legatolabs[e2b]"`.
 

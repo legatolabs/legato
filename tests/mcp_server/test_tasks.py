@@ -117,9 +117,38 @@ def test_a_task_that_could_not_finish_says_why(monkeypatch):
         ("Legato: could not finish", "no E2B key: run `legato setup --cloud` in a terminal")]
 
 
+@pytest.mark.parametrize("status, words", [
+    ("max_steps", "It ran out of steps before it finished"), ("timeout", "It ran out of time before it finished"),
+    ("max_requests", "It used up its model calls before it finished"),
+    ("failed", "Your coding agent has the details")])         # a reply with no answer and no error in it
+def test_the_reason_is_always_words_for_the_person(monkeypatch, status, words):
+    seen, tasks = banners(monkeypatch), Tasks()
+    finished(tasks.start("t", lambda t: said(status), lambda t, e: None))
+    assert shown(seen, 1) == [("Legato: could not finish", words)]
+
+
+def test_the_result_does_not_wait_for_the_banner(monkeypatch):
+    tasks, closed = Tasks(), threading.Event()
+    monkeypatch.setattr(tasks_mod, "banner", lambda title, text: closed.wait(5))
+    t = tasks.start("t", lambda t: said("done", "42"), lambda t, e: None)
+    assert t.done.wait(2) and t.status == "done" and not closed.is_set()
+    closed.set()
+
+
 def test_a_task_that_was_stopped_shows_nothing(monkeypatch):
     seen, tasks = banners(monkeypatch), Tasks()
     finished(tasks.start("t", lambda t: said("cancelled", error="cancelled"), lambda t, e: None))
+    assert shown(seen, 1, timeout=0.3) == []
+
+
+def test_a_task_stopped_as_the_server_exits_shows_nothing(monkeypatch):
+    """Exit sets the task's cancel and then closes its desktop under it, so the run can end in an error instead."""
+    seen, tasks = banners(monkeypatch), Tasks()
+
+    def run(t):
+        t.cancel.set()
+        return said("error", error="the desktop failed: sandbox was not found")
+    finished(tasks.start("t", run, lambda t, e: None))
     assert shown(seen, 1, timeout=0.3) == []
 
 
