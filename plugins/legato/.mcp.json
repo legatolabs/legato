@@ -2,7 +2,7 @@
   "mcpServers": {
     "legato": {
       "command": "uvx",
-      "args": ["--from", "legatolabs[mcp]==0.3.13", "legato", "mcp"]
+      "args": ["--from", "legatolabs[mcp]==0.3.14", "legato", "mcp"]
     }
   }
 }
