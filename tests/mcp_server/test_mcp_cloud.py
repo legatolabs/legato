@@ -117,3 +117,36 @@ def test_cloud_takes_no_desktop_id_and_a_missing_key_says_how_to_save_one(monkey
             await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True})
     asyncio.run(go())
     srv.close_left()
+
+
+def test_the_server_says_when_to_use_the_cloud_only_where_a_task_can_run_there(monkeypatch):
+    note = "Where a task runs: somewhere."
+    assert note not in build_server(own_desktop, cloud_about=note).instructions       # no model: no desktop_run_task
+    a_model(monkeypatch)
+    assert build_server(own_desktop, cloud_about=note).instructions.endswith(note)
+    assert "Where a task runs" not in build_server(own_desktop).instructions
+    only_safari = build_server(own_desktop, cloud_about=note, background=lambda app: pytest.fail("opened an app"),
+                               allowed_apps=("com.apple.Safari",))
+    assert note not in only_safari.instructions                                       # cloud=True is off there
+
+
+def test_legato_mcp_gives_the_cloud_note_to_a_background_server_with_a_cloud_to_use(monkeypatch):
+    import sys
+
+    from legato import mcp_server
+    built = {}
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(mcp_server.cli, "build_server", lambda factory, **kw: built.update(kw) or
+                        type("S", (), {"run": lambda self: None})())
+
+    def note(*argv):
+        built.clear()
+        assert mcp_server.main([*argv, "--yes"]) == 0
+        return built["cloud_about"]
+    assert note("--background") == ""                            # no cloud key saved: cloud=True would only fail
+    monkeypatch.setenv("E2B_API_KEY", "k")
+    said = note("--background")
+    assert "cloud=True" in said and "signed in" in said and "must run on this Mac" in said
+    assert note("--local") == ""                                 # the note is about a Mac worked in the background
+    monkeypatch.delenv("E2B_API_KEY")
+    assert note("--background", "--cloud", "docker") == said     # a cloud that needs no key

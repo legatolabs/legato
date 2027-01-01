@@ -11,6 +11,9 @@
 - **MCP: a notification when a background task ends.** On a Mac, a `wait=False` task that ends shows **Legato: done**
   with the first line of its answer, or **Legato: could not finish** with the reason, so you learn of it in whatever
   app you are in (#218).
+- **MCP: public websites go to the cloud by themselves.** A background-mode server with a cloud key now tells the coding
+  agent which tasks can run with `cloud=True` (a public website with no sign-in) and which must stay on the Mac (a
+  signed-in site, a Mac app, localhost). Before, every task ran on the Mac unless you said "cloud" (#221).
 
 ## 0.3.13
 

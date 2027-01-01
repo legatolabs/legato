@@ -66,6 +66,11 @@ def connect(options: argparse.Namespace) -> NoReturn:
     os.execvp(args[0], args)
 
 
+CLOUD_ABOUT = ("Where a task runs: a public website that needs no sign-in can run with cloud=True (a fresh cloud "
+               "desktop, nothing on this Mac). A site the user is signed in to, a Mac app or localhost must run on this "
+               "Mac.")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="legato mcp", description="MCP server: a desktop for any agent")
     where = ap.add_mutually_exclusive_group()
@@ -158,11 +163,14 @@ def main(argv=None) -> int:
     if a.background:
         def bg(app: str) -> Env:
             return bgmod.background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
+    # a background server with a cloud to use is told which tasks belong there: without this, an agent ran every task
+    # on the Mac, public websites too
+    cloud_about = CLOUD_ABOUT if a.background and (make_cloud is not None or config.load().e2b_key) else ""
     try:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None,
-                              cloud_factory=cloud, max_tasks=a.max_tasks)
+                              cloud_factory=cloud, max_tasks=a.max_tasks, cloud_about=cloud_about)
     except ValueError as e:
         ap.error(str(e))
     _exit_on_hangup(getattr(server, "close_left", lambda: None))
