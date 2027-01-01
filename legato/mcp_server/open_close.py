@@ -65,12 +65,13 @@ def register(srv: Any, st: Desktops, *, delegate: bool, first_call: str) -> None
     configured, allowed, default_app = st.configured, st.allowed, st.default_app
 
     def desktop_open(width: int | None = None, height: int | None = None, url: str | None = None,
-                     app: str | None = None) -> Any:
+                     app: str | None = None, user_agreed: bool = False) -> Any:
         """Operate a GUI yourself with Legato computer use. Open the requested app or URL on the configured desktop
         and get its first screenshot and desktop_id. Use that ID with desktop_act to click, type or scroll.
         Direct control needs no Legato model key. width and height size a new sandbox, up to 3840x2160 pixels. On
         macOS, app takes an app name. On Linux and Windows it takes a command. If the app fails to start, the error
-        includes the open ID."""
+        includes the open ID. user_agreed=True: only when a cloud task failed and the user then said yes to using their
+        own computer."""
         if background is not None:
             return open_background(url, app)
         return open_sandbox(factory, width, height, url, app)
@@ -124,7 +125,8 @@ def register(srv: Any, st: Desktops, *, delegate: bool, first_call: str) -> None
 
     desktop_open.__annotations__["return"] = OPEN_RETURN
     open_description = inspect.getdoc(desktop_open)
-    srv.tool(description=open_description if delegate else f"{first_call}\n{open_description}")(_said(desktop_open))
+    srv.tool(description=open_description if delegate else f"{first_call}\n{open_description}")(st.consent.tool(
+        _said(desktop_open), lambda a: f"Open {a['url'] or a['app'] or 'a window'}"))
 
     def open_background(url: str | None, app: str | None) -> Any:
         if allowed_apps is not None:
