@@ -67,7 +67,8 @@ def _tell(t: "Task") -> None:
     if t.status == "done":
         banner("Legato: done", _first_line(answer) or _first_line(t.task))
     else:
-        banner("Legato: could not finish", _LIMITS.get(t.status) or _first_line(error or t.error or answer or t.status))
+        banner("Legato: could not finish", _LIMITS.get(t.status) or _first_line(error or t.error or answer)
+               or "Your coding agent has the details")
 
 
 @dataclass
