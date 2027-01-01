@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import re
 import shlex
@@ -64,6 +65,15 @@ def connect(options: argparse.Namespace) -> NoReturn:
     command = 'exec "$HOME/.legato-vm/bin/python" -I -m legato.mac_vm ' + shlex.join(guest_args)
     args = ssh_command(options.mac_vm, command)
     os.execvp(args[0], args)
+
+
+CLOUD_ABOUT = ("Where a task runs: a public website that needs no sign-in can run with cloud=True (a fresh cloud "
+               "desktop, nothing on this Mac). A site the user is signed in to, a Mac app or localhost must run on this "
+               "Mac.")
+
+
+def _has_e2b() -> bool:
+    return importlib.util.find_spec("e2b_desktop") is not None
 
 
 def main(argv=None) -> int:
@@ -158,11 +168,16 @@ def main(argv=None) -> int:
     if a.background:
         def bg(app: str) -> Env:
             return bgmod.background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
+    # a background server with a cloud to use is told which tasks belong there: without this, an agent ran every task
+    # on the Mac, public websites too. E2B needs its key and its package: with the key alone, every task sent there
+    # failed at once and the agent ran it on the Mac instead
+    cloud_ready = make_cloud is not None or bool(config.load().e2b_key and _has_e2b())
+    cloud_about = CLOUD_ABOUT if a.background and cloud_ready else ""
     try:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
                               allowed_apps=tuple(a.allow_app) if a.allow_app else None,
-                              cloud_factory=cloud, max_tasks=a.max_tasks)
+                              cloud_factory=cloud, max_tasks=a.max_tasks, cloud_about=cloud_about)
     except ValueError as e:
         ap.error(str(e))
     _exit_on_hangup(getattr(server, "close_left", lambda: None))
