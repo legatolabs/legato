@@ -150,3 +150,21 @@ def test_legato_mcp_gives_the_cloud_note_to_a_background_server_with_a_cloud_to_
     assert note("--local") == ""                                 # the note is about a Mac worked in the background
     monkeypatch.delenv("E2B_API_KEY")
     assert note("--background", "--cloud", "docker") == said     # a cloud that needs no key
+
+
+def test_a_cloud_task_without_the_e2b_package_says_how_to_install_it(monkeypatch):
+    """A key saved with `legato setup --cloud` and no package: the task failed with "No module named 'e2b_desktop'"."""
+    a_model(monkeypatch)
+    scripted(monkeypatch)
+    from legato.mcp_server.server import e2b_factory
+    monkeypatch.setenv("E2B_API_KEY", "k")
+    monkeypatch.setitem(sys.modules, "e2b_desktop", None)        # importing it raises ImportError, as when missing
+    srv = build_server(own_desktop, cloud_factory=e2b_factory)
+    with pytest.raises(Exception, match=r'pip install "legatolabs\[e2b\]"'):
+        asyncio.run(srv.call_tool("desktop_run_task", {"task": "t", "cloud": True}))
+    t = asyncio.run(srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))
+
+    async def end():
+        return await srv.call_tool("desktop_task", {"task_id": t.structured_content["task_id"], "wait": True})
+    assert 'pip install "legatolabs[e2b]"' in asyncio.run(end()).structured_content["error"]
+    srv.close_left()

@@ -46,9 +46,15 @@ NO_E2B_KEY = ("no E2B key: run `legato setup --cloud` in a terminal to save one 
               "set E2B_API_KEY")
 
 
+NO_E2B = 'E2B Desktop is not installed: run `pip install "legatolabs[e2b]"` in a terminal, then restart Legato'
+
+
 def e2b(width: int, height: int, *, timeout_s: float | None = None) -> tuple[Any, Env]:
     """A fresh E2B desktop, with E2B_API_KEY or the key `legato setup --cloud` saved."""
-    from e2b_desktop import Sandbox
+    try:
+        from e2b_desktop import Sandbox
+    except ImportError:                        # a key can be saved without the package: say the fix, not the module
+        raise DesktopStartError(NO_E2B) from None
     key = config.load(use_env=False).e2b_key
     if not key:
         raise DesktopStartError(NO_E2B_KEY)
