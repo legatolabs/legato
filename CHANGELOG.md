@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.14
+
 **Where a task runs.** There are three places. From a coding agent on a Mac, Legato picks between the first two by the
 task, and what you ask for wins ("use the cloud", "use my Mac"):
 
