@@ -5,6 +5,9 @@
 - **MCP: a task's result comes back by itself.** `desktop_task(task_id, wait=True)` replies when the task ends, and the
   reply to `desktop_run_task(wait=False)` tells the coding agent to start a background agent that makes that call. The
   result then arrives in the chat without polling and without being asked (#217).
+- **MCP: a notification when a background task ends.** On a Mac, a `wait=False` task that ends shows **Legato: done**
+  with the first line of its answer, or **Legato: could not finish** with the reason, so you learn of it in whatever
+  app you are in (#218).
 
 ## 0.3.13
 
