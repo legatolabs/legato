@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+**Where a task runs.** There are three places. From a coding agent on a Mac, Legato picks between the first two by the
+task, and what you ask for wins ("use the cloud", "use my Mac"):
+
+| | When | Your screen |
+|---|---|---|
+| **Cloud** | A public website with no sign-in: look up a price, read the docs | Untouched: it runs on another computer. Needs an E2B key, and your E2B account pays |
+| **Background** | It needs your Mac: a site that needs you signed in, a Mac app, localhost | One window on your Mac, while you keep using it. Not yet while a fullscreen app is in front |
+| **Whole screen** | Only if you choose it: the Mac app, or `legato mcp --local` | Legato moves your real mouse, so you wait |
+
+With no cloud set up, public websites run in the background too. On Windows and Linux, Legato uses the whole screen
+unless you choose a sandbox.
+
 - **Two background desktops opened at the same moment no longer lose one.** One of them could fail at once with a
   bare `'CGWindowListCopyWindowInfo'`: two threads were loading the macOS libraries for the first time together. They
   are now loaded once, one thread at a time (#212).
