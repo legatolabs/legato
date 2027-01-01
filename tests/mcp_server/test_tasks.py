@@ -98,8 +98,8 @@ def test_a_task_that_ends_done_says_so_with_the_first_line_of_its_answer(monkeyp
     finished(tasks.start("count them", lambda t: said("done", "42 repositories\nListed below"), lambda t, e: None))
     finished(tasks.start("long", lambda t: said("done", "x" * 300), lambda t, e: None))
     finished(tasks.start("say nothing\nmore", lambda t: said("done"), lambda t, e: None))
-    assert shown(seen, 3) == [("Legato: done", "42 repositories"), ("Legato: done", "x" * 120),
-                              ("Legato: done", "say nothing")]
+    assert sorted(shown(seen, 3)) == [("Legato: done", "42 repositories"), ("Legato: done", "say nothing"),
+                                      ("Legato: done", "x" * 120)]      # sorted: each is told from its own thread
 
 
 def test_a_task_that_could_not_finish_says_why(monkeypatch):
@@ -108,9 +108,13 @@ def test_a_task_that_could_not_finish_says_why(monkeypatch):
     def run(t):
         raise RuntimeError("no E2B key: run `legato setup --cloud` in a terminal")
     finished(tasks.start("t", run, lambda t, e: said("error", error=t.error)))
-    finished(tasks.start("t", lambda t: said("max_steps"), lambda t, e: None))
-    assert shown(seen, 2) == [("Legato: could not finish", "no E2B key: run `legato setup --cloud` in a terminal"),
-                              ("Legato: could not finish", "max steps")]
+    finished(tasks.start("t", lambda t: said("max_steps", error="max_steps (1) ran out before the model called done"),
+                         lambda t, e: None))
+    finished(tasks.start("t", lambda t: said("failed", "The page needs a sign-in\nI stopped there"), lambda t, e: None))
+    assert sorted(shown(seen, 3)) == [
+        ("Legato: could not finish", "It ran out of steps before it finished"),
+        ("Legato: could not finish", "The page needs a sign-in"),
+        ("Legato: could not finish", "no E2B key: run `legato setup --cloud` in a terminal")]
 
 
 def test_a_task_that_was_stopped_shows_nothing(monkeypatch):

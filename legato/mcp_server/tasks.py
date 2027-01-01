@@ -52,6 +52,11 @@ def _first_line(text: str) -> str:
     return (text.strip().splitlines() or [""])[0][:120]
 
 
+# A run that hit a limit, in words for the person: its own error names the setting ("max_steps (1) ran out ...").
+_LIMITS = {"max_steps": "It ran out of steps before it finished", "timeout": "It ran out of time before it finished",
+           "max_requests": "It used up its model calls before it finished"}
+
+
 def _tell(t: "Task") -> None:
     """The notification for a task that ended: done with the first line of its answer, or that it could not finish
     and why. None for a stopped task: whoever stopped it knows."""
@@ -61,7 +66,7 @@ def _tell(t: "Task") -> None:
     if t.status == "done":
         banner("Legato: done", _first_line(answer) or _first_line(t.task))
     else:
-        banner("Legato: could not finish", _first_line(error or t.error or answer or t.status.replace("_", " ")))
+        banner("Legato: could not finish", _LIMITS.get(t.status) or _first_line(error or t.error or answer or t.status))
 
 
 @dataclass
