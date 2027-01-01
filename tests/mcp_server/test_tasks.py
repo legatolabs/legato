@@ -123,6 +123,17 @@ def test_a_task_that_was_stopped_shows_nothing(monkeypatch):
     assert shown(seen, 1, timeout=0.3) == []
 
 
+def test_a_task_stopped_as_the_server_exits_shows_nothing(monkeypatch):
+    """Exit sets the task's cancel and then closes its desktop under it, so the run can end in an error instead."""
+    seen, tasks = banners(monkeypatch), Tasks()
+
+    def run(t):
+        t.cancel.set()
+        return said("error", error="the desktop failed: sandbox was not found")
+    finished(tasks.start("t", run, lambda t, e: None))
+    assert shown(seen, 1, timeout=0.3) == []
+
+
 def test_the_banner_passes_its_words_as_arguments_and_only_on_a_mac(monkeypatch, no_banners):
     ran: list = []
 

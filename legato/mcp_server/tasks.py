@@ -59,8 +59,9 @@ _LIMITS = {"max_steps": "It ran out of steps before it finished", "timeout": "It
 
 def _tell(t: "Task") -> None:
     """The notification for a task that ended: done with the first line of its answer, or that it could not finish
-    and why. None for a stopped task: whoever stopped it knows."""
-    if t.status == "cancelled":
+    and why. None for a stopped task, whoever stopped it knows, or for one the server's exit cut short, which can
+    end in an error when its desktop closes under it."""
+    if t.status == "cancelled" or t.cancel.is_set():
         return
     answer, error = _said(t.reply)
     if t.status == "done":
