@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 pytest.importorskip("mcp")
+import anyio  # noqa: E402
 import legato  # noqa: E402
 from legato.loop.harness import RunResult  # noqa: E402
 from legato.mcp_server import build_server  # noqa: E402
@@ -242,11 +243,9 @@ def test_a_wait_the_client_gives_up_on_ends_and_the_task_runs_on(monkeypatch):
 
     async def run():
         t = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"]
-        waiting = asyncio.ensure_future(srv.call_tool("desktop_task", {"task_id": t, "wait": True}))
-        await asyncio.sleep(0.2)
-        waiting.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(waiting, 5)
+        with anyio.move_on_after(0.3) as scope:    # as the server cancels a request: through its cancel scope
+            await srv.call_tool("desktop_task", {"task_id": t, "wait": True})
+        assert scope.cancelled_caught
         still = out(await srv.call_tool("desktop_task", {"task_id": t}))["status"]
         go.set()
         return still, out(await ended(srv, t))["status"]
