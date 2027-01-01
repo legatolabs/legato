@@ -1923,3 +1923,63 @@ def test_devtools_speaks_websocket_to_chrome(tmp_path):
     assert got[2]["params"]["type"] == "keyUp"
     assert got[3] == {"id": 4, "method": "Page.navigate", "params": {"url": "https://next.test/"}}
     dt.close()
+
+
+def _framework_names_read(source: str) -> dict[str, set[str]]:
+    module = {"q": "Quartz", "Q": "Quartz", "AS": "ApplicationServices", "CF": "CoreFoundation"}
+    read: dict[str, set[str]] = {}
+    for alias, name in re.findall(r"\b(q|Q|AS|CF)\.([A-Za-z_]\w*)", source):
+        read.setdefault(module[alias], set()).add(name)
+    return read
+
+
+def test_every_framework_name_the_mac_layer_reads_is_loaded_up_front():
+    """A name read from Quartz or ApplicationServices and left off the list is one two desktops opened together
+    can still race on, so the list is held to exactly what the module reads."""
+    import inspect
+
+    from legato.desktops.background import mac
+    assert {m: set(names) for m, names in mac._FRAMEWORK_NAMES.items()} == _framework_names_read(inspect.getsource(mac))
+
+
+def test_two_desktops_opened_at_once_load_the_mac_frameworks_one_at_a_time(monkeypatch):
+    """pyobjc resolves a framework name on first use by popping it from a table. Two threads doing that together
+    raised KeyError('CGWindowListCopyWindowInfo') in one of two desktops opened at the same moment."""
+    import sys
+    import threading
+    import types
+
+    from legato.desktops.background import mac
+
+    class Lazy(types.ModuleType):
+        def __init__(self, name, names):
+            super().__init__(name)
+            self.table = dict.fromkeys(names)
+
+        def __getattr__(self, name):
+            if name not in self.table:
+                raise AttributeError(name)
+            time.sleep(0.001)                     # the window between pyobjc's look and its pop
+            self.table.pop(name)                  # KeyError when another thread popped it first
+            self.__dict__[name] = name
+            return name
+
+    fakes = {m: Lazy(m, names) for m, names in mac._FRAMEWORK_NAMES.items()}
+    for m, fake in fakes.items():
+        monkeypatch.setitem(sys.modules, m, fake)
+    monkeypatch.setattr(mac, "_frameworks_loaded", False)
+    gate, errors = threading.Barrier(2), []
+
+    def go():
+        gate.wait()
+        try:
+            mac._preload()
+        except BaseException as e:  # noqa: BLE001 - the race shows as a KeyError out of the lookup
+            errors.append(e)
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert all(fake.table == {} for fake in fakes.values())
