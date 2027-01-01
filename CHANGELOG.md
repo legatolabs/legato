@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Two background desktops opened at the same moment no longer lose one.** One of them could fail at once with a
+  bare `'CGWindowListCopyWindowInfo'`: two threads were loading the macOS libraries for the first time together. They
+  are now loaded once, one thread at a time (#212).
+
 ## 0.3.13
 
 - **Run Legato on your own Claude plan, with no API key.** `legato setup --provider claude-code` asks the
