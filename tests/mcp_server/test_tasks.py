@@ -1,12 +1,15 @@
 """legato.mcp_server.tasks: tasks on threads of the server, their states, stopping one, and a failure as a result."""
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 
 import pytest
 
 pytest.importorskip("mcp")
 from legato.mcp_server.base import NEW_MCP, ToolError, run_result  # noqa: E402
+import legato.mcp_server.tasks as tasks_mod  # noqa: E402
 from legato.mcp_server.tasks import RUNNING, Tasks, status_of  # noqa: E402
 
 
@@ -68,3 +71,70 @@ def test_status_of_reads_either_mcp_version():
     assert status_of(reply("timeout")) == "timeout"
     if not NEW_MCP:
         assert status_of(["no status line"]) == "error"
+
+
+def said(status: str, answer: str = "", error: str | None = None):
+    text = f"status: {status}\n" + (f"answer: {answer}\n" if answer else "")
+    return run_result(text, None, {"status": status, "answer": answer, "error": error})
+
+
+def banners(monkeypatch) -> list:
+    seen: list = []
+    monkeypatch.setattr(tasks_mod, "banner", lambda title, text: seen.append((title, text)))
+    return seen
+
+
+def shown(seen: list, n: int, timeout=2.0) -> list:
+    for _ in range(int(timeout / 0.01)):
+        if len(seen) >= n:
+            break
+        threading.Event().wait(0.01)
+    threading.Event().wait(0.05)                   # and no more than that
+    return seen
+
+
+def test_a_task_that_ends_done_says_so_with_the_first_line_of_its_answer(monkeypatch):
+    seen, tasks = banners(monkeypatch), Tasks()
+    finished(tasks.start("count them", lambda t: said("done", "42 repositories\nListed below"), lambda t, e: None))
+    finished(tasks.start("long", lambda t: said("done", "x" * 300), lambda t, e: None))
+    finished(tasks.start("say nothing\nmore", lambda t: said("done"), lambda t, e: None))
+    assert sorted(shown(seen, 3)) == [("Legato: done", "42 repositories"), ("Legato: done", "say nothing"),
+                                      ("Legato: done", "x" * 120)]      # sorted: each is told from its own thread
+
+
+def test_a_task_that_could_not_finish_says_why(monkeypatch):
+    seen, tasks = banners(monkeypatch), Tasks()
+
+    def run(t):
+        raise RuntimeError("no E2B key: run `legato setup --cloud` in a terminal")
+    finished(tasks.start("t", run, lambda t, e: said("error", error=t.error)))
+    finished(tasks.start("t", lambda t: said("max_steps", error="max_steps (1) ran out before the model called done"),
+                         lambda t, e: None))
+    finished(tasks.start("t", lambda t: said("failed", "The page needs a sign-in\nI stopped there"), lambda t, e: None))
+    assert sorted(shown(seen, 3)) == [
+        ("Legato: could not finish", "It ran out of steps before it finished"),
+        ("Legato: could not finish", "The page needs a sign-in"),
+        ("Legato: could not finish", "no E2B key: run `legato setup --cloud` in a terminal")]
+
+
+def test_a_task_that_was_stopped_shows_nothing(monkeypatch):
+    seen, tasks = banners(monkeypatch), Tasks()
+    finished(tasks.start("t", lambda t: said("cancelled", error="cancelled"), lambda t, e: None))
+    assert shown(seen, 1, timeout=0.3) == []
+
+
+def test_the_banner_passes_its_words_as_arguments_and_only_on_a_mac(monkeypatch, no_banners):
+    ran: list = []
+
+    def run(cmd, **kw):
+        ran.append(cmd)
+        raise subprocess.TimeoutExpired(cmd, 5)    # a notification that can't be shown is not the task's failure
+    monkeypatch.setattr(tasks_mod.subprocess, "run", run)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    no_banners("Legato: done", 'it\'s "42" & `rm`')
+    (cmd,) = ran
+    assert cmd[0] == "osascript" and cmd[-2:] == ["Legato: done", 'it\'s "42" & `rm`']
+    assert "42" not in cmd[2] and "Legato" not in cmd[2]
+    monkeypatch.setattr(sys, "platform", "linux")
+    no_banners("Legato: done", "x")
+    assert len(ran) == 1

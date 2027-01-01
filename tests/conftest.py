@@ -51,3 +51,16 @@ def a_text_reader(monkeypatch):
     except ImportError:
         return
     monkeypatch.setattr(plans, "can_read", lambda: True)
+
+
+@pytest.fixture(autouse=True)
+def no_banners(monkeypatch):
+    """A task the MCP server ran in the background ends with a macOS notification: tests show none. Returns the
+    real function, for the test of it."""
+    try:
+        import legato.mcp_server.tasks as tasks
+    except ImportError:
+        return None
+    real = getattr(tasks, "banner", None)
+    monkeypatch.setattr(tasks, "banner", lambda title, text: None, raising=False)
+    return real
