@@ -115,9 +115,10 @@ On a Mac, a task that ends also shows a notification: **Legato: done** with the 
 **Legato: could not finish** with the reason. A task you stopped shows none, and neither does a `wait=True` run.
 macOS lists it under Script Editor in System Settings > Notifications, where it can be turned off.
 
-A server that works this Mac in the background and has a cloud to use (a key from `legato setup --cloud`, or
-`--cloud SPEC`) tells the coding agent where a task belongs: a public website that needs no sign-in can run with
-`cloud=True`; a site you are signed in to, a Mac app or localhost runs on this Mac. What you ask for wins.
+A server that works this Mac in the background and has a cloud to use (a key from `legato setup --cloud` and
+`pip install "legatolabs[e2b]"`, or `--cloud SPEC`) tells the coding agent where a task belongs: a public website that
+needs no sign-in can run with `cloud=True`; a site you are signed in to, a Mac app or localhost runs on this Mac. What
+you ask for wins.
 
 `desktop_screenshot` on a running task's `desktop_id` shows how it is going. A cloud task's desktop closes when
 the task ends; `keep=True` keeps it after a successful run. At most 5 tasks run at once (`legato mcp --max-tasks N`).

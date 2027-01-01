@@ -143,8 +143,12 @@ def test_legato_mcp_gives_the_cloud_note_to_a_background_server_with_a_cloud_to_
         built.clear()
         assert mcp_server.main([*argv, "--yes"]) == 0
         return built["cloud_about"]
+    monkeypatch.setattr(mcp_server.cli, "_has_e2b", lambda: True)
     assert note("--background") == ""                            # no cloud key saved: cloud=True would only fail
     monkeypatch.setenv("E2B_API_KEY", "k")
+    monkeypatch.setattr(mcp_server.cli, "_has_e2b", lambda: False)
+    assert note("--background") == ""                            # a key but no E2B package: the same
+    monkeypatch.setattr(mcp_server.cli, "_has_e2b", lambda: True)
     said = note("--background")
     assert "cloud=True" in said and "signed in" in said and "must run on this Mac" in said
     assert note("--local") == ""                                 # the note is about a Mac worked in the background

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import re
 import shlex
@@ -69,6 +70,10 @@ def connect(options: argparse.Namespace) -> NoReturn:
 CLOUD_ABOUT = ("Where a task runs: a public website that needs no sign-in can run with cloud=True (a fresh cloud "
                "desktop, nothing on this Mac). A site the user is signed in to, a Mac app or localhost must run on this "
                "Mac.")
+
+
+def _has_e2b() -> bool:
+    return importlib.util.find_spec("e2b_desktop") is not None
 
 
 def main(argv=None) -> int:
@@ -164,8 +169,10 @@ def main(argv=None) -> int:
         def bg(app: str) -> Env:
             return bgmod.background(app, fixed_wait_s=a.fixed_wait, confirm=confirm)
     # a background server with a cloud to use is told which tasks belong there: without this, an agent ran every task
-    # on the Mac, public websites too
-    cloud_about = CLOUD_ABOUT if a.background and (make_cloud is not None or config.load().e2b_key) else ""
+    # on the Mac, public websites too. E2B needs its key and its package: with the key alone, every task sent there
+    # failed at once and the agent ran it on the Mac instead
+    cloud_ready = make_cloud is not None or bool(config.load().e2b_key and _has_e2b())
+    cloud_about = CLOUD_ABOUT if a.background and cloud_ready else ""
     try:
         server = build_server(factory, about=providers.about("background" if a.background else spec), record=a.record,
                               image_format=a.image_format, background=bg, max_requests_per_task=a.max_requests_per_task,
