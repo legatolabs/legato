@@ -3,6 +3,7 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15                       # it takes 5; a test that hangs fails here, not after GitHub's 6 hours
     strategy:
       matrix:
         python: ["3.10", "3.11", "3.12", "3.13"]
