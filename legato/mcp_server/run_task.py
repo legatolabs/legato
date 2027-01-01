@@ -102,8 +102,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         is unverified), and the reply gives each one's status and evidence, refused_done and the unverified ids.
         cloud=True runs the task in a fresh cloud desktop (E2B, or the sandbox legato mcp --cloud names) whatever this server's desktop is, without a desktop_id.
         wait=False starts the task and replies at once with its task_id, so you keep working: desktop_task(task_id)
-        gives its status, and the reply above when it ends (with wait=True, only then); desktop_task_stop(task_id)
-        stops it.
+        gives its status, and the reply above when it ends; desktop_task(task_id, wait=True) replies only then;
+        desktop_task_stop(task_id) stops it.
         A cloud=True desktop closes when its task ends; keep=True keeps it after a successful run, with its desktop_id."""
         start = time.monotonic()
         seeded = seed_requirements(requirements)

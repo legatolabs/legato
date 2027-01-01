@@ -113,12 +113,14 @@ without being asked. A client with no background agents calls `desktop_task(task
 
 On a Mac, a task that ends also shows a notification: **Legato: done** with the first line of the answer, or
 **Legato: could not finish** with the reason. A task you stopped shows none, and neither does a `wait=True` run.
-macOS lists it under Script Editor in System Settings > Notifications, where it can be turned off.
+macOS lists it under Script Editor in System Settings > Notifications, where it can be turned off. The
+answer's first line is on screen for anyone who can see it, and clicking the notification opens Script Editor.
 
 A server that works this Mac in the background and has a cloud to use (a key from `legato setup --cloud` and
 `pip install "legatolabs[e2b]"`, or `--cloud SPEC`) tells the coding agent where a task belongs: a public website that
 needs no sign-in can run with `cloud=True`; a site you are signed in to, a Mac app or localhost runs on this Mac. What
-you ask for wins.
+you ask for wins. The agent then starts cloud desktops by itself, and your E2B account pays for them. With no model
+set up, or with `--allow-app`, it is told nothing about the cloud.
 
 `desktop_screenshot` on a running task's `desktop_id` shows how it is going. A cloud task's desktop closes when
 the task ends; `keep=True` keeps it after a successful run. At most 5 tasks run at once (`legato mcp --max-tasks N`).
