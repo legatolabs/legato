@@ -4,6 +4,7 @@ when it exits, the desktops they opened are closed with the rest. On a Mac, a ta
 notification, for the person who is working in another app."""
 from __future__ import annotations
 
+import base64
 import logging
 import re
 import subprocess
@@ -14,6 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from legato.mcp_server import handoffs
 from legato.mcp_server.base import NEW_MCP, TaskSummary, ToolError
 
 RUNNING = "running"
@@ -35,6 +37,14 @@ def outcome(reply: Any) -> tuple[str, str]:
         return str(out.get("answer") or ""), str(out.get("error") or "")
     lines = str(reply[0]).split("\n") if reply else []
     return next((line.removeprefix("answer: ") for line in lines if line.startswith("answer: ")), ""), ""
+
+
+def _page_and_screen(reply: Any) -> tuple[str, bytes | None]:
+    """The page and the last screen of a desktop_run_task reply, where it has them (mcp 1: the screen only)."""
+    if not NEW_MCP:
+        return "", reply[1].data if len(reply) > 1 else None
+    out = getattr(reply, "structured_content", None) or getattr(reply, "structuredContent", None) or {}
+    return str(out.get("page") or ""), next((base64.b64decode(c.data) for c in reply.content if c.type == "image"), None)
 
 
 def banner(title: str, text: str) -> None:
@@ -69,30 +79,55 @@ _LIMITS = {"max_steps": "It ran out of steps", "timeout": "It ran out of time",
 
 def _tell(t: "Task") -> None:
     """The notification for a task that ended: done or not finished, with the first sentence of what it said, or why it
-    failed. None for a stopped task, whoever stopped it knows, or for one the server's exit cut short, which can
-    end in an error when its desktop closes under it."""
+    failed. The Mac app shows a cloud task's, when it is there to. None for a stopped task, whoever stopped it knows, or
+    for one the server's exit cut short, which can end in an error when its desktop closes under it."""
     if t.status == "cancelled" or t.cancel.is_set():
         return
     answer, error = outcome(t.reply)
+    error = error or t.error or ""
+    title = "Done" if t.status == "done" else "Not finished"
     if t.status == "done":
-        banner("Legato: Done", statement(answer or f"It gave no details: {t.task.strip()}"))
+        said = answer or f"It gave no details: {t.task.strip()}"
     elif t.status in _LIMITS:
-        banner("Legato: Not finished", statement(f"{_LIMITS[t.status]}: {t.task.strip()}"))
+        said = f"{_LIMITS[t.status]}: {t.task.strip()}"
     elif answer and error in ("", answer):       # the model's own reason
-        banner("Legato: Not finished", statement(answer))
-    else:                                        # the whole line: an error's fix often comes after its first sentence
-        banner("Legato: Not finished", _first_line(error or t.error or "") or "Your coding agent has the details")
+        said = answer
+    else:
+        said = error or "Your coding agent has the details"
+    if t.cloud and _app_tells(t, title, said, answer, error):
+        return
+    # the whole line of an error: its fix often comes after its first sentence, and a banner has no more to open
+    banner(f"Legato: {title}", _first_line(said) if said == error != answer else statement(said))
+
+
+def _app_tells(t: "Task", title: str, said: str, answer: str, error: str) -> bool:
+    """Leave a record of the task for the Mac app. True when the app took it, and so tells the person."""
+    page, screen = _page_and_screen(t.reply)
+    record = {"v": 1, "id": t.id, "task": t.task, "status": t.status, "title": title, "statement": statement(said),
+              "answer": answer, "error": error, "page": page, "caption": "The last screen" if screen else "",
+              "ended": time.time()}
+    try:
+        folder = handoffs.write(record, screen)
+        if folder is None:
+            return False
+        time.sleep(handoffs.WAIT_S)
+        return not handoffs.claim(folder)
+    except Exception as e:  # noqa: BLE001 - whatever went wrong, the person is still told
+        logging.getLogger(__name__).warning("no record of task %s for the Mac app: %s", t.id, e)
+        return False
 
 
 @dataclass
 class Task:
     """One task: what it was asked, when it started, its cancel event, the desktop it runs on once that is open, and
-    at the end its status and desktop_run_task's reply, with `done` set once they are stored."""
+    at the end its status and desktop_run_task's reply, with `done` set once they are stored. cloud: it runs on a
+    cloud desktop, so its result may be saved for the Mac app to show."""
     id: str
     task: str
     started: float = field(default_factory=time.monotonic)
     cancel: threading.Event = field(default_factory=threading.Event)
     desktop_id: str | None = None
+    cloud: bool = False
     status: str = RUNNING
     reply: Any = None
     error: str | None = None
@@ -120,11 +155,11 @@ class Tasks:
         self.limit = limit
 
     def start(self, task: str, run: Callable[[Task], Any], on_error: Callable[[Task, BaseException], Any],
-              cancel: threading.Event | None = None, desktop_id: str | None = None) -> Task:
+              cancel: threading.Event | None = None, desktop_id: str | None = None, cloud: bool = False) -> Task:
         """Start `run(t)` on a thread and return its Task at once. What `run` returns is the task's reply; if it
         raises, `on_error(t, e)`'s return is. cancel: the event the run watches, which stop() sets. desktop_id: the
-        desktop it runs on, when it is given one."""
-        t = Task(uuid.uuid4().hex[:12], task, cancel=cancel or threading.Event(), desktop_id=desktop_id)
+        desktop it runs on, when it is given one. cloud: it runs on a cloud desktop."""
+        t = Task(uuid.uuid4().hex[:12], task, cancel=cancel or threading.Event(), desktop_id=desktop_id, cloud=cloud)
 
         def go() -> None:
             try:
