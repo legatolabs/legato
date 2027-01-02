@@ -12,7 +12,7 @@ from legato.loop.requirements import Requirements
 from legato.model import PolicyClient, PolicyError
 from legato.tools import ToolCall
 from legato.loop.history import Episode
-from legato.loop.replies import CLAUDE_STYLE_ACTIONS, _named_calls, _progress, computer_tool, no_tool_calls
+from legato.loop.replies import CLAUDE_STYLE_ACTIONS, _named_calls, _progress, _said, computer_tool, no_tool_calls
 
 
 @dataclass
@@ -94,8 +94,9 @@ class Decide:
         calls = _named_calls(rec, tuple(self.tools))
         plan = Plan(rec, msgs, [], [])
         text = (rec.get("content") or "").strip()
-        if text and rec.get("tool_calls"):
-            plan.reply.append(text[:2000])
+        said = text if rec.get("tool_calls") else _said(text)
+        if said and (calls or rec.get("tool_calls")):
+            plan.reply.append(said[:2000])
         for name, args in calls[: self.max_batch] if self.max_batch else calls:
             if name in self.tools:
                 plan.actions.append(ToolCall(name, args))
@@ -156,8 +157,10 @@ class Decide:
         (asked for: run() decides whether it counts)."""
         plan = Plan(rec, msgs, [], [], reqs=ep.requirements)
         text = (rec.get("content") or "").strip()
-        if text and rec.get("tool_calls"):
-            plan.reply.append(text[:2000])
+        steps = plans.plan_steps(rec) or []
+        said = text if rec.get("tool_calls") else _said(text)
+        if said and (steps or rec.get("tool_calls")):
+            plan.reply.append(said[:2000])
         items = plans.plan_requirements(rec)
         if items is not None:
             plan.warnings = ep.requirements.merge(items)
@@ -165,7 +168,6 @@ class Decide:
             note = _progress(rec)
             if note:
                 plan.reply.append(f"Progress: {note[:300]}")
-        steps = plans.plan_steps(rec) or []
         shell = next((t for t in self.tools.values() if t.name == "bash"), None)
         labels = self._plan_can()[2]
         no_reader = ("this computer has no text reader, so {kind} can't run: click by coordinate, and look at the "

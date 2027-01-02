@@ -108,6 +108,12 @@ def _named_calls(rec: dict, names: tuple = ()) -> list:
     return written + native
 
 
+def _said(text: str) -> str:
+    """What a reply says before the calls written in it. It is all that is left of a screen once its screenshot is
+    dropped from the history."""
+    return re.split(r"\{|<invoke ", text, maxsplit=1)[0].strip()
+
+
 def _calls(rec: dict) -> list:
     """Tool-call argument dicts from a reply, in the order the model gave them (see `_named_calls`)."""
     return [a for _, a in _named_calls(rec)]

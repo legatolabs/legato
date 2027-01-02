@@ -97,6 +97,18 @@ def test_a_reply_with_no_action_is_told_so(fake):
     assert (res.status, res.steps) == ("done", 2) and "Your last reply had no action" in words(fake.got[1])
 
 
+@pytest.mark.parametrize("opts", [{}, {"plan": True, "model_size": None}])
+@pytest.mark.parametrize("call", [json.dumps({"action": "wait"}), invoke(action="wait")])
+def test_what_it_read_outlives_its_screenshot(fake, opts, call):
+    """A note beside an action was dropped, so a long run forgot what it had read with the screenshots (#239)."""
+    fake.steps(*[{"reply": f"Page {n}: {n + 10} in stock.\n{call}"} for n in range(1, 5)], act(action="done", text="Done"))
+    env = fake_env([])
+    h = agent_for(env, provider="claude-code", image_max=2, fold=1, **opts)
+    assert h.run("Read the pages", env, max_steps=6).status == "done"
+    last = words(fake.got[-1])
+    assert "(older screenshot omitted)" in last and all(f"Page {n}: {n + 10} in stock." in last for n in range(1, 5))
+
+
 def test_legato_run_with_the_saved_provider(fake):
     save(Config(provider="claude-code", model=MODEL, base_url=CLAUDE_CODE_URL, tool_calls="json"))
     fake.steps(click(), act(action="done", text="Done it"))
