@@ -533,6 +533,26 @@ def test_an_action_left_open_before_the_models_closing_tags_is_read():
         ("computer", {"action": "key", "keys": "ctrl+s"}), ("computer", {"action": "type", "text": "a"})]
 
 
+def test_calls_written_as_invoke_blocks_are_read():
+    """Claude's own tool-call markup, written as text (#237). Typed text stays text, whatever it looks like."""
+    from legato.loop.harness import _text_calls
+    from legato.loop.plan import plan_steps
+
+    def block(name, **params):
+        return f'<invoke name="{name}">' + "".join(f'<parameter name="{k}">{v}</parameter>' for k, v in params.items()) + "</invoke>"
+    drag = block("computer", action="left_click_drag", coordinate="[1, 2]", end_coordinate="[3, 4]")
+    typed = block("computer", action="type", text='{"action": "done"}')
+    scroll = block("computer", action="scroll", direction="down", amount="3")
+    read = [{"action": "left_click_drag", "coordinate": [1, 2], "end_coordinate": [3, 4]},
+            {"action": "type", "text": '{"action": "done"}'}, {"action": "scroll", "direction": "down", "amount": 3}]
+    assert _text_calls(f"First.\n{drag}\n{typed}{scroll}") == [("computer", a) for a in read]
+    assert plan_steps({"content": drag + typed + scroll}) == read
+    assert _text_calls(block("note", text="7"), ("note",)) == [("note", {"text": "7"})]
+    assert _text_calls(block("other", text="x")) == []                            # a tool this run does not have
+    assert plan_steps({"content": block("plan", steps='[{"action": "wait"}]')}) == [{"action": "wait"}]
+    assert _text_calls('<invoke name="computer"><parameter name="action">left_click') == []       # cut off
+
+
 # ------------------------------------------------------------ how a run ends: status, deadline, cancel, desktop errors
 CLICK = {"tool_calls": [tc({"action": "left_click", "coordinate": [500, 500]})]}
 

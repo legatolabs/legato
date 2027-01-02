@@ -72,6 +72,24 @@ def test_a_run_clicks_and_finishes_in_one_process(fake):
     assert h.run("Enter 42", env).answer == "again" and len(fake.starts) == 2 and none_left(fake)
 
 
+def invoke(name: str = "computer", **params) -> str:
+    return (f'<invoke name="{name}">\n' + "".join(f'<parameter name="{k}">{v}</parameter>\n' for k, v in params.items())
+            + "</invoke>")
+
+
+@pytest.mark.parametrize("opts", [{}, {"end_fix": True}, {"plan": True, "model_size": None}])
+def test_actions_written_as_claudes_own_tool_calls_run(fake, opts):
+    """What Claude Code wrote on a cloud desktop: no action ran, and the model took the desktop for frozen (#237)."""
+    fake.steps({"reply": "Opening it.\n\n" + invoke(action="left_click", coordinate="[640, 400]") + "\n"
+                         + invoke(action="type", text="42")},
+               {"reply": invoke(action="done", text="It says 42")})
+    log = []
+    env = fake_env(log)
+    res = agent_for(env, provider="claude-code", **opts).run("Enter 42", env, max_steps=4)
+    assert (res.status, res.steps) == ("done", 2) and res.answer.startswith("It says 42")
+    assert [(a.type, a.x, a.y, a.text) for a in log] == [("click", 640, 400, None), ("type", None, None, "42")]
+
+
 def test_legato_run_with_the_saved_provider(fake):
     save(Config(provider="claude-code", model=MODEL, base_url=CLAUDE_CODE_URL, tool_calls="json"))
     fake.steps(click(), act(action="done", text="Done it"))
