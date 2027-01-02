@@ -29,8 +29,8 @@ replan.
 - `Run/`: a run (`RunSession`), the engine's messages (`EngineProtocol`), the engine process (`Engine`), the HUD's
   model, captions and history; `Handoff`: the saved result of a cloud task a coding agent handed off.
 - `UI/`: the command bar, the HUD, the panel for a handed-off task's result, the ghost cursor, the theme and panels.
-- `System/`: macOS services: screen capture, input monitoring, voice, Accessibility, bringing apps to the front and
-  quitting them.
+- `System/`: macOS services: screen capture, input monitoring, voice, Accessibility, notifications (`Notifier`: a
+  handed-off task that ended), bringing apps to the front and quitting them.
 
 - Runs: `~/Library/Application Support/Legato/runs/`
 - Engine log: `~/Library/Logs/Legato/engine.log`

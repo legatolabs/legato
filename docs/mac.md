@@ -34,6 +34,10 @@ macOS 14 or later · signed and notarized, and it updates itself.
   shell commands that delete, send or change settings.
 - **Switch models** from the command bar (⌘1 to ⌘4, ⌘K for all).
 - **Cost cap:** a task stops at $1 by default (Settings), counted from the cost the provider reports.
+- **Results of cloud tasks your coding agent hands off** ([how](mcp.md#run-tasks-while-you-work)): a notification says
+  how each ended. Click it for the screenshot, a link to the page and, under **More**, the whole answer or what to do
+  about an error. It opens over the app you are in, fullscreen too. Legato has to be running. macOS asks once whether
+  Legato may notify you; Settings shows what you chose.
 - **History:** every run is kept, with a screenshot per step, the actions, the time and the cost.
 
 It uses the same agent as `legato run` on a Mac's screen: one plan per turn, with a shell and AppleScript beside the
@@ -43,6 +47,7 @@ your coding agents use the configuration from `legato setup`.
 ## Where things are
 
 - Runs: `~/Library/Application Support/Legato/runs/`
+- Results of handed-off tasks, the newest 50, with their screenshots: `~/Library/Application Support/Legato/handoffs/`
 - Log: `~/Library/Logs/Legato/engine.log`
 - Source: [`app/macos`](https://github.com/legatolabs/legato/tree/main/app/macos) (Swift) and
   [`legato/app_engine/`](https://github.com/legatolabs/legato/tree/main/legato/app_engine) (the engine)

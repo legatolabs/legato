@@ -63,6 +63,17 @@ under the Mac app epic (#93) with the case id.
 | C7 | Open Safari, Preview and TextEdit with one unsaved document. Type `Quit all my apps except Notes` | One question lists Safari, Preview and TextEdit, with Allow for this task; then "TextEdit has unsaved changes": Keep TextEdit open. Safari and Preview quit, TextEdit stays with its document, done in under 15 s plus your answers | `check.sh run done` |
 | C8 | Same as C7 with nothing unsaved | One question, every app but Notes quits, no macOS "wants to control" prompt, done in under 8 s plus your answer | `check.sh run done` |
 
+A task handed off from a coding agent (its server as new as the app, and a cloud key): ask it to look something up on a
+public website in the cloud while you keep working.
+
+| Id | Do | Should happen | Check |
+|---|---|---|---|
+| C9 | Finish setup on a fresh copy | macOS asks once whether Legato may notify; Settings shows the answer | look |
+| C10 | Hand a task off, go fullscreen in another app, click the notification | One notification, with Legato's icon. The result opens on top and the other app stays fullscreen; Esc gives the keyboard back | look |
+| C11 | In the result: click the screenshot, then beside it; More; Open the page | The screenshot fills the screen and goes away, the panel stays; the whole answer; the page opens and the panel goes | look |
+| C12 | Hand a task off, quit Legato when its notification shows, click it in Notification Center | Legato starts and shows the result, with no setup window on top | look |
+| C13 | Turn Legato's notifications off, hand a task off | The notification comes from Script Editor after about 2 s, and only that one | look |
+
 ## D. Control
 
 | Id | Do | Should happen | Check |

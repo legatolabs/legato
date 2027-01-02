@@ -8,6 +8,10 @@
 - **On your Claude plan, a long task no longer forgets what it read.** Legato drops old screenshots as a task goes on, and
   it also dropped what Claude had noted beside its actions, so a task that read many pages lost the early ones and went
   back to them over and over. The notes are kept now (#239).
+- **Mac app: see the result of a task your coding agent handed to the cloud.** When it ends, Legato notifies you, and a
+  click opens a small panel over the app you are in: what happened in one sentence, the screenshot, a link to the page, and
+  under More the whole answer or what to do about an error. macOS asks once whether Legato may notify you. With the app
+  closed or not allowed, you get the notification from before (#241).
 - **MCP: a background task's notification says what happened in one sentence.** The title is **Legato: Done** or **Legato:
   Not finished**, and a cloud task started with `wait=False` is asked to begin its answer with the outcome, and to say
   first if anything is missing (#241).

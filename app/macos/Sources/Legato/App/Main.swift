@@ -64,7 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.editMenu()
         controller = AppController()
-        controller.start()
+        // a click on a notification started Legato: show that result, not the setup window
+        controller.start(forResult: notification.userInfo?[NSApplication.launchUserNotificationUserInfoKey] != nil)
     }
 
     /// A menu bar app has no menus on screen, but text fields find ⌘X, ⌘C, ⌘V, ⌘A and ⌘Z through the main menu:
