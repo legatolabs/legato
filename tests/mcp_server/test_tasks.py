@@ -1,9 +1,12 @@
 """legato.mcp_server.tasks: tasks on threads of the server, their states, stopping one, and a failure as a result."""
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -187,3 +190,79 @@ def test_the_banner_passes_its_words_as_arguments_and_only_on_a_mac(monkeypatch,
     monkeypatch.setattr(sys, "platform", "linux")
     no_banners("Legato: done", "x")
     assert len(ran) == 1
+
+
+def handed_off(monkeypatch, reply, status="done", app=True, wait_s=0.0):
+    """One cloud task that ends with `reply`: the banners it showed, and the records it left."""
+    folder = tasks_mod.handoffs.FOLDER
+    if app:
+        folder.mkdir(exist_ok=True)
+    monkeypatch.setattr(tasks_mod.handoffs, "WAIT_S", wait_s)
+    seen, tasks = banners(monkeypatch), Tasks()
+    finished(tasks.start("look it up", lambda t: reply, lambda t, e: None, cloud=True))
+    return seen, folder
+
+
+def records(folder) -> list:
+    return sorted(p for p in folder.iterdir() if not p.name.startswith(".")) if folder.is_dir() else []
+
+
+def with_screen(**out):
+    from legato.mcp_server.base import Image
+    return run_result(f"status: {out['status']}\nanswer: {out['answer']}\n", Image(data=b"a picture", format="jpeg"), out)
+
+
+def test_a_cloud_task_leaves_a_record_and_the_server_tells_when_no_app_claims_it(monkeypatch):
+    answer = "It costs £51.77 and 22 are in stock. I read it on the book's page."
+    seen, folder = handed_off(monkeypatch, with_screen(status="done", answer=answer, error=None, page="https://a.example/b"))
+    assert shown(seen, 1) == [("Legato: Done", "It costs £51.77 and 22 are in stock.")]
+    (one,) = records(folder)
+    record = json.loads((one / "result.json").read_text(encoding="utf-8"))
+    assert record.pop("ended") == pytest.approx(time.time(), abs=10)
+    assert record == {"v": 1, "id": one.name, "task": "look it up", "status": "done", "title": "Done",
+                      "statement": "It costs £51.77 and 22 are in stock.", "answer": answer, "error": "",
+                      "page": "https://a.example/b" if NEW_MCP else "", "caption": "The last screen"}
+    assert (one / "proof.jpg").read_bytes() == b"a picture" and (one / "claimed").exists()
+
+
+def test_the_server_says_nothing_when_the_app_claims_the_record(monkeypatch):
+    seen, folder = handed_off(monkeypatch, said("done", "42"), wait_s=0.5)
+    for _ in range(40):
+        if records(folder):
+            break
+        threading.Event().wait(0.01)
+    (one,) = records(folder)
+    assert tasks_mod.handoffs.claim(one)                         # as the app does
+    assert not tasks_mod.handoffs.claim(one)                     # one winner
+    assert shown(seen, 1, timeout=0.8) == []
+
+
+@pytest.mark.skipif(not NEW_MCP, reason="a reply of mcp 1 has no error field")
+def test_an_errors_record_has_its_first_sentence_and_all_of_it(monkeypatch):
+    error = "HTTP 402: Insufficient credits. Add more at https://example.com/credits"
+    seen, folder = handed_off(monkeypatch, said("error", error=error))
+    assert shown(seen, 1) == [("Legato: Not finished", error)]
+    record = json.loads((records(folder)[0] / "result.json").read_text(encoding="utf-8"))
+    assert (record["title"], record["statement"], record["error"]) == ("Not finished", "HTTP 402: Insufficient credits.", error)
+    assert record["caption"] == "" and not (records(folder)[0] / "proof.jpg").exists()
+
+
+def test_without_the_apps_folder_the_banner_shows_at_once_and_nothing_is_written(monkeypatch):
+    seen, folder = handed_off(monkeypatch, said("done", "42"), app=False, wait_s=30)
+    assert shown(seen, 1) == [("Legato: Done", "42")] and not folder.exists()
+
+
+@pytest.mark.parametrize("reason", [OSError("No space left on device"), UnicodeEncodeError("utf-8", "x", 0, 1, "bad")])
+def test_a_record_that_cannot_be_written_still_shows_the_banner(monkeypatch, reason):
+    def fails(*a, **kw):
+        raise reason
+    monkeypatch.setattr(tasks_mod.handoffs.Path, "write_text", fails)
+    seen, folder = handed_off(monkeypatch, said("done", "42"), wait_s=30)
+    assert shown(seen, 1) == [("Legato: Done", "42")] and list(folder.iterdir()) == []
+
+
+def test_a_task_on_this_computer_leaves_no_record(monkeypatch):
+    tasks_mod.handoffs.FOLDER.mkdir()
+    seen, tasks = banners(monkeypatch), Tasks()
+    finished(tasks.start("t", lambda t: said("done", "42"), lambda t, e: None))
+    assert shown(seen, 1) == [("Legato: Done", "42")] and records(tasks_mod.handoffs.FOLDER) == []

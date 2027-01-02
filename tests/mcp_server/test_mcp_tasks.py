@@ -111,6 +111,31 @@ def test_only_a_cloud_task_that_was_handed_off_is_asked_to_start_with_its_outcom
     srv.close_left()
 
 
+def test_only_a_cloud_task_that_was_handed_off_leaves_a_record_for_the_app(monkeypatch):
+    a_model(monkeypatch)
+    from legato.mcp_server import handoffs
+    gated(monkeypatch)[0].set()
+    handoffs.FOLDER.mkdir()
+    env = legato.attach(screenshot=png, execute=lambda a: None, fixed_wait_s=0.0)
+    env.name = "here"
+    srv = build_server(lambda res: (None, env), cloud_factory=Cloud())
+
+    async def run():
+        ids = []
+        for cloud, wait in ((False, False), (True, True), (True, False)):
+            r = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": cloud, "wait": wait}))
+            if not wait:
+                await ended(srv, r["task_id"])
+                ids.append(r["task_id"])
+        for _ in range(200):                       # written just after the result
+            if (left := [p for p in handoffs.FOLDER.iterdir() if p.name in ids]):
+                return ids[-1], left
+            await asyncio.sleep(0.01)
+    handed_off, left = asyncio.run(run())
+    assert [p.name for p in left] == [handed_off] and (left[0] / "proof.jpg").stat().st_size > 0
+    srv.close_left()
+
+
 def test_stop_ends_a_task_and_closes_the_desktop_it_opened(monkeypatch):
     a_model(monkeypatch)
     gated(monkeypatch)
