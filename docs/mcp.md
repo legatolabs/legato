@@ -116,6 +116,9 @@ On a Mac, a task that ends also shows a notification: **Legato: Done** with the 
 macOS lists it under Script Editor in System Settings > Notifications, where it can be turned off. The
 answer's first sentence is on screen for anyone who can see it, and clicking the notification opens Script Editor.
 
+With [Legato for Mac](mac.md) running and allowed to notify, a `cloud=True` task's notification comes from Legato
+instead, and a click shows the result: the sentence, the screenshot and a link to the page.
+
 A server that works this Mac in the background and has a cloud to use (a key from `legato setup --cloud` and
 `pip install "legatolabs[e2b]"`, or `--cloud SPEC`) tells the coding agent where a task belongs: a public website that
 needs no sign-in can run with `cloud=True`; a site you are signed in to, a Mac app or localhost runs on this Mac. What
