@@ -348,9 +348,10 @@ class Harness(History, Decide, Dispatch):
                 obs = env.observe()
                 pngs.append(obs.screenshot)
                 timing["obs_s"] += env.last.get("obs_s", 0.0)
+            silent = (not plan.actions and not plan.done and not plan.failed and not plan.cut_off
+                      and not plan.rec.get("tool_calls") and not plans._objects(str(plan.rec.get("content") or "")))
             if self.end_fix:
-                silent = not plan.rec.get("tool_calls") and not plans._objects(str(plan.rec.get("content") or ""))
-                if silent and not plan.actions and not plan.done and not plan.failed and not plan.cut_off:
+                if silent:
                     idle += 1
                     refusal = ep.requirements.gate() if idle >= 2 and ep.requirements else None
                     if refusal:                     # finished, it says, with requirements still open
@@ -361,6 +362,8 @@ class Harness(History, Decide, Dispatch):
                         results = list(results or []) + [END_NOTE]
                 else:
                     idle = 0
+            elif silent and not self.native_tools:      # its call is text: one that can't be read looks like no answer
+                results = list(results or []) + [END_NOTE]
             res.steps += 1
             res.actions += [a.describe() if a else "screenshot" for a in ran] + ([denied] if denied else [])
             if self.plan_mode and (plan.done or plan.failed):

@@ -90,6 +90,13 @@ def test_actions_written_as_claudes_own_tool_calls_run(fake, opts):
     assert [(a.type, a.x, a.y, a.text) for a in log] == [("click", 640, 400, None), ("type", None, None, "42")]
 
 
+def test_a_reply_with_no_action_is_told_so(fake):
+    fake.steps({"reply": "I will click Save now."}, act(action="done", text="Saved"))
+    env = fake_env([])
+    res = agent_for(env, provider="claude-code").run("Save it", env, max_steps=4)
+    assert (res.status, res.steps) == ("done", 2) and "Your last reply had no action" in words(fake.got[1])
+
+
 def test_legato_run_with_the_saved_provider(fake):
     save(Config(provider="claude-code", model=MODEL, base_url=CLAUDE_CODE_URL, tool_calls="json"))
     fake.steps(click(), act(action="done", text="Done it"))
