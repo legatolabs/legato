@@ -46,7 +46,7 @@ enum Snapshots {
                             status: done ? "done" : "failed", title: done ? "Done" : "Not finished", statement: statement,
                             details: details, page: link.flatMap(URL.init), picture: picture ? page : nil,
                             caption: "The last screen", ended: Date())
-            save(ResultView(result: h, close: {}, open: { _ in }, resized: {}, more: more), name)
+            save(ResultView(result: h, close: {}, open: { _ in }, enlarge: { _ in }, resized: {}, more: more), name)
         }
         result("result-done", done: true, "'A Light in the Attic' costs £51.77 and 22 copies are in stock.",
                details: "'A Light in the Attic' costs £51.77 and 22 copies are in stock. I read both on the book's page.",

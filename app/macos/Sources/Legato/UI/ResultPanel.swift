@@ -5,6 +5,7 @@ import SwiftUI
 /// that shows it and a link to the page. Esc or the cross closes it and gives the keyboard back to the app before.
 final class ResultPanelController {
     private var panel: NSPanel?
+    private var enlarged: NSPanel?              // the picture, large, over everything else
     private var before: NSRunningApplication?
     private var watch: NSObjectProtocol?
     var onClose: () -> Void = {}
@@ -26,20 +27,14 @@ final class ResultPanelController {
     }
 
     func show(_ result: Handoff) {
+        shrink()
         panel?.orderOut(nil)
-        let p = ResultWindow(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-        p.isOpaque = false
-        p.backgroundColor = .clear
+        let p = ResultWindow { [weak self] in self?.close() }
         p.hasShadow = true
-        p.level = .statusBar
-        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         p.isMovableByWindowBackground = true
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.onEscape = { [weak self] in self?.close() }
         let host = FirstMouseHostingView(rootView: ResultView(
             result: result, close: { [weak self] in self?.close() },
-            open: { [weak self] url in self?.open(url) },
+            open: { [weak self] url in self?.open(url) }, enlarge: { [weak self] in self?.enlarge($0) },
             resized: { [weak p] in DispatchQueue.main.async { p.map(Self.place) } }))
         host.sizingOptions = [.intrinsicContentSize]
         p.contentView = host
@@ -51,7 +46,36 @@ final class ResultPanelController {
         p.orderFrontRegardless()
     }
 
-    /// Open the page or the picture, and then make way for it.
+    /// The picture large in the middle of the same screen, with everything behind it blurred, the panel too. A click
+    /// beside it or Esc goes back to the panel.
+    private func enlarge(_ image: NSImage) {
+        guard let screen = panel?.screen ?? NSScreen.main else { return }
+        let w = ResultWindow { [weak self] in self?.shrink() }
+        w.level = .statusBar + 1
+        w.setFrame(screen.frame, display: false)
+        let blur = NSVisualEffectView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        blur.material = .fullScreenUI
+        blur.blendingMode = .behindWindow
+        blur.state = .active
+        let host = FirstMouseHostingView(rootView: EnlargedPicture(image: image, close: { [weak self] in self?.shrink() }))
+        host.frame = blur.bounds
+        host.autoresizingMask = [.width, .height]
+        blur.addSubview(host)
+        w.contentView = blur
+        w.setAccessibilityLabel("The picture, full size")
+        enlarged = w
+        w.alphaValue = 0
+        w.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; w.animator().alphaValue = 1 }
+    }
+
+    private func shrink() {
+        enlarged?.orderOut(nil)
+        enlarged = nil
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Open the page, and then make way for it.
     func open(_ url: URL) {
         openURL(url)
         close(giveBack: false)
@@ -59,6 +83,8 @@ final class ResultPanelController {
 
     /// giveBack: to the app before, unless the person has moved on to another by themselves.
     func close(giveBack: Bool = true) {
+        enlarged?.orderOut(nil)
+        enlarged = nil
         panel?.orderOut(nil)
         panel = nil
         if giveBack && NSApp.isActive { before?.activate() }
@@ -78,16 +104,46 @@ final class ResultPanelController {
     }
 }
 
+/// A window over everything, on every Space, that takes the keyboard for Esc.
 private final class ResultWindow: NSPanel {
-    var onEscape: () -> Void = {}
+    private let onEscape: () -> Void
+
+    init(onEscape: @escaping () -> Void) {
+        self.onEscape = onEscape
+        super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+    }
+
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onEscape() }
+}
+
+struct EnlargedPicture: View {
+    let image: NSImage
+    let close: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
+            Image(nsImage: image).resizable().scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(radius: 30)
+                .padding(60)
+        }
+        .ignoresSafeArea()
+    }
 }
 
 struct ResultView: View {
     let result: Handoff
     let close: () -> Void
     let open: (URL) -> Void
+    let enlarge: (NSImage) -> Void
     let resized: () -> Void
     @State var more = false
     static let width: CGFloat = 640
@@ -109,14 +165,14 @@ struct ResultView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if let url = result.picture, let image = NSImage(contentsOf: url) {
-                Button { open(url) } label: {
+                Button { enlarge(image) } label: {
                     Image(nsImage: image).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 400)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("Open the picture full size")
-                .accessibilityLabel("\(result.caption). Open the picture full size")
+                .help("Show the picture large")
+                .accessibilityLabel("\(result.caption). Show the picture large")
                 Text(result.caption).font(.system(size: 11)).foregroundColor(Theme.dim)
             }
             if result.page != nil || !result.details.isEmpty {
