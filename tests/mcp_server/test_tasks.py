@@ -261,6 +261,14 @@ def test_a_record_that_cannot_be_written_still_shows_the_banner(monkeypatch, rea
     assert shown(seen, 1) == [("Legato: Done", "42")] and list(folder.iterdir()) == []
 
 
+def test_a_picture_that_cannot_be_chosen_still_shows_the_banner(monkeypatch):
+    def fails(*a):
+        raise ValueError("a broken picture")
+    monkeypatch.setattr(tasks_mod.proof, "pick", fails)
+    seen, folder = handed_off(monkeypatch, said("done", "42"), wait_s=30)
+    assert shown(seen, 1) == [("Legato: Done", "42")] and records(folder) == []
+
+
 def test_a_task_on_this_computer_leaves_no_record(monkeypatch):
     tasks_mod.handoffs.FOLDER.mkdir()
     seen, tasks = banners(monkeypatch), Tasks()
