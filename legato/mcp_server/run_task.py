@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 import subprocess
 import threading
 import time
@@ -25,6 +26,8 @@ def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any
     answer = f"answer: {res.answer}\n" if res.answer else ""
     desktop = f"desktop_id: {desktop_id}\nCall desktop_close after collecting your results.\n" if desktop_id else ""
     text = f"status: {res.status}\n" + desktop + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:])
+    if img is None and (res.done or res.failed):      # any other status says itself what went wrong
+        text += "\n(no final screenshot: the desktop did not give one)"
     cost = (getattr(res, "usage", None) or {}).get("cost_usd")
     out = {"status": res.status, "answer": res.answer, "seconds": round(res.wall_s, 2), "steps": res.steps,
            "error": res.error, "cost_usd": round(cost, 6) if cost else None,
@@ -226,10 +229,9 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
             res.error = f"the run's time limit ({limits.timeout_s:g} s) ran out"
         try:
             img = shot(d)
-        except Exception:  # noqa: BLE001 - the desktop that failed the run may not give a screenshot either
-            if res.status not in ("error", "timeout"):
-                raise
-            img = None                          # report() leads with the error
+        except Exception as e:  # noqa: BLE001 - the desktop may be gone: what the run found is kept
+            logging.getLogger(__name__).warning("no final screenshot of desktop %s: %s", desktop_id, e)
+            img = None
         keep(desktop_id, "run_task", d.get("png") if img is not None else None, task=task, model=agent.model,
              status=res.status, done=res.done, actions=res.actions[-50:])
         return res, img

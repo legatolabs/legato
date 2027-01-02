@@ -99,6 +99,34 @@ def test_a_cloud_task_that_fails_closes_its_desktop(monkeypatch):
     assert cloud.opened == ["cloud-1"] and cloud.running == []
 
 
+@pytest.mark.parametrize("status", ["done", "failed"])
+def test_the_answer_is_kept_when_the_last_screenshot_fails(monkeypatch, status):
+    """The desktop can go away as the task ends: what the run found is still the reply, without a picture."""
+    a_model(monkeypatch)
+    import legato.agent
+    gone, closed = [], []
+
+    def screenshot():
+        if gone:
+            raise RuntimeError("the desktop went away")
+        return png()
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, **kw):
+            gone.append(True)
+            return RunResult(task, done=status == "done", failed=status == "failed", status=status, answer="42", steps=2)
+    monkeypatch.setattr(legato.agent, "agent_for", lambda env, **kw: Agent())
+    handle = type("Handle", (), {"kill": lambda self: closed.append(True)})
+    env = legato.attach(screenshot=screenshot, execute=lambda a: None, fixed_wait_s=0.0)
+    srv = build_server(own_desktop, cloud_factory=lambda res: (handle(), env))
+    r = asyncio.run(srv.call_tool("desktop_run_task", {"task": "t", "cloud": True}))
+    assert (r.structured_content["status"], r.structured_content["answer"]) == (status, "42")
+    assert [c.type for c in r.content] == ["text"] and "no final screenshot" in r.content[0].text
+    assert closed == [True]
+
+
 def test_cloud_takes_no_desktop_id_and_a_missing_key_says_how_to_save_one(monkeypatch, own_config):
     a_model(monkeypatch)
     scripted(monkeypatch)

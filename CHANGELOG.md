@@ -8,6 +8,8 @@
 - **On your Claude plan, a long task no longer forgets what it read.** Legato drops old screenshots as a task goes on, and
   it also dropped what Claude had noted beside its actions, so a task that read many pages lost the early ones and went
   back to them over and over. The notes are kept now (#239).
+- **MCP: a finished task keeps its answer when its last screenshot fails.** It came back as an error, without the answer.
+  Now the answer comes back and the reply says there is no screenshot (#241).
 
 ## 0.3.14
 
