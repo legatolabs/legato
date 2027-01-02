@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// `Legato --snapshots DIR` renders the HUD, the command bar and the setup window to PNGs and exits, without showing
-/// anything or touching the screen: for checking the design and for the docs.
+/// `Legato --snapshots DIR` renders the HUD, results, the command bar and the setup window to PNGs and exits, without
+/// showing anything or touching the screen: for checking the design and for the docs.
 enum Snapshots {
     @MainActor
     static func render(to dir: URL) {
@@ -36,6 +36,28 @@ enum Snapshots {
             m.phase = .finished; m.status = "error"; m.turn = 0
             m.message = "Add your OpenRouter API key in Settings."
         }
+
+        let page = dir.appendingPathComponent("page.png")          // a page to have a picture of
+        save(Text("A Light in the Attic\n£51.77 · In stock (22)").font(.system(size: 40)).foregroundColor(.black)
+            .frame(width: 1280, height: 800).background(Color.white), "page", padding: 0)
+        func result(_ name: String, done: Bool, _ statement: String, details: String = "", page link: String? = nil,
+                    picture: Bool = true, more: Bool = false) {
+            let h = Handoff(id: "x", task: "Open books.toscrape.com and tell me the prices of 'A Light in the Attic' and 'Brave New World'",
+                            status: done ? "done" : "failed", title: done ? "Done" : "Not finished", statement: statement,
+                            details: details, page: link.flatMap(URL.init), picture: picture ? page : nil,
+                            caption: "The last screen", ended: Date())
+            save(ResultView(result: h, close: {}, open: { _ in }, resized: {}, more: more), name)
+        }
+        result("result-done", done: true, "'A Light in the Attic' costs £51.77 and 22 copies are in stock.",
+               details: "'A Light in the Attic' costs £51.77 and 22 copies are in stock. I read both on the book's page.",
+               page: "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html")
+        result("result-more", done: false, "Only one of the two prices found: 'A Light in the Attic' is £51.77.",
+               details: "Only one of the two prices found: 'A Light in the Attic' is £51.77. 'Brave New World' is not in any category I checked (Science Fiction, Classics, Fiction), so I couldn't get its price.",
+               page: "https://books.toscrape.com/catalogue/category/books/fiction_10/index.html", more: true)
+        result("result-error", done: false, "HTTP 401: User not found.",
+               details: "HTTP 401: User not found. The key saved by legato setup was refused by https://openrouter.ai/api/v1: run legato setup to save a working one, or export LEGATO_API_KEY.",
+               picture: false, more: true)
+        result("result-plain", done: false, "It ran out of steps: Open books.toscrape.com and tell me the prices of 'A Light in the Attic' and…", picture: false)
 
         let state = CommandBarState()
         state.context = AX.Context(app: "Safari", window: "Flights to Lisbon — Google Flights", selection: "Fri 21 Nov",
@@ -82,8 +104,8 @@ enum Snapshots {
     }
 
     @MainActor
-    private static func save<V: View>(_ view: V, _ name: String) {
-        let r = ImageRenderer(content: view.padding(24).background(Color(white: 0.55)))
+    private static func save<V: View>(_ view: V, _ name: String, padding: CGFloat = 24) {
+        let r = ImageRenderer(content: view.padding(padding).background(Color(white: 0.55)))
         r.scale = 2
         guard let cg = r.cgImage else { print("could not render \(name)"); return }
         let rep = NSBitmapImageRep(cgImage: cg)

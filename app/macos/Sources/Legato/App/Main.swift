@@ -13,6 +13,18 @@ enum Main {
             MainActor.assumeIsolated { Snapshots.render(to: Snapshots.dirURL) }
             return
         }
+        if let i = args.firstIndex(of: "--result"), i + 1 < args.count {
+            // show a saved record of a handed-off task (its folder) in the panel, until it is closed
+            guard let result = Handoff.load(URL(fileURLWithPath: args[i + 1])) else {
+                print("no result Legato can read in \(args[i + 1])")
+                exit(1)
+            }
+            NSApplication.shared.setActivationPolicy(.accessory)
+            let panel = ResultPanelController()
+            panel.onClose = { exit(0) }
+            DispatchQueue.main.async { panel.show(result) }
+            NSApplication.shared.run()
+        }
         if let i = args.firstIndex(of: "--capture-check"), i + 1 < args.count {
             let out = URL(fileURLWithPath: args[i + 1])
             Task {
