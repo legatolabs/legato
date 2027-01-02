@@ -349,7 +349,7 @@ def test_the_loop_falls_back_to_json_and_appends(fake):
         h.feed(ep, plan, [png])
         assert h.decide(ep).done
     assert len(fake.starts) == 1 and len(fake.got) == 2
-    assert words(fake.got[1]).startswith('(Taken from your last reply: {"action": "left_click"')
+    assert ep.turns[1]["text"].startswith("Clicking.\n") and words(fake.got[1]) == "<image>"    # taken whole: not repeated
 
 
 # ------------------------------------------------------------ whose account pays

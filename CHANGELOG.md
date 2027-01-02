@@ -5,6 +5,9 @@
 - **On your Claude plan, tasks no longer stall with "the desktop is frozen".** For some tasks Claude wrote its actions as
   `<invoke>` blocks, not JSON. Legato could not read them, so nothing ran, and a background task on the Mac could even
   end as done. They are read now, and a reply with no action Legato can read is answered with a note that says so (#237).
+- **On your Claude plan, a long task no longer forgets what it read.** Legato drops old screenshots as a task goes on, and
+  it also dropped what Claude had noted beside its actions, so a task that read many pages lost the early ones and went
+  back to them over and over. The notes are kept now (#239).
 
 ## 0.3.14
 
