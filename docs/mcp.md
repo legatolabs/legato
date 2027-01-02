@@ -111,10 +111,10 @@ The reply that starts a task tells the coding agent to start a background agent 
 `desktop_task(task_id, wait=True)`, so the result arrives in the chat when the task ends, without polling and
 without being asked. A client with no background agents calls `desktop_task(task_id)` when it wants the result.
 
-On a Mac, a task that ends also shows a notification: **Legato: done** with the first line of the answer, or
-**Legato: could not finish** with the reason. A task you stopped shows none, and neither does a `wait=True` run.
+On a Mac, a task that ends also shows a notification: **Legato: Done** with the first sentence of the answer, or
+**Legato: Not finished** with the reason. A task you stopped shows none, and neither does a `wait=True` run.
 macOS lists it under Script Editor in System Settings > Notifications, where it can be turned off. The
-answer's first line is on screen for anyone who can see it, and clicking the notification opens Script Editor.
+answer's first sentence is on screen for anyone who can see it, and clicking the notification opens Script Editor.
 
 A server that works this Mac in the background and has a cloud to use (a key from `legato setup --cloud` and
 `pip install "legatolabs[e2b]"`, or `--cloud SPEC`) tells the coding agent where a task belongs: a public website that

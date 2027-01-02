@@ -85,6 +85,32 @@ def test_tasks_run_while_the_client_works_and_report_when_they_end(monkeypatch):
     srv.close_left()
 
 
+def test_only_a_cloud_task_that_was_handed_off_is_asked_to_start_with_its_outcome(monkeypatch):
+    a_model(monkeypatch)
+    import legato.agent
+    from legato.mcp_server.run_task import OUTCOME_NOTE
+    asked = []
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, **kw):
+            asked.append(task.endswith(OUTCOME_NOTE))
+            return RunResult(task, done=True, status="done", answer="42", steps=1)
+    monkeypatch.setattr(legato.agent, "agent_for", lambda env, **kw: Agent())
+    env = legato.attach(screenshot=png, execute=lambda a: None, fixed_wait_s=0.0)
+    srv = build_server(lambda res: (None, env), cloud_factory=Cloud())
+
+    async def run():
+        for cloud, wait in ((True, False), (True, True), (False, False)):
+            r = out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": cloud, "wait": wait}))
+            if not wait:
+                await ended(srv, r["task_id"])
+    asyncio.run(run())
+    assert asked == [True, False, False]
+    srv.close_left()
+
+
 def test_stop_ends_a_task_and_closes_the_desktop_it_opened(monkeypatch):
     a_model(monkeypatch)
     gated(monkeypatch)

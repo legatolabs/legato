@@ -8,6 +8,11 @@
 - **On your Claude plan, a long task no longer forgets what it read.** Legato drops old screenshots as a task goes on, and
   it also dropped what Claude had noted beside its actions, so a task that read many pages lost the early ones and went
   back to them over and over. The notes are kept now (#239).
+- **MCP: a background task's notification says what happened in one sentence.** The title is **Legato: Done** or **Legato:
+  Not finished**, and a cloud task started with `wait=False` is asked to begin its answer with the outcome, and to say
+  first if anything is missing (#241).
+- **MCP: a finished task keeps its answer when its last screenshot fails.** It came back as an error, without the answer.
+  Now the answer comes back and the reply says there is no screenshot (#241).
 
 ## 0.3.14
 
