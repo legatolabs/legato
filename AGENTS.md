@@ -18,7 +18,8 @@ Legato is a fast computer-use runtime for any model, with four ways in that shar
     desktop), `tools.py` (`bash`, `applescript`).
   - `desktops/`: `env.py` (`attach`: E2B, `shell=`, screenshot/execute), `local.py` (this computer; `oses/` holds what
     differs by OS), `background/` (one Mac app's window in the background, and `legato.local()`), `settle.py` and
-    `visual_wait.py` (waiting for the screen); `providers.py`: `--sandbox` choices (e2b, local, docker, yours).
+    `visual_wait.py` (waiting for the screen), `page.py` (the web page in front); `providers.py`: `--sandbox`
+    choices (e2b, local, docker, yours).
   - `loop/`: `harness.py` (the loop) over `history.py` (what the model is sent), `decide.py` (the model call),
     `dispatch.py` (running a plan's steps and tools) and `limits.py`; `result.py`, `plan.py`, `point.py` (planner
     and pointer), `requirements.py`, `check.py` (`legato.config.check_model`).
