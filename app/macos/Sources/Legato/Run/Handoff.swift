@@ -3,7 +3,7 @@ import Foundation
 /// A cloud task a coding agent handed off, as it ended: one folder, written whole by the MCP server
 /// (legato/mcp_server/handoffs.py), with result.json and the screenshot that goes with it.
 struct Handoff: Equatable {
-    let id: String
+    let id: String             // its folder's name
     let task: String
     let status: String
     let title: String          // Done, or Not finished
@@ -25,9 +25,17 @@ struct Handoff: Equatable {
         let all = text("error").isEmpty || limit ? text("answer") : text("error")
         let page = URL(string: text("page")).flatMap { ["http", "https"].contains($0.scheme?.lowercased()) && $0.host != nil ? $0 : nil }
         let picture = dir.appendingPathComponent("proof.jpg")
-        return Handoff(id: text("id"), task: text("task"), status: text("status"), title: text("title"), statement: statement,
+        return Handoff(id: dir.lastPathComponent, task: text("task"), status: text("status"), title: text("title"), statement: statement,
                        details: all == statement ? "" : all, page: page,
                        picture: FileManager.default.fileExists(atPath: picture.path) ? picture : nil, caption: text("caption"),
                        ended: Date(timeIntervalSince1970: j["ended"] as? Double ?? 0))
+    }
+}
+
+extension Handoff {
+    /// What a notification said, when its record is no longer kept.
+    init(id: String, title: String, statement: String) {
+        self.init(id: id, task: "Its screenshot and its link are no longer kept.", status: title == "Done" ? "done" : "failed",
+                  title: title, statement: statement, details: "", page: nil, picture: nil, caption: "", ended: .distantPast)
     }
 }

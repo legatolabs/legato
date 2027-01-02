@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
@@ -113,6 +114,7 @@ struct SettingsView: View {
                 Text("Speech recognition uses this Mac when available. Otherwise Apple processes the audio.")
                     .font(.caption)
                 Toggle("Start a task done before with the steps that finished it then", isOn: $settings.repeats)
+                NotificationRow()
             }
             Section("Advanced") {
                 TextField("Engine Python", text: $settings.enginePython,
@@ -134,6 +136,32 @@ struct SettingsView: View {
         .onChange(of: settings.model) { _, _ in test.reset() }
         .onChange(of: settings.baseURL) { _, _ in test.reset() }
         .onChange(of: key) { _, _ in test.reset() }
+    }
+}
+
+/// Whether Legato may notify when a handed-off task ends. Only macOS can change it once it has asked.
+struct NotificationRow: View {
+    @State private var status: UNAuthorizationStatus?
+
+    var body: some View {
+        LabeledContent("Tell me when a task my coding agent handed to the cloud ends") {
+            HStack {
+                if let status { Text(status == .authorized ? "On" : "Off").foregroundColor(.secondary) }
+                Button(status == .notDetermined ? "Turn on" : "Change…") {
+                    if status == .notDetermined {
+                        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in read() }
+                    } else if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        }
+        .onAppear(perform: read)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in read() }
+    }
+
+    private func read() {
+        UNUserNotificationCenter.current().getNotificationSettings { s in DispatchQueue.main.async { status = s.authorizationStatus } }
     }
 }
 
