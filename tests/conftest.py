@@ -5,6 +5,7 @@ Tests live in one folder per area (tests/README.md) and import each other's fake
 import server`), and the hand-run scripts in tests/manual by theirs, so every test folder is on sys.path."""
 from pathlib import Path
 import sys
+import threading
 
 import pytest
 
@@ -55,14 +56,20 @@ def a_text_reader(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_banners(tmp_path, monkeypatch):
-    """A task the MCP server ran in the background ends with a macOS notification: tests show none. Returns the
-    real function, for the test of it."""
+    """A task the MCP server ran in the background ends with a macOS notification: tests show none, and each waits for
+    its own tasks, so that no late one reaches the next test. Gives the real function, for the test of it."""
     try:
         import legato.mcp_server.handoffs as handoffs
         import legato.mcp_server.tasks as tasks
     except ImportError:
-        return None
+        yield None
+        return
     real = getattr(tasks, "banner", None)
     monkeypatch.setattr(handoffs, "FOLDER", tmp_path / "handoffs")                # nor write where the app looks
+    monkeypatch.setattr(handoffs, "WAIT_S", 0.0)
     monkeypatch.setattr(tasks, "banner", lambda title, text: None, raising=False)
-    return real
+    yield real
+    for t in threading.enumerate():
+        if t.name.startswith("legato-task-"):
+            t.join(5)
+            assert not t.is_alive(), f"{t.name} outlived its test"
