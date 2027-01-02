@@ -14,6 +14,7 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from legato.mcp_server import handoffs, proof
@@ -66,9 +67,10 @@ def _first_line(text: str) -> str:
 
 def statement(text: str) -> str:
     """The first sentence of `text`, at most 110 characters. One of under 20 characters takes the next with it, so that
-    "Dr. Lee" and "Done. It costs 5." are not cut at their first full stop."""
+    "Dr. Lee" and "Done. It costs 5." are not cut at their first full stop. Nor is "Apple Inc. is": a small letter
+    follows."""
     line = (text.strip().splitlines() or [""])[0]
-    first = re.match(r".{19,}?[.!?](?=\s|$)", line)
+    first = re.match(r".{19,}?[.!?](?=\s+[^\sa-z]|\s*$)", line)
     line = first.group() if first else line
     return line if len(line) <= 110 else line[:109].rsplit(" ", 1)[0] + "…"
 
@@ -107,18 +109,30 @@ def _app_tells(t: "Task", title: str, said: str, answer: str, error: str) -> boo
         return False
     try:
         page, screen = _page_and_screen(t.reply)
-        picture, caption = proof.pick(t.shots, screen, answer)
         record = {"v": 1, "id": t.id, "task": t.task, "status": t.status, "title": title, "statement": statement(said),
-                  "answer": answer, "error": error, "page": page, "caption": caption,
+                  "answer": answer, "error": error, "page": page, "caption": proof.LAST if screen else "",
                   "ended": time.time()}
-        folder = handoffs.write(record, picture)
+        folder = handoffs.write(record, screen)
         if folder is None:
             return False
+        # reading the screenshots takes seconds: the person is told meanwhile, and a session that closes loses only that
+        threading.Thread(target=_better_picture, args=(folder, record, list(t.shots), screen), daemon=True,
+                         name=f"legato-task-{t.id}-picture").start()
         time.sleep(handoffs.WAIT_S)
         return not handoffs.claim(folder)
     except Exception as e:  # noqa: BLE001 - whatever went wrong, the person is still told
         logging.getLogger(__name__).warning("no record of task %s for the Mac app: %s", t.id, e)
         return False
+
+
+def _better_picture(folder: Path, record: dict[str, Any], shots: list[bytes], screen: bytes | None) -> None:
+    """Put the screenshot that shows the answer in the record, in place of the last screen."""
+    try:
+        picture, caption = proof.pick(shots, screen, record["answer"])
+        if picture is not screen or caption != record["caption"]:
+            handoffs.update(folder, {**record, "caption": caption}, picture)
+    except Exception as e:  # noqa: BLE001 - the record is whole without it
+        logging.getLogger(__name__).warning("no better picture for task %s: %s", record["id"], e)
 
 
 @dataclass

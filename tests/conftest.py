@@ -69,7 +69,6 @@ def no_banners(tmp_path, monkeypatch):
     monkeypatch.setattr(handoffs, "WAIT_S", 0.0)
     monkeypatch.setattr(tasks, "banner", lambda title, text: None, raising=False)
     yield real
-    for t in threading.enumerate():
-        if t.name.startswith("legato-task-"):
-            t.join(5)
-            assert not t.is_alive(), f"{t.name} outlived its test"
+    while left := [t for t in threading.enumerate() if t.name.startswith("legato-task-")]:      # one can start another
+        left[0].join(5)
+        assert not left[0].is_alive(), f"{left[0].name} outlived its test"

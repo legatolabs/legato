@@ -28,10 +28,22 @@ def write(record: dict[str, Any], picture: bytes | None) -> Path | None:
     except Exception:
         shutil.rmtree(made, ignore_errors=True)
         raise
-    every = sorted((p for p in FOLDER.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
-    for old in every[KEEP:]:
-        shutil.rmtree(old, ignore_errors=True)
+    try:
+        every = sorted((p for p in FOLDER.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in every[KEEP:]:
+            shutil.rmtree(old, ignore_errors=True)
+    except OSError:                              # another server is clearing them too: the next record does the rest
+        pass
     return folder
+
+
+def update(folder: Path, record: dict[str, Any], picture: bytes | None) -> None:
+    """Replace the record's picture, then its words: each file whole at any moment, for an app that reads them now."""
+    for name, data in (("proof.jpg", picture), ("result.json", json.dumps(record).encode())):
+        if data:
+            new = folder / f".{name}"
+            new.write_bytes(data)
+            new.replace(folder / name)
 
 
 def claim(folder: Path) -> bool:
