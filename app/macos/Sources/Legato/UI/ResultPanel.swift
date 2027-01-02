@@ -8,6 +8,7 @@ final class ResultPanelController {
     private var enlarged: NSPanel?              // the picture, large, over everything else
     private var before: NSRunningApplication?
     private var watch: NSObjectProtocol?
+    private var refresh: Timer?
     var onClose: () -> Void = {}
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
@@ -26,16 +27,28 @@ final class ResultPanelController {
         if let app, app != .current { before = app }
     }
 
-    func show(_ result: Handoff) {
+    /// again: reads the record once more. The server puts the better picture, and a doubt, in up to 10 s after the notification.
+    func show(_ result: Handoff, again: @escaping () -> Handoff? = { nil }) {
+        refresh?.invalidate()
         shrink()
         panel?.orderOut(nil)
         let p = ResultWindow { [weak self] in self?.close() }
         p.hasShadow = true
         p.isMovableByWindowBackground = true
-        let host = FirstMouseHostingView(rootView: ResultView(
-            result: result, close: { [weak self] in self?.close() },
-            open: { [weak self] url in self?.open(url) }, enlarge: { [weak self] in self?.enlarge($0) },
-            resized: { [weak p] in DispatchQueue.main.async { p.map(Self.place) } }))
+        func view(_ r: Handoff) -> ResultView {
+            ResultView(result: r, close: { [weak self] in self?.close() },
+                       open: { [weak self] url in self?.open(url) }, enlarge: { [weak self] in self?.enlarge($0) },
+                       resized: { [weak p] in DispatchQueue.main.async { p.map(Self.place) } })
+        }
+        let host = FirstMouseHostingView(rootView: view(result))
+        var shown = result
+        refresh = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak p, weak host] t in
+            if Date().timeIntervalSince(result.ended) > 15 { t.invalidate() }
+            guard let p, let host, let r = again(), r != shown else { return }
+            shown = r
+            host.rootView = view(r)
+            DispatchQueue.main.async { Self.place(p) }
+        }
         host.sizingOptions = [.intrinsicContentSize]
         p.contentView = host
         p.setAccessibilitySubrole(.floatingWindow)
@@ -83,6 +96,7 @@ final class ResultPanelController {
 
     /// giveBack: to the app before, unless the person has moved on to another by themselves.
     func close(giveBack: Bool = true) {
+        refresh?.invalidate()
         enlarged?.orderOut(nil)
         enlarged = nil
         panel?.orderOut(nil)
@@ -164,6 +178,12 @@ struct ResultView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+            if !result.doubt.isEmpty {
+                Label(result.doubt, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let url = result.picture, let image = NSImage(contentsOf: url) {
                 Button { enlarge(image) } label: {
                     Image(nsImage: image).resizable().scaledToFit()

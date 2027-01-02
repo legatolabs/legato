@@ -156,7 +156,7 @@ def test_the_picture_in_the_record_is_the_screenshot_that_shows_the_answer(monke
                 on_step(i, [], {"screenshot": str(path)})
             return RunResult(task, done=True, status="done", answer="It costs 51.77.", steps=3)
     monkeypatch.setattr(legato.agent, "agent_for", lambda env, **kw: Agent())
-    monkeypatch.setattr(proof, "pick", lambda shots, last, answer: seen.append((list(shots), answer)) or (b"chosen", "Shows 51.77"))
+    monkeypatch.setattr(proof, "pick", lambda shots, last, answer, task: seen.append((list(shots), answer)) or (b"chosen", "Shows 51.77", ""))
     start = tasks.Tasks.start
     monkeypatch.setattr(tasks.Tasks, "start", lambda *a, **kw: kept.append(start(*a, **kw)) or kept[-1])
     srv = build_server(own_desktop, cloud_factory=Cloud(), record=str(tmp_path / "rec") if recorded else None)

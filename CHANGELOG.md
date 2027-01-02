@@ -21,7 +21,7 @@
   not by the model. It is left out when Firefox is not in front or another page is showing (#241).
 - **The screenshot in a handed-off task's result is the one that shows the answer.** Legato reads the run's last 30
   screenshots on your Mac and takes the newest with the answer's figures. Its caption says which figures it shows, or that
-  it is just the last screen (#241).
+  it is just the last screen. A figure that is on none of the run's screenshots is pointed out, so you know to check it (#241).
 
 ## 0.3.14
 
