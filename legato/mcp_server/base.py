@@ -81,6 +81,7 @@ class RunTaskOutput(TypedDict):
     error: str | None         # why it failed, for error and timeout
     cost_usd: float | None    # what the model calls cost, where the provider reports it (OpenRouter does)
     stats: dict               # switch_only_s, shell_timeouts, per_app_s, undo_bursts (RunResult.stats)
+    page: NotRequired[str]    # the web page a cloud task ended on, where its browser can tell
     desktop_id: NotRequired[str]  # a new sandbox to collect results from and close (while running: its desktop)
     task_id: NotRequired[str]     # wait=False: the task, for desktop_task and desktop_task_stop
     requirements: NotRequired[list[RequirementOutput]]   # with requirements: each one at the end

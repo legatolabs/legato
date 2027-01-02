@@ -13,6 +13,8 @@
   first if anything is missing (#241).
 - **MCP: a finished task keeps its answer when its last screenshot fails.** It came back as an error, without the answer.
   Now the answer comes back and the reply says there is no screenshot (#241).
+- **MCP: a cloud task's reply has a link to the page it ended on.** `page` is read from the cloud browser's own history,
+  not by the model. It is left out when Firefox is not in front or another page is showing (#241).
 
 ## 0.3.14
 

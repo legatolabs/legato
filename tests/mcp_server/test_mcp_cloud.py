@@ -79,6 +79,27 @@ def test_a_cloud_task_gets_a_fresh_cloud_desktop_and_closes_it_when_it_ends(monk
     assert cloud.running == []
 
 
+def test_a_cloud_tasks_reply_has_the_page_it_ended_on(monkeypatch):
+    """Only a cloud task's, and nothing where it is not known."""
+    a_model(monkeypatch)
+    scripted(monkeypatch)
+    from legato.mcp_server import run_task
+    pages = {"cloud-1": "https://example.com/a", "cloud-2": ""}
+    monkeypatch.setattr(run_task, "current_page", lambda env: pages[env.name])
+    env = legato.attach(screenshot=png, execute=lambda a: None, fixed_wait_s=0.0)
+    env.name = "here"
+    srv = build_server(lambda res: (None, env), cloud_factory=Cloud())
+
+    async def go():
+        return [await srv.call_tool("desktop_run_task", {"task": "t", "cloud": c}) for c in (True, True, False)]
+    known, unknown, here = asyncio.run(go())
+    assert known.structured_content["page"] == "https://example.com/a"
+    assert "answer: 42\npage: https://example.com/a\n" in known.content[0].text
+    for r in (unknown, here):
+        assert "page" not in r.structured_content and "page:" not in r.content[0].text
+    srv.close_left()
+
+
 def test_a_cloud_task_on_a_background_server_still_gets_a_cloud_desktop(monkeypatch):
     a_model(monkeypatch)
     ran = scripted(monkeypatch)

@@ -15,6 +15,7 @@ from legato import agent as agentmod
 from legato import config
 from legato.agent import ANSWER_NOTE
 from legato.desktops.local import LocalEnv
+from legato.desktops.page import current_page
 from legato.loop.harness import RunResult, _Limits
 from legato.mcp_server.base import (_LOOKS, NEW_MCP, RUN_RETURN, Image, TasksOutput, ToolError, _cancellable_tool,
                                     _said, run_result, to_image)
@@ -27,8 +28,8 @@ OUTCOME_NOTE = ("\n\nStart your final text with one short sentence giving the ou
                 "first.")
 
 
-def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any:
-    answer = f"answer: {res.answer}\n" if res.answer else ""
+def _task_result(res: RunResult, img: Any, desktop_id: str | None = None, page: str = "") -> Any:
+    answer = (f"answer: {res.answer}\n" if res.answer else "") + (f"page: {page}\n" if page else "")
     desktop = f"desktop_id: {desktop_id}\nCall desktop_close after collecting your results.\n" if desktop_id else ""
     text = f"status: {res.status}\n" + desktop + answer + res.report() + "\nactions: " + "; ".join(res.actions[-20:])
     if img is None and (res.done or res.failed):      # any other status says itself what went wrong
@@ -39,6 +40,8 @@ def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any
            "stats": dict(getattr(res, "stats", None) or {})}
     if desktop_id:
         out["desktop_id"] = desktop_id
+    if page:
+        out["page"] = page
     if res.requirements:
         items = [{k: str(r.get(k) or "") for k in ("id", "text", "status", "evidence", "cancelled_by")} |
                  {"values": dict(r.get("values") or {})} for r in res.requirements]
@@ -112,6 +115,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
         wait=False starts the task and replies at once with its task_id, so you keep working: desktop_task(task_id)
         gives its status, and the reply above when it ends; desktop_task(task_id, wait=True) replies only then;
         desktop_task_stop(task_id) stops it.
+        When a cloud task ends on a web page, the reply has its address as page: give the user that link with the answer.
         A cloud=True desktop closes when its task ends; keep=True keeps it after a successful run, with its desktop_id.
         user_agreed=True: only when a cloud task failed and the user then said yes to using their own computer."""
         start = time.monotonic()
@@ -181,16 +185,17 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                 initial.wall_s = time.monotonic() - start
                 d = get(desktop_id)
                 return _task_result(initial, to_image(d["png"], image_format, desktop=d))
-            new_sandbox = (close_after and (cloud or background is None)
-                           and not isinstance(get(desktop_id)["env"], LocalEnv))
+            env = get(desktop_id)["env"]
+            new_sandbox = close_after and (cloud or background is None) and not isinstance(env, LocalEnv)
             res, img = run_task(desktop_id, task, choice, max_steps, limits, start, seeded, note)
             if allowed_apps is not None:        # the app in front may be one the client is not allowed to see
                 res.stats["per_app_s"] = {}
+            page = current_page(env) if cloud and img is not None else ""
             if new_sandbox and res.status == "done" and keep_desktop:
-                result = _task_result(res, img, desktop_id)
+                result = _task_result(res, img, desktop_id, page)
                 close_after = False             # the client now has the ID it needs to retrieve files and close
                 return result
-            return _task_result(res, img)
+            return _task_result(res, img, page=page)
         finally:
             if close_after:
                 st.close(desktop_id)
