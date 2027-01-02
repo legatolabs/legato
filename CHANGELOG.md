@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **On your Claude plan, tasks no longer stall with "the desktop is frozen".** For some tasks Claude wrote its actions as
+  `<invoke>` blocks, not JSON. Legato could not read them, so nothing ran, and a background task on the Mac could even
+  end as done. They are read now, and a reply with no action Legato can read is answered with a note that says so (#237).
+
 ## 0.3.14
 
 **Where a task runs.** There are three places. From a coding agent on a Mac, Legato picks between the first two by the

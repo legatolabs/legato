@@ -269,8 +269,8 @@ def plan_steps(rec: dict) -> list[dict] | None:
     content = rec.get("content") or ""
     if isinstance(content, list):
         content = " ".join(c.get("text", "") for c in content if isinstance(c, dict))
-    for obj in _objects(content):
-        take(None, obj)
+    for name, a in _invoked(content) or [(None, obj) for obj in _objects(content)]:
+        take(name, a)
     for tc in rec.get("tool_calls") or []:
         fn = tc.get("function") or {}
         a = fn.get("arguments")
@@ -309,6 +309,29 @@ def plan_requirements(rec: dict) -> list | None:
         if isinstance(obj, dict) and isinstance(obj.get("requirements"), list):
             return obj["requirements"]
     return None
+
+
+_INVOKE = re.compile(r'<invoke name="([^"]+)">(.*?)</invoke>', re.S)
+_PARAMETER = re.compile(r'<parameter name="([^"]+)">(.*?)</parameter>', re.S)
+_WORDS = ("text", "keys", "command", "script", "check", "window")      # parameters that stay text, whatever they look like
+
+
+def _invoked(text: str) -> list[tuple[str, dict]]:
+    """(tool name, arguments) of the calls written as <invoke name="..."> blocks: Claude's own markup for a tool call,
+    which it sometimes writes as text when asked for JSON."""
+    import json
+    out = []
+    for name, body in _INVOKE.findall(text):
+        args: dict = {}
+        for key, value in _PARAMETER.findall(body):
+            args[key] = value
+            if key not in _WORDS:
+                try:
+                    args[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    args[key] = value.strip()
+        out.append((name, args))
+    return out
 
 
 def _objects(text: str) -> list:

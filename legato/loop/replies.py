@@ -43,7 +43,10 @@ def _text_calls(text: str, names: tuple = (), _retry: bool = False) -> list:
     """(tool name, arguments) pairs written as top-level {...} objects in a reply's text, in order. An object with an
     "action" is a `computer` call; {"name": n, "arguments": {...}} is a call to tool n, if n is in `names`;
     {"tool": n, ...} is a call to tool n with the other fields, or, if n is a screen action, done or fail, a `computer`
-    call with that action."""
+    call with that action. Calls written as <invoke> blocks are read instead where there are any."""
+    invoked = plans._invoked(text)
+    if invoked:
+        return [(n, a) for n, a in invoked if n in names or (n == "computer" and "action" in a)]
     out, depth, start = [], 0, None
     for i, ch in enumerate(text):
         if ch == "{":
