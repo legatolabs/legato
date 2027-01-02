@@ -110,7 +110,7 @@ def _app_tells(t: "Task", title: str, said: str, answer: str, error: str) -> boo
     try:
         page, screen = _page_and_screen(t.reply)
         record = {"v": 1, "id": t.id, "task": t.task, "status": t.status, "title": title, "statement": statement(said),
-                  "answer": answer, "error": error, "page": page, "caption": proof.LAST if screen else "",
+                  "answer": answer, "error": error, "page": page, "caption": proof.LAST if screen else "", "doubt": "",
                   "ended": time.time()}
         folder = handoffs.write(record, screen)
         if folder is None:
@@ -126,11 +126,11 @@ def _app_tells(t: "Task", title: str, said: str, answer: str, error: str) -> boo
 
 
 def _better_picture(folder: Path, record: dict[str, Any], shots: list[bytes], screen: bytes | None) -> None:
-    """Put the screenshot that shows the answer in the record, in place of the last screen."""
+    """Put the screenshot that shows the answer in the record, in place of the last screen, and what none of them shows."""
     try:
-        picture, caption = proof.pick(shots, screen, record["answer"])
-        if picture is not screen or caption != record["caption"]:
-            handoffs.update(folder, {**record, "caption": caption}, picture)
+        picture, caption, doubt = proof.pick(shots, screen, record["answer"], record["task"])
+        if picture is not screen or caption != record["caption"] or doubt:
+            handoffs.update(folder, {**record, "caption": caption, "doubt": doubt}, picture)
     except Exception as e:  # noqa: BLE001 - the record is whole without it
         logging.getLogger(__name__).warning("no better picture for task %s: %s", record["id"], e)
 

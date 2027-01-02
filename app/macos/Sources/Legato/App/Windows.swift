@@ -28,6 +28,10 @@ extension AppController {
         present(w)
     }
 
+    func showResult(_ result: Handoff) {
+        results.show(result, again: { Handoff.load(Notifier.folder.appendingPathComponent(result.id)) })
+    }
+
     func runTest() {
         test.reset()
         if !engine.running { try? engine.start() }

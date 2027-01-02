@@ -26,21 +26,38 @@ def read(monkeypatch):
     ("It costs £99.99.", LAST, "The last screen"), ("It is in stock: 3 left.", LAST, "The last screen"),
     ("It costs 1.77 or 51.", LAST, "The last screen")])                              # parts of other numbers
 def test_the_picture_shows_the_answers_figures(answer, shot, caption):
-    assert proof.pick(SHOTS, LAST, answer) == (shot, caption)
+    assert proof.pick(SHOTS, LAST, answer)[:2] == (shot, caption)
+
+
+@pytest.mark.parametrize("answer, task, doubt", [
+    ("It costs £15.40.", "Find the price", "15.40 is not on any screen it saw. Check before you rely on it."),
+    ("£15.40, and 103.54 for two; 22 left.", "", "15.40 and 103.54 are not on any screen it saw. Check before you rely on it."),
+    ("It costs £51.77 and 22 are left.", "", ""), ("It costs £99.", "Is it still £99?", ""), ("It is in stock.", "", "")])
+def test_a_figure_that_is_on_no_screen_is_said(answer, task, doubt):
+    assert proof.pick(SHOTS, LAST, answer, task)[2] == doubt
+
+
+def test_there_is_no_doubt_when_not_every_screen_was_read():
+    assert proof.pick(SHOTS, LAST, "It costs £15.40.", limit_s=-1)[2] == ""          # out of time
+    assert proof.pick([b"x"] * proof.KEEP, LAST, "It costs £15.40.")[2] == ""        # the run may have had more
+
+
+def test_a_thousands_comma_makes_no_difference():
+    assert proof.pick([b"1,250 people"], LAST, "There are 1250 people.")[1:] == ("Shows 1250", "")
 
 
 def test_an_answer_with_no_figures_reads_nothing(read):
-    assert proof.pick(SHOTS, LAST, "It is in stock.") == (LAST, "The last screen") and read == []
+    assert proof.pick(SHOTS, LAST, "It is in stock.") == (LAST, "The last screen", "") and read == []
 
 
 def test_it_stops_when_the_time_is_up(read):
-    assert proof.pick(SHOTS, LAST, "It costs £51.77.", limit_s=-1) == (LAST, "The last screen") and read == [LAST]
+    assert proof.pick(SHOTS, LAST, "It costs £51.77.", limit_s=-1) == (LAST, "The last screen", "") and read == [LAST]
 
 
 def test_without_a_reader_or_a_last_screen_it_is_the_newest_there_is(monkeypatch):
     def none(png):
         raise RuntimeError("no text reader")
     monkeypatch.setattr(plan, "read_lines", none)
-    assert proof.pick(SHOTS, LAST, "It costs £51.77.") == (LAST, "The last screen")
-    assert proof.pick(SHOTS, None, "It costs £51.77.") == (SHOTS[-1], "The last screen")
-    assert proof.pick([], None, "It costs £51.77.") == (None, "")
+    assert proof.pick(SHOTS, LAST, "It costs £51.77.") == (LAST, "The last screen", "")
+    assert proof.pick(SHOTS, None, "It costs £51.77.") == (SHOTS[-1], "The last screen", "")
+    assert proof.pick([], None, "It costs £51.77.") == (None, "", "")

@@ -224,7 +224,7 @@ def test_a_cloud_task_leaves_a_record_and_the_server_tells_when_no_app_claims_it
     assert record.pop("ended") == pytest.approx(time.time(), abs=10)
     assert record == {"v": 1, "id": one.name, "task": "look it up", "status": "done", "title": "Done",
                       "statement": "It costs £51.77 and 22 are in stock.", "answer": answer, "error": "",
-                      "page": "https://a.example/b" if NEW_MCP else "", "caption": "The last screen"}
+                      "page": "https://a.example/b" if NEW_MCP else "", "caption": "The last screen", "doubt": ""}
     assert (one / "proof.jpg").read_bytes() == b"a picture" and (one / "claimed").exists()
 
 
@@ -268,10 +268,10 @@ def test_the_person_is_told_before_the_picture_is_looked_for(monkeypatch):
     """Reading screenshots takes seconds, and the session can close meanwhile: the record is whole without it."""
     looking, found = threading.Event(), threading.Event()
 
-    def pick(shots, last, answer):
+    def pick(shots, last, answer, task):
         looking.set()
         assert found.wait(5)
-        return b"the one with 51.77", "Shows 51.77"
+        return b"the one with 51.77", "Shows 51.77", "15.40 is on no screen"
     monkeypatch.setattr(tasks_mod.proof, "pick", pick)
     seen, folder = handed_off(monkeypatch, with_screen(status="done", answer="It costs 51.77.", error=None))
     assert looking.wait(5) and shown(seen, 1) == [("Legato: Done", "It costs 51.77.")] and not found.is_set()
@@ -282,7 +282,8 @@ def test_the_person_is_told_before_the_picture_is_looked_for(monkeypatch):
     for t in threading.enumerate():
         if t.name.startswith("legato-task-"):
             t.join(5)
-    assert json.loads((one / "result.json").read_text())["caption"] == "Shows 51.77"
+    record = json.loads((one / "result.json").read_text())
+    assert (record["caption"], record["doubt"]) == ("Shows 51.77", "15.40 is on no screen")
     assert (one / "proof.jpg").read_bytes() == b"the one with 51.77" and len(seen) == 1
     assert sorted(p.name for p in one.iterdir()) == ["claimed", "proof.jpg", "result.json"]
 

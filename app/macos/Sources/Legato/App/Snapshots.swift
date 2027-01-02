@@ -41,16 +41,18 @@ enum Snapshots {
         save(Text("A Light in the Attic\n£51.77 · In stock (22)").font(.system(size: 40)).foregroundColor(.black)
             .frame(width: 1280, height: 800).background(Color.white), "page", padding: 0)
         func result(_ name: String, done: Bool, _ statement: String, details: String = "", page link: String? = nil,
-                    picture: Bool = true, more: Bool = false) {
+                    picture: Bool = true, more: Bool = false, doubt: String = "") {
             let h = Handoff(id: "x", task: "Open books.toscrape.com and tell me the prices of 'A Light in the Attic' and 'Brave New World'",
                             status: done ? "done" : "failed", title: done ? "Done" : "Not finished", statement: statement,
                             details: details, page: link.flatMap(URL.init), picture: picture ? page : nil,
-                            caption: "The last screen", ended: Date())
+                            caption: "The last screen", doubt: doubt, ended: Date())
             save(ResultView(result: h, close: {}, open: { _ in }, enlarge: { _ in }, resized: {}, more: more), name)
         }
         result("result-done", done: true, "'A Light in the Attic' costs £51.77 and 22 copies are in stock.",
                details: "'A Light in the Attic' costs £51.77 and 22 copies are in stock. I read both on the book's page.",
                page: "https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html")
+        result("result-doubt", done: true, "'A Light in the Attic' costs £15.40.", page: "https://books.toscrape.com/",
+               doubt: "15.40 is not on any screen it saw. Check before you rely on it.")
         result("result-more", done: false, "Only one of the two prices found: 'A Light in the Attic' is £51.77.",
                details: "Only one of the two prices found: 'A Light in the Attic' is £51.77. 'Brave New World' is not in any category I checked (Science Fiction, Classics, Fiction), so I couldn't get its price.",
                page: "https://books.toscrape.com/catalogue/category/books/fiction_10/index.html", more: true)

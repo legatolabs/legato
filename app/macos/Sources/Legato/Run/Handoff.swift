@@ -12,6 +12,7 @@ struct Handoff: Equatable {
     let page: URL?             // the web page it ended on
     let picture: URL?
     let caption: String
+    var doubt = ""            // figures of the answer that no screenshot shows
     let ended: Date
 
     static func load(_ dir: URL) -> Handoff? {
@@ -28,7 +29,7 @@ struct Handoff: Equatable {
         return Handoff(id: dir.lastPathComponent, task: text("task"), status: text("status"), title: text("title"), statement: statement,
                        details: all == statement ? "" : all, page: page,
                        picture: FileManager.default.fileExists(atPath: picture.path) ? picture : nil, caption: text("caption"),
-                       ended: Date(timeIntervalSince1970: j["ended"] as? Double ?? 0))
+                       doubt: text("doubt"), ended: Date(timeIntervalSince1970: j["ended"] as? Double ?? 0))
     }
 }
 

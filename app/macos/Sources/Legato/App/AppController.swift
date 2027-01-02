@@ -20,7 +20,7 @@ final class AppController: NSObject {
                                                        relaunch: { [weak self] in self?.relaunch() })
     let updater = Updater()
     let results = ResultPanelController()
-    lazy var notifier = Notifier(show: { [weak self] in self?.results.show($0) })
+    lazy var notifier = Notifier(show: { [weak self] in self?.showResult($0) })
     var hud: HUDController!
     var bar: CommandBarController!
     var statusItem: NSStatusItem!

@@ -32,6 +32,11 @@ final class HandoffTests: XCTestCase {
         XCTAssertEqual(h.ended.timeIntervalSince1970, 1798880397.3, accuracy: 0.01)
     }
 
+    func testADoubtIsReadAndAnOlderRecordHasNone() throws {
+        XCTAssertEqual(try load(["doubt": "15.40 is not on any screen it saw."])?.doubt, "15.40 is not on any screen it saw.")
+        XCTAssertEqual(try load()?.doubt, "")
+    }
+
     func testThereIsNothingMoreWhenTheStatementSaysItAll() throws {
         XCTAssertEqual(try load(["answer": "It costs £51.77 and 22 are in stock."])?.details, "")
     }
