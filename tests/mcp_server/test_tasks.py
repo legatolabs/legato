@@ -261,12 +261,36 @@ def test_a_record_that_cannot_be_written_still_shows_the_banner(monkeypatch, rea
     assert shown(seen, 1) == [("Legato: Done", "42")] and list(folder.iterdir()) == []
 
 
-def test_a_picture_that_cannot_be_chosen_still_shows_the_banner(monkeypatch):
+def test_the_person_is_told_before_the_picture_is_looked_for(monkeypatch):
+    """Reading screenshots takes seconds, and the session can close meanwhile: the record is whole without it."""
+    looking, found = threading.Event(), threading.Event()
+
+    def pick(shots, last, answer):
+        looking.set()
+        assert found.wait(5)
+        return b"the one with 51.77", "Shows 51.77"
+    monkeypatch.setattr(tasks_mod.proof, "pick", pick)
+    seen, folder = handed_off(monkeypatch, with_screen(status="done", answer="It costs 51.77.", error=None))
+    assert looking.wait(5) and shown(seen, 1) == [("Legato: Done", "It costs 51.77.")] and not found.is_set()
+    (one,) = records(folder)
+    assert json.loads((one / "result.json").read_text())["caption"] == "The last screen"
+    assert (one / "proof.jpg").read_bytes() == b"a picture"
+    found.set()
+    for t in threading.enumerate():
+        if t.name.startswith("legato-task-"):
+            t.join(5)
+    assert json.loads((one / "result.json").read_text())["caption"] == "Shows 51.77"
+    assert (one / "proof.jpg").read_bytes() == b"the one with 51.77" and len(seen) == 1
+    assert sorted(p.name for p in one.iterdir()) == ["claimed", "proof.jpg", "result.json"]
+
+
+def test_a_picture_that_cannot_be_chosen_leaves_the_last_screen(monkeypatch):
     def fails(*a):
         raise ValueError("a broken picture")
     monkeypatch.setattr(tasks_mod.proof, "pick", fails)
-    seen, folder = handed_off(monkeypatch, said("done", "42"), wait_s=30)
-    assert shown(seen, 1) == [("Legato: Done", "42")] and records(folder) == []
+    seen, folder = handed_off(monkeypatch, with_screen(status="done", answer="42", error=None))
+    assert shown(seen, 1) == [("Legato: Done", "42")]
+    assert (records(folder)[0] / "proof.jpg").read_bytes() == b"a picture"
 
 
 def test_a_task_on_this_computer_leaves_no_record(monkeypatch):

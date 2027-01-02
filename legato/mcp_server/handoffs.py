@@ -34,6 +34,15 @@ def write(record: dict[str, Any], picture: bytes | None) -> Path | None:
     return folder
 
 
+def update(folder: Path, record: dict[str, Any], picture: bytes | None) -> None:
+    """Replace the record's picture, then its words: each file whole at any moment, for an app that reads them now."""
+    for name, data in (("proof.jpg", picture), ("result.json", json.dumps(record).encode())):
+        if data:
+            new = folder / f".{name}"
+            new.write_bytes(data)
+            new.replace(folder / name)
+
+
 def claim(folder: Path) -> bool:
     """Take the record: True for the one that tells the person, False when it was taken already."""
     try:
