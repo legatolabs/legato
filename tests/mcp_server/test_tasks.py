@@ -93,13 +93,24 @@ def shown(seen: list, n: int, timeout=2.0) -> list:
     return seen
 
 
-def test_a_task_that_ends_done_says_so_with_the_first_line_of_its_answer(monkeypatch):
+def test_a_task_that_ends_done_says_so_with_the_first_sentence_of_its_answer(monkeypatch):
     seen, tasks = banners(monkeypatch), Tasks()
     finished(tasks.start("count them", lambda t: said("done", "42 repositories\nListed below"), lambda t, e: None))
     finished(tasks.start("long", lambda t: said("done", "x" * 300), lambda t, e: None))
-    finished(tasks.start("say nothing\nmore", lambda t: said("done"), lambda t, e: None))
-    assert sorted(shown(seen, 3)) == [("Legato: done", "42 repositories"), ("Legato: done", "say nothing"),
-                                      ("Legato: done", "x" * 120)]      # sorted: each is told from its own thread
+    finished(tasks.start("\nsay nothing\nmore", lambda t: said("done"), lambda t, e: None))
+    assert sorted(shown(seen, 3)) == [("Legato: Done", "42 repositories"),        # sorted: each has its own thread
+                                      ("Legato: Done", "It gave no details: say nothing"),
+                                      ("Legato: Done", "x" * 109 + "…")]
+
+
+@pytest.mark.parametrize("answer, first", [
+    ("It costs £51.77 and 22 are in stock. I checked the page twice.", "It costs £51.77 and 22 are in stock."),
+    ("Dr. Lee wrote it in 1984. It has 12 chapters.", "Dr. Lee wrote it in 1984."),
+    ("Done. The price is £51.77. It is in stock.", "Done. The price is £51.77."),
+    ("word " * 40, "word " * 20 + "word…"),          # cut at 110, after a whole word
+    ("Could not find it!\nIt is not listed.", "Could not find it!"), ("", "")])
+def test_the_statement_is_the_first_sentence(answer, first):
+    assert tasks_mod.statement(answer) == first
 
 
 def test_a_task_that_could_not_finish_says_why(monkeypatch):
@@ -108,23 +119,32 @@ def test_a_task_that_could_not_finish_says_why(monkeypatch):
     def run(t):
         raise RuntimeError("no E2B key: run `legato setup --cloud` in a terminal")
     finished(tasks.start("t", run, lambda t, e: said("error", error=t.error)))
-    finished(tasks.start("t", lambda t: said("max_steps", error="max_steps (1) ran out before the model called done"),
-                         lambda t, e: None))
-    finished(tasks.start("t", lambda t: said("failed", "The page needs a sign-in\nI stopped there"), lambda t, e: None))
+    finished(tasks.start("read it", lambda t: said("max_steps", error="max_steps (1) ran out before the model called "
+                                                                      "done"), lambda t, e: None))
+    why = "The page needs a sign-in. I stopped there."
+    finished(tasks.start("t", lambda t: said("failed", why, error=why), lambda t, e: None))
     assert sorted(shown(seen, 3)) == [
-        ("Legato: could not finish", "It ran out of steps before it finished"),
-        ("Legato: could not finish", "The page needs a sign-in"),
-        ("Legato: could not finish", "no E2B key: run `legato setup --cloud` in a terminal")]
+        ("Legato: Not finished", "It ran out of steps: read it"),
+        ("Legato: Not finished", "The page needs a sign-in."),
+        ("Legato: Not finished", "no E2B key: run `legato setup --cloud` in a terminal")]
+
+
+@pytest.mark.skipif(not NEW_MCP, reason="a reply of mcp 1 has no error field")
+def test_an_error_keeps_the_fix_that_comes_after_its_first_sentence(monkeypatch):
+    seen, tasks = banners(monkeypatch), Tasks()
+    error = "HTTP 402: Insufficient credits. Add more at https://example.com/credits"
+    finished(tasks.start("t", lambda t: said("error", "what it said before", error), lambda t, e: None))
+    assert shown(seen, 1) == [("Legato: Not finished", error)]
 
 
 @pytest.mark.parametrize("status, words", [
-    ("max_steps", "It ran out of steps before it finished"), ("timeout", "It ran out of time before it finished"),
-    ("max_requests", "It used up its model calls before it finished"),
+    ("max_steps", "It ran out of steps: t"), ("timeout", "It ran out of time: t"),
+    ("max_requests", "It used up its model calls: t"),
     ("failed", "Your coding agent has the details")])         # a reply with no answer and no error in it
 def test_the_reason_is_always_words_for_the_person(monkeypatch, status, words):
     seen, tasks = banners(monkeypatch), Tasks()
     finished(tasks.start("t", lambda t: said(status), lambda t, e: None))
-    assert shown(seen, 1) == [("Legato: could not finish", words)]
+    assert shown(seen, 1) == [("Legato: Not finished", words)]
 
 
 def test_the_result_does_not_wait_for_the_banner(monkeypatch):

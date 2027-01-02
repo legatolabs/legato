@@ -5,6 +5,7 @@ notification, for the person who is working in another app."""
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import sys
 import threading
@@ -52,23 +53,35 @@ def _first_line(text: str) -> str:
     return (text.strip().splitlines() or [""])[0][:120]
 
 
+def statement(text: str) -> str:
+    """The first sentence of `text`, at most 110 characters. One of under 20 characters takes the next with it, so that
+    "Dr. Lee" and "Done. It costs 5." are not cut at their first full stop."""
+    line = (text.strip().splitlines() or [""])[0]
+    first = re.match(r".{19,}?[.!?](?=\s|$)", line)
+    line = first.group() if first else line
+    return line if len(line) <= 110 else line[:109].rsplit(" ", 1)[0] + "…"
+
+
 # A run that hit a limit, in words for the person: its own error names the setting ("max_steps (1) ran out ...").
-_LIMITS = {"max_steps": "It ran out of steps before it finished", "timeout": "It ran out of time before it finished",
-           "max_requests": "It used up its model calls before it finished"}
+_LIMITS = {"max_steps": "It ran out of steps", "timeout": "It ran out of time",
+           "max_requests": "It used up its model calls"}
 
 
 def _tell(t: "Task") -> None:
-    """The notification for a task that ended: done with the first line of its answer, or that it could not finish
-    and why. None for a stopped task, whoever stopped it knows, or for one the server's exit cut short, which can
+    """The notification for a task that ended: done or not finished, with the first sentence of what it said, or why it
+    failed. None for a stopped task, whoever stopped it knows, or for one the server's exit cut short, which can
     end in an error when its desktop closes under it."""
     if t.status == "cancelled" or t.cancel.is_set():
         return
     answer, error = outcome(t.reply)
     if t.status == "done":
-        banner("Legato: done", _first_line(answer) or _first_line(t.task))
-    else:
-        banner("Legato: could not finish", _LIMITS.get(t.status) or _first_line(error or t.error or answer)
-               or "Your coding agent has the details")
+        banner("Legato: Done", statement(answer or f"It gave no details: {t.task.strip()}"))
+    elif t.status in _LIMITS:
+        banner("Legato: Not finished", statement(f"{_LIMITS[t.status]}: {t.task.strip()}"))
+    elif answer and error in ("", answer):       # the model's own reason
+        banner("Legato: Not finished", statement(answer))
+    else:                                        # the whole line: an error's fix often comes after its first sentence
+        banner("Legato: Not finished", _first_line(error or t.error or "") or "Your coding agent has the details")
 
 
 @dataclass

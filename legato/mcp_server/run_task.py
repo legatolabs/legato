@@ -22,6 +22,11 @@ from legato.mcp_server.state import Desktops
 from legato.mcp_server.tasks import RUNNING, Task, outcome, status_of
 
 
+# Added to a cloud task the person walked away from: its answer's first sentence is what the notification shows
+OUTCOME_NOTE = ("\n\nStart your final text with one short sentence giving the outcome; if anything is missing, say that "
+                "first.")
+
+
 def _task_result(res: RunResult, img: Any, desktop_id: str | None = None) -> Any:
     answer = f"answer: {res.answer}\n" if res.answer else ""
     desktop = f"desktop_id: {desktop_id}\nCall desktop_close after collecting your results.\n" if desktop_id else ""
@@ -152,9 +157,10 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
 
     def run_checked(task: str, desktop_id: str | None, cloud: bool, choice: Any, max_steps: int, limits: _Limits,
                 start: float, seeded: list[dict], initial: RunResult,
-                on_open: Any = None, keep_desktop: bool = True) -> Any:
+                on_open: Any = None, keep_desktop: bool = True, note: str = "") -> Any:
         """Run the task desktop_run_task checked, on desktop_id or a desktop it opens. on_open(desktop_id): once
-        the desktop is open. keep_desktop: a sandbox it opened stays open after a done run, with its desktop_id."""
+        the desktop is open. keep_desktop: a sandbox it opened stays open after a done run, with its desktop_id.
+        note: added to the task for the model."""
         if limits.hit(initial):
             initial.wall_s = time.monotonic() - start
             return _task_result(initial, None)
@@ -177,7 +183,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                 return _task_result(initial, to_image(d["png"], image_format, desktop=d))
             new_sandbox = (close_after and (cloud or background is None)
                            and not isinstance(get(desktop_id)["env"], LocalEnv))
-            res, img = run_task(desktop_id, task, choice, max_steps, limits, start, seeded)
+            res, img = run_task(desktop_id, task, choice, max_steps, limits, start, seeded, note)
             if allowed_apps is not None:        # the app in front may be one the client is not allowed to see
                 res.stats["per_app_s"] = {}
             if new_sandbox and res.status == "done" and keep_desktop:
@@ -190,7 +196,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                 st.close(desktop_id)
 
     def run_task(desktop_id: str, task: str, choice: Any, max_steps: int, limits: _Limits,
-                 start: float, seeded: list[dict] | None = None) -> tuple[RunResult, Image | None]:
+                 start: float, seeded: list[dict] | None = None, note: str = "") -> tuple[RunResult, Image | None]:
         d = get(desktop_id)
         # A restricted server delegates with the same window actions as its MCP client.
         options = {"tools": []} if allowed_apps is not None else {}
@@ -220,7 +226,7 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
                     keep(desktop_id, "run_step", Path(path) if path else None, turn=turn,
                          actions=[a.describe() if a else "screenshot" for a in actions],
                          seconds={k: round(v, 3) for k, v in timing.items() if isinstance(v, float)})
-            res = agent.run(task + ANSWER_NOTE, env, max_steps=max_steps, on_step=on_step, raise_desktop_errors=False,
+            res = agent.run(task + ANSWER_NOTE + note, env, max_steps=max_steps, on_step=on_step, raise_desktop_errors=False,
                             timeout_s=limits.remaining(), record_dir=record_dir,
                             max_requests=limits.budget.maximum if limits.budget is not None else None,
                             cancel=limits.cancel, **extra)
@@ -242,7 +248,8 @@ def register(srv: Any, st: Desktops, *, first_call: str, max_requests_per_task: 
 
         def run(t: Task) -> Any:
             return execute(task, desktop_id, cloud, choice, max_steps, limits, start, seeded, initial,
-                           on_open=lambda did: setattr(t, "desktop_id", did), keep_desktop=keep_desktop)
+                           on_open=lambda did: setattr(t, "desktop_id", did), keep_desktop=keep_desktop,
+                           note=OUTCOME_NOTE if cloud else "")
 
         def failed(t: Task, e: BaseException) -> Any:
             res = RunResult(task, status="error", error=t.error, wall_s=time.monotonic() - start)
