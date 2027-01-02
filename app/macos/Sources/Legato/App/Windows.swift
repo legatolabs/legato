@@ -89,7 +89,9 @@ extension AppController {
         refreshMenu()
         // on a full menu bar macOS hides the icon (behind the notch or the front app's menus): say where Legato is instead
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self, self.statusItemHidden else { return }
+            guard let self else { return }
+            defer { self.notifier.ask() }           // the last question of setup, after the alert
+            guard self.statusItemHidden else { return }
             let a = NSAlert()
             a.messageText = "Legato is running, but its menu bar icon is hidden"
             a.informativeText = "Your menu bar is full, so macOS hid Legato’s icon (behind the notch or another app’s menus). Tap Fn or press ⌥⇧Space to open Legato. To see the icon, quit or remove other menu bar apps (hold ⌘ and drag their icons off the menu bar)."

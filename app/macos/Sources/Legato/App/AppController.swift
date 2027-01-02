@@ -19,6 +19,8 @@ final class AppController: NSObject {
                                                        later: { [weak self] in self?.finishOnboarding() },
                                                        relaunch: { [weak self] in self?.relaunch() })
     let updater = Updater()
+    let results = ResultPanelController()
+    lazy var notifier = Notifier(show: { [weak self] in self?.results.show($0) })
     var hud: HUDController!
     var bar: CommandBarController!
     var statusItem: NSStatusItem!
@@ -45,7 +47,8 @@ final class AppController: NSObject {
 
 
     // ------------------------------------------------------------ start
-    func start() {
+    func start(forResult: Bool = false) {
+        notifier.start()
         hud = HUDController(model: model, actions: HUDActions(
             pause: { [weak self] in self?.pause(what: "paused the run") },
             resume: { [weak self] in self?.resume() },
@@ -109,11 +112,14 @@ final class AppController: NSObject {
             self?.permissionCard.changed()
             if let c = self?.capturer { Task { await c.invalidate() } }
         }
+        if forResult { return }
         // after the first time, only a missing permission brings it back: a task without a model says so itself
         if PermissionCardController.wasInterrupted() && !Permission.missing.isEmpty {
             guidePermissions()                      // reopened by macOS part way through the permissions: carry on
         } else if !settings.onboarded || !Permission.missing.isEmpty {
             showOnboarding()
+        } else {
+            notifier.ask()                          // someone set up before Legato had notifications
         }
     }
 
