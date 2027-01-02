@@ -164,9 +164,8 @@ def test_the_picture_in_the_record_is_the_screenshot_that_shows_the_answer(monke
     async def run():
         await ended(srv, out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"])
     asyncio.run(run())
-    for t in threading.enumerate():
-        if t.name.startswith("legato-task-"):
-            t.join(5)
+    while left := [t for t in threading.enumerate() if t.name.startswith("legato-task-")]:      # the task, then its picture
+        left[0].join(5)
     assert seen == [([b"shot 0", b"shot 1", b"shot 2"], "It costs 51.77.")] and not kept[0].shots
     (folder,) = handoffs.FOLDER.iterdir()
     assert (folder / "proof.jpg").read_bytes() == b"chosen"
