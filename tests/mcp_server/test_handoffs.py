@@ -30,3 +30,17 @@ def test_only_the_newest_records_stay(monkeypatch):
         os.utime(handoffs.write({"id": name}, None), (i, i))
     handoffs.write({"id": "d"}, None)
     assert sorted(p.name for p in handoffs.FOLDER.iterdir()) == ["c", "d"]
+
+
+def test_a_record_that_is_there_counts_even_when_clearing_old_ones_fails(monkeypatch):
+    """Another server can clear the same old record at the same moment: this one's is written, and told of once."""
+    handoffs.FOLDER.mkdir()
+    (handoffs.FOLDER / "old").mkdir()
+    stat = handoffs.Path.stat
+
+    def gone(self, **kw):
+        if self.name == "old":
+            raise FileNotFoundError(self)
+        return stat(self, **kw)
+    monkeypatch.setattr(handoffs.Path, "stat", gone)
+    assert handoffs.write({"id": "a"}, None) == handoffs.FOLDER / "a"

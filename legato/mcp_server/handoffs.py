@@ -28,9 +28,12 @@ def write(record: dict[str, Any], picture: bytes | None) -> Path | None:
     except Exception:
         shutil.rmtree(made, ignore_errors=True)
         raise
-    every = sorted((p for p in FOLDER.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
-    for old in every[KEEP:]:
-        shutil.rmtree(old, ignore_errors=True)
+    try:
+        every = sorted((p for p in FOLDER.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in every[KEEP:]:
+            shutil.rmtree(old, ignore_errors=True)
+    except OSError:                              # another server is clearing them too: the next record does the rest
+        pass
     return folder
 
 

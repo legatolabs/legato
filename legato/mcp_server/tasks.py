@@ -67,9 +67,10 @@ def _first_line(text: str) -> str:
 
 def statement(text: str) -> str:
     """The first sentence of `text`, at most 110 characters. One of under 20 characters takes the next with it, so that
-    "Dr. Lee" and "Done. It costs 5." are not cut at their first full stop."""
+    "Dr. Lee" and "Done. It costs 5." are not cut at their first full stop. Nor is "Apple Inc. is": a small letter
+    follows."""
     line = (text.strip().splitlines() or [""])[0]
-    first = re.match(r".{19,}?[.!?](?=\s|$)", line)
+    first = re.match(r".{19,}?[.!?](?=\s+[^\sa-z]|\s*$)", line)
     line = first.group() if first else line
     return line if len(line) <= 110 else line[:109].rsplit(" ", 1)[0] + "…"
 

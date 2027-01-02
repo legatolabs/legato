@@ -117,7 +117,8 @@ macOS lists it under Script Editor in System Settings > Notifications, where it 
 answer's first sentence is on screen for anyone who can see it, and clicking the notification opens Script Editor.
 
 With [Legato for Mac](mac.md) running and allowed to notify, a `cloud=True` task's notification comes from Legato
-instead, and a click shows the result: the sentence, the screenshot and a link to the page.
+instead, and a click shows the result: the sentence, the screenshot and a link to the page. For that, the newest 50 such
+results are saved on this Mac, each with its task, answer and screenshot ([where](mac.md#where-things-are)).
 
 A server that works this Mac in the background and has a cloud to use (a key from `legato setup --cloud` and
 `pip install "legatolabs[e2b]"`, or `--cloud SPEC`) tells the coding agent where a task belongs: a public website that

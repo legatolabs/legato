@@ -110,6 +110,9 @@ def test_a_task_that_ends_done_says_so_with_the_first_sentence_of_its_answer(mon
     ("It costs £51.77 and 22 are in stock. I checked the page twice.", "It costs £51.77 and 22 are in stock."),
     ("Dr. Lee wrote it in 1984. It has 12 chapters.", "Dr. Lee wrote it in 1984."),
     ("Done. The price is £51.77. It is in stock.", "Done. The price is £51.77."),
+    ("The CEO of Apple Inc. is Tim Cook. I checked.", "The CEO of Apple Inc. is Tim Cook."),
+    ("I compared the two (i.e. the hardback and the paperback). 22 are left.",
+     "I compared the two (i.e. the hardback and the paperback)."),
     ("word " * 40, "word " * 20 + "word…"),          # cut at 110, after a whole word
     ("Could not find it!\nIt is not listed.", "Could not find it!"), ("", "")])
 def test_the_statement_is_the_first_sentence(answer, first):
