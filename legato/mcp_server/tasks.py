@@ -12,10 +12,11 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from legato.mcp_server import handoffs
+from legato.mcp_server import handoffs, proof
 from legato.mcp_server.base import NEW_MCP, TaskSummary, ToolError
 
 RUNNING = "running"
@@ -102,12 +103,15 @@ def _tell(t: "Task") -> None:
 
 def _app_tells(t: "Task", title: str, said: str, answer: str, error: str) -> bool:
     """Leave a record of the task for the Mac app. True when the app took it, and so tells the person."""
-    page, screen = _page_and_screen(t.reply)
-    record = {"v": 1, "id": t.id, "task": t.task, "status": t.status, "title": title, "statement": statement(said),
-              "answer": answer, "error": error, "page": page, "caption": "The last screen" if screen else "",
-              "ended": time.time()}
+    if not handoffs.FOLDER.is_dir():
+        return False
     try:
-        folder = handoffs.write(record, screen)
+        page, screen = _page_and_screen(t.reply)
+        picture, caption = proof.pick(t.shots, screen, answer)
+        record = {"v": 1, "id": t.id, "task": t.task, "status": t.status, "title": title, "statement": statement(said),
+                  "answer": answer, "error": error, "page": page, "caption": caption,
+                  "ended": time.time()}
+        folder = handoffs.write(record, picture)
         if folder is None:
             return False
         time.sleep(handoffs.WAIT_S)
@@ -121,13 +125,15 @@ def _app_tells(t: "Task", title: str, said: str, answer: str, error: str) -> boo
 class Task:
     """One task: what it was asked, when it started, its cancel event, the desktop it runs on once that is open, and
     at the end its status and desktop_run_task's reply, with `done` set once they are stored. cloud: it runs on a
-    cloud desktop, so its result may be saved for the Mac app to show."""
+    cloud desktop, so its result may be saved for the Mac app to show. shots: its newest screenshots, for that, until
+    the person is told."""
     id: str
     task: str
     started: float = field(default_factory=time.monotonic)
     cancel: threading.Event = field(default_factory=threading.Event)
     desktop_id: str | None = None
     cloud: bool = False
+    shots: deque[bytes] = field(default_factory=lambda: deque(maxlen=proof.KEEP))
     status: str = RUNNING
     reply: Any = None
     error: str | None = None
@@ -174,6 +180,7 @@ class Tasks:
                 t.reply, t.status, t.ended = reply, status, time.monotonic()
             t.done.set()
             _tell(t)
+            t.shots.clear()
         with self.lock:
             running = [x.id for x in self.items.values() if x.status == RUNNING]
             if self.limit is not None and len(running) >= self.limit:

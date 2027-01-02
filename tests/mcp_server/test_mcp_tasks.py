@@ -136,6 +136,45 @@ def test_only_a_cloud_task_that_was_handed_off_leaves_a_record_for_the_app(monke
     srv.close_left()
 
 
+@pytest.mark.parametrize("recorded", [False, True])
+def test_the_picture_in_the_record_is_the_screenshot_that_shows_the_answer(monkeypatch, tmp_path, recorded):
+    """The run's screenshots reach the record, with --record or without, and are let go of after it."""
+    a_model(monkeypatch)
+    import json
+    import legato.agent
+    from legato.mcp_server import handoffs, proof, tasks
+    handoffs.FOLDER.mkdir()
+    seen, kept = [], []
+
+    class Agent:
+        model = "m"
+
+        def run(self, task, env, on_step=None, record_dir=None, **kw):
+            for i in range(3):
+                path = Path(record_dir) / f"turn-{i}.png"
+                path.write_bytes(b"shot %d" % i)
+                on_step(i, [], {"screenshot": str(path)})
+            return RunResult(task, done=True, status="done", answer="It costs 51.77.", steps=3)
+    monkeypatch.setattr(legato.agent, "agent_for", lambda env, **kw: Agent())
+    monkeypatch.setattr(proof, "pick", lambda shots, last, answer: seen.append((list(shots), answer)) or (b"chosen", "Shows 51.77"))
+    start = tasks.Tasks.start
+    monkeypatch.setattr(tasks.Tasks, "start", lambda *a, **kw: kept.append(start(*a, **kw)) or kept[-1])
+    srv = build_server(own_desktop, cloud_factory=Cloud(), record=str(tmp_path / "rec") if recorded else None)
+
+    async def run():
+        await ended(srv, out(await srv.call_tool("desktop_run_task", {"task": "t", "cloud": True, "wait": False}))["task_id"])
+    asyncio.run(run())
+    for t in threading.enumerate():
+        if t.name.startswith("legato-task-"):
+            t.join(5)
+    assert seen == [([b"shot 0", b"shot 1", b"shot 2"], "It costs 51.77.")] and not kept[0].shots
+    (folder,) = handoffs.FOLDER.iterdir()
+    assert (folder / "proof.jpg").read_bytes() == b"chosen"
+    assert json.loads((folder / "result.json").read_text())["caption"] == "Shows 51.77"
+    assert not recorded or len(list((tmp_path / "rec").rglob("*run_step.png"))) == 3
+    srv.close_left()
+
+
 def test_stop_ends_a_task_and_closes_the_desktop_it_opened(monkeypatch):
     a_model(monkeypatch)
     gated(monkeypatch)
